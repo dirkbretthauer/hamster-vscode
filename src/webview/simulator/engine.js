@@ -78,8 +78,8 @@ export function createSimulatorEngine(renderCallback) {
     const engine = {
         init: (w, h) => initEngine(w, h),
         loadTerrain(terString) {
+            // Throws TerrainFormatError before touching the current terrain.
             const parsed = parseTerrainFile(terString);
-            if (!parsed) { initEngine(1, 1); return cloneState(engineState); }
             initEngine(parsed.width, parsed.height);
             for (let row = 0; row < parsed.height; row++) {
                 for (let col = 0; col < parsed.width; col++) {

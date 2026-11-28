@@ -127,13 +127,20 @@ export class TerrainEditorProvider implements vscode.CustomTextEditorProvider {
             background: #f9f5e7; display: inline-block;
         }
         canvas { display: block; }
+        [hidden] { display: none !important; }
+        #load-error {
+            margin-bottom: 8px; padding: 6px 8px; font-size: 12px; max-width: 640px;
+            color: var(--vscode-errorForeground);
+            background: var(--vscode-inputValidation-errorBackground, rgba(190, 17, 0, 0.15));
+            border: 1px solid var(--vscode-inputValidation-errorBorder, #be1100);
+        }
     </style>
 </head>
 <body>
     <div id="initial-data" style="display:none" data-terrain="${escapedTerrain}" data-assets-uri="${escapedAssetsUri}"></div>
     <div class="edit-toolbar">
         <label>W <input type="number" id="ter-w" value="10" min="1" max="30"></label>
-        <label>H <input type="number" id="ter-h" value="8" min="1" max="20"></label>
+        <label>H <input type="number" id="ter-h" value="10" min="1" max="20"></label>
         <button id="btn-new-terrain">New</button>
         <span style="opacity:0.4;margin:0 2px">|</span>
         <button class="active" data-tool="wall">Wall</button>
@@ -145,6 +152,7 @@ export class TerrainEditorProvider implements vscode.CustomTextEditorProvider {
         <label>Mouth <input type="number" id="hamster-mouth" value="0" min="0"></label>
         <span id="hover-info">Row -, Col -</span>
     </div>
+    <div id="load-error" role="alert" hidden></div>
     <div id="canvas-container">
         <canvas id="terrain" width="480" height="384"></canvas>
     </div>

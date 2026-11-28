@@ -10,6 +10,8 @@ export function createTerrainEditorEngine(renderCallback) {
     const render = renderCallback || (() => {});
     let engineState = null;
     let nextId = 0;
+    /** Written back on every save, so editing keeps the file's CRLF or LF. */
+    let lineEnding = '\n';
 
     function inside(x, y) {
         return insideTerrain(engineState.terrain, x, y);
@@ -33,9 +35,10 @@ export function createTerrainEditorEngine(renderCallback) {
 
     const engine = {
         loadTerrain(terString) {
+            // Throws TerrainFormatError before touching the current terrain.
             const parsed = parseTerrainFile(terString);
-            if (!parsed) { initEngine(10, 8); return; }
             initEngine(parsed.width, parsed.height);
+            lineEnding = parsed.lineEnding;
             for (let row = 0; row < parsed.height; row++) {
                 for (let col = 0; col < parsed.width; col++) {
                     engineState.terrain.walls[row][col] = parsed.walls[row][col];
@@ -92,6 +95,6 @@ export function createTerrainEditorEngine(renderCallback) {
         engine,
         initEngine,
         getEngineState: () => engineState,
-        terrainToTer: () => (engineState ? serializeTerrainFile(engineState.terrain) : ''),
+        terrainToTer: () => (engineState ? serializeTerrainFile(engineState.terrain, lineEnding) : ''),
     };
 }

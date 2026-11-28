@@ -141,8 +141,9 @@ Deviations from the reference, required by the constitution's reference-fidelity
 - 🟢 The default hamster's mouth/corn inventory can be edited and is preserved in the terrain file.
 - 🟢 `setWall()` prevents placing a wall under any hamster and clears the cell's corn count when a wall is placed, matching the original terrain-editing invariants.
 - 🟡 Width/height inputs don't refresh to reflect a loaded `.ter` file's actual dimensions (canvas resizes correctly; text inputs stay stale).
-- 🟡 Malformed/short `.ter` files silently fall back to a default 10×8 terrain with no user-visible error.
-- 🟢 On-disk `.ter` format (dimensions, wall/corn grid, corn-count lines, mouth count) is compatible with the original — existing original `.ter` files should load correctly for the common case.
+- 🟢 Malformed `.ter` files (invalid size, short row, unknown tile character, missing or non-numeric count) are rejected like the reference's "Territory error.", with the line number (issue #79). The simulator keeps its current territory and shows the error in its status line and as a VS Code error message; the terrain editor shows the error instead of the canvas and blocks editing until the file is fixed or replaced with New.
+- 🟢 On-disk `.ter` format (dimensions, wall/corn grid, corn-count lines, mouth count) matches the reference: all 704 sample `.ter` files load and serialize back byte for byte. Every line is terminated, and saving keeps the file's CRLF or LF (new files use LF; the reference writes the platform's line ending). A hamster standing on a wall is written as the hamster, as in the reference.
+- 🟢 Start-up territory is 14×10 as in the reference; the New size defaults to 10×10 like the reference's New dialog.
 
 ### 6. Console / Terminal I/O
 - 🟢 `schreib`/output routed to a webview log panel — a reasonable, simpler substitute for the original's threaded `Console`.
