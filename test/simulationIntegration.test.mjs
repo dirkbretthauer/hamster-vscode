@@ -147,6 +147,38 @@ test('walking into a wall throws a catchable WallInFrontException and the hamste
     assert.equal(run.hamster().x, 0, 'the hamster did not move through the wall');
 });
 
+test('the log records each instruction in the reference format, including failures', async () => {
+    const run = await runSimulation({
+        terrain: terrainFile(['>*#  ', '     '], [0, 2], 0),
+        inputs: [4],
+        program: `void main() {
+            vor(); nimm(); schreib("frei " + vornFrei());
+            int n = liesZahl("Wie viele?");
+            schreib("" + Territorium.getAnzahlReihen() + Territorium.mauerDa(0, 2));
+            Hamster paul = new Hamster(1, 0, Hamster.OST, 3);
+            paul.gib(); paul.getReihe();
+            try { new Hamster(9, 9, 0, 0); } catch (HamsterInitializationException e) {}
+            vor();
+        }`,
+    });
+    assert.deepEqual(run.log, [
+        'vor();',
+        'nimm();',
+        'vornFrei() : false',
+        'schreib("frei false");',
+        'liesZahl("Wie viele?") : 4',
+        'getAnzahlReihen() : 2',
+        'Mauer(0, 2) : true',
+        'schreib("2true");',
+        'init(1, 0, 1, 3);',
+        'gib();',
+        'getReihe() : 1',
+        'init(9, 9, 0, 0) : HamsterInitializationException',
+        'vor() : WallInFrontException (0, 2)',
+    ]);
+    assert.deepEqual(run.output, ['frei false', '2true'], 'schreib text still reaches the terminal');
+});
+
 test('vornFrei reports the wall ahead', async () => {
     const run = await runSimulation({
         terrain: terrainFile(['>#  ', '    '], [0], 0),

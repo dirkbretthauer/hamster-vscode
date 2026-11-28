@@ -8,9 +8,12 @@
  */
 import { createSimulatorEngine } from './engine.js';
 import { createHamsterRuntime } from './runtime.js';
-import { createSimulatorRenderer, DEFAULT_CELL_SIZE, ZOOM_STEP } from './renderer.js';
+import { createSimulatorRenderer, hamsterLogColor, DEFAULT_CELL_SIZE, ZOOM_STEP } from './renderer.js';
 import { createDebuggerController } from './debugger.js';
 import { eventToCell, updateHoverText, readCornAmount } from '../shared/terrainHitTest.js';
+
+/** Like the reference's log, drop the oldest lines once the text exceeds this many characters. */
+const LOG_CHARACTER_LIMIT = 20000;
 
 /** Size of the territory the reference simulator starts with (`SimulationModel`). */
 const STARTUP_TERRAIN_WIDTH = 14;
@@ -48,16 +51,30 @@ export function bootstrap() {
     let inputThread = null;
     let runTimerId = null;
 
-    function appendLog(text, isError) {
+    let logCharacterCount = 0;
+    /** `color` is a hamster's log colour; error lines use the theme's error colour instead. */
+    function appendLog(text, isError, color) {
         const div = document.createElement('div');
         div.textContent = text;
         if (isError) div.className = 'log-error';
+        else if (color) { div.className = 'log-hamster'; div.style.setProperty('--hamster-color', color); }
         logEl.appendChild(div);
+        logCharacterCount += div.textContent.length + 1;
+        while (logCharacterCount > LOG_CHARACTER_LIMIT && logEl.firstChild !== div) {
+            logCharacterCount -= logEl.firstChild.textContent.length + 1;
+            logEl.removeChild(logEl.firstChild);
+        }
         logEl.scrollTop = logEl.scrollHeight;
     }
-    function clearLog() { logEl.innerHTML = ''; }
+    function clearLog() { logEl.innerHTML = ''; logCharacterCount = 0; }
 
-    const { engine, initEngine, getEngineState } = createSimulatorEngine(() => renderer.render());
+    /** One instruction line, in the colour of the hamster that ran it (`init` and territory queries uncoloured). */
+    function appendInstructionLog({ hamsterId, text }) {
+        const hamster = hamsterId === null ? null : getEngineState().terrain.hamsters.find(h => h.id === hamsterId);
+        appendLog(text, false, hamster ? hamsterLogColor(hamster) : null);
+    }
+
+    const { engine, initEngine, getEngineState } = createSimulatorEngine(() => renderer.render(), appendInstructionLog);
     const renderer = createSimulatorRenderer({
         canvas, ctx, assetsUri, getEngineState,
         getActiveHamsterId: () => {
@@ -177,10 +194,6 @@ export function bootstrap() {
             }
 
             renderer.render();
-            const engineState = getEngineState();
-            if (engineState.log.length > 0) {
-                appendLog(engineState.log[engineState.log.length - 1]);
-            }
             // Send current line to extension for editor highlighting
             const loc = result.instruction?.loc;
             if (loc && loc.line) {

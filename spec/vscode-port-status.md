@@ -134,6 +134,8 @@ Deviations from the reference, required by the constitution's reference-fidelity
 ### 4. Simulation Rendering (`hamsterPanel.ts` webview)
 - 🟢 Simulation zoom controls use the original 32px default, ±4px steps, and 4px minimum.
 - 🟢 Direction sprites are recolored and cached per hamster color, preserving their black details while supporting all ten German/English `Hamster` color constants.
+- 🟢 Hamster colours follow the reference (issue #81): the palette is `Utils.COLORS`; a hamster without a colour is drawn in colour id + 1 (the standard hamster in blue); ids past the palette use its last colour, as `SimulationPanel.drawHamster` clamps them; and sprites are tinted like the reference's `ColorFilter`.
+- ⚪ Walls and grain are drawn instead of using the reference's `Wall32.png` and `1Corn32.png`–`12Corn32.png` sprites (issue #81). This is deliberate: the drawing shows a pile's exact grain count where the reference stops at 12 grains, it stays sharp at every zoom level, and the terrain editor shares it. A hamster carrying grain also shows a small count bubble, which the reference does not have.
 - 🟢 `.ter` loading preserves multiple direction markers as a VS Code extension. Legacy files keep the reference loader's last-marker default, while an optional trailing `@default x y` line preserves default-hamster identity across editor round trips and is ignored by the reference loader.
 - 🟢 Terrain/corn/wall model (width/height/walls/corn grids, default hamster id -1) matches `domain-model.md` semantics.
 
@@ -147,6 +149,8 @@ Deviations from the reference, required by the constitution's reference-fidelity
 
 ### 6. Console / Terminal I/O
 - 🟢 `schreib`/output routed to a webview log panel — a reasonable, simpler substitute for the original's threaded `Console`.
+- 🟢 The log matches the reference's `LogPanel` (issue #81). Every hamster instruction is logged: as `vor();` when it succeeds, as `vornFrei() : true` with its result, or as `vor() : WallInFrontException (0, 2)` when it fails. A line is shown in the colour of the hamster that ran it: its drawing colour, darkened except for blue. On dark themes, these colours are mixed with white so they stay readable; the reference's log is always white. `init(r, s, b, k);`, `Territorium` queries (`Mauer(0, 2) : true`, `getAnzahlReihen() : 2`), and `liesZahl("…") : 4` are logged too. The oldest lines are dropped once the log passes 20,000 characters.
+- ⚪ `schreib` does not open the reference's modal `schreib()` dialog; its text appears in the log as `schreib("text");` (issue #81). In the reference, the dialog blocks the program until the user confirms it, which would interrupt every loop that writes output, so the port does not copy it. Uncaught exceptions likewise appear as red log lines with Java-style `at` lines, instead of the reference's exception dialog.
 - 🟢 `liesZahl`/`liesZeichenkette` and their English aliases use a cooperative pause with an inline webview prompt, then resume the pending Run, Step, or debugger operation.
 
 ### 7. Compiler Pipeline Equivalent

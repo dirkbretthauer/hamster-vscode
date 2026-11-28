@@ -187,10 +187,16 @@ export async function runSimulation({
     const { createSimulatorEngine } = stack.engine;
     const { createHamsterRuntime } = stack.runtime;
 
-    const { engine, initEngine, getEngineState } = createSimulatorEngine();
+    const output = [];
+    /** The instruction log lines the simulator shows, e.g. `vor();` and `vornFrei() : true`. */
+    const log = [];
+    // `output` keeps what the program writes (`schreib` text and `System.out`), in order.
+    const { engine, initEngine, getEngineState } = createSimulatorEngine(undefined, entry => {
+        log.push(entry.text);
+        if (entry.written !== undefined) output.push(entry.written);
+    });
     if (terrain) engine.loadTerrain(terrain); else initEngine(5, 5);
 
-    const output = [];
     const pending = [...inputs];
 
     // Mirrors the webview's own readTerminalValue (src/webview/simulator/index.js),
@@ -257,6 +263,7 @@ export async function runSimulation({
         report: result.report,
         errors,
         output,
+        log,
         unansweredPrompt,
         scheduler,
         engine,

@@ -186,16 +186,6 @@ export function createDebuggerController({
         cancelTerminalInput();
     }
 
-    function dbgFlushNewLogs() {
-        const engineState = getEngineState();
-        if (!engineState || !engineState.log) return;
-        if (typeof engineState._shownLogCount !== 'number') engineState._shownLogCount = 0;
-        while (engineState._shownLogCount < engineState.log.length) {
-            appendLog(engineState.log[engineState._shownLogCount]);
-            engineState._shownLogCount++;
-        }
-    }
-
     function dbgFrameDepth(threadId) {
         const state = threadId != null ? threadStateFor(threadId) : getRunnerState();
         return state && Array.isArray(state.frames) ? state.frames.length : 0;
@@ -258,7 +248,6 @@ export function createDebuggerController({
         function stop(stopReason, loc, threadId, text) {
             dbgRunning = false;
             render();
-            dbgFlushNewLogs();
             vscodeApi.postMessage({
                 type: 'dbg:stopped',
                 reason: stopReason,
@@ -290,7 +279,6 @@ export function createDebuggerController({
 
                     if (result.status === 'finished') {
                         render();
-                        dbgFlushNewLogs();
                         terminate();
                         return;
                     }
@@ -324,7 +312,6 @@ export function createDebuggerController({
                 }
                 if (shouldRender) {
                     render();
-                    dbgFlushNewLogs();
                 }
                 dbgTimerId = setTimeout(advance, 0);
             } catch (e) {
@@ -390,14 +377,12 @@ export function createDebuggerController({
                 const actingThreadId = result.thread ? result.thread.id : MAIN_THREAD_ID;
                 if (isHamster) {
                     render();
-                    dbgFlushNewLogs();
                 }
-                if (result.status === 'finished') { render(); dbgFlushNewLogs(); terminate(); return; }
+                if (result.status === 'finished') { render(); terminate(); return; }
                 if (result.status === 'deadlocked') {
                     const report = result.report || 'All hamsters are blocked';
                     dbgRunning = false;
                     render();
-                    dbgFlushNewLogs();
                     appendLog(report, true);
                     vscodeApi.postMessage({
                         type: 'dbg:output', category: 'stderr', output: report + '\n',
@@ -421,7 +406,6 @@ export function createDebuggerController({
                 if (loc && dbgBreakpoints.has(loc.line)) {
                     dbgRunning = false;
                     render();
-                    dbgFlushNewLogs();
                     vscodeApi.postMessage({
                         type: 'dbg:stopped', reason: 'breakpoint',
                         threadId: actingThreadId, line: loc.line, column: loc.column,
