@@ -100,7 +100,7 @@ export function buildSimulatorHtml(params: SimulatorHtmlParams): string {
             border: 1px solid var(--vscode-panel-border);
             background: var(--vscode-editor-background);
         }
-        #log .log-error { color: var(--vscode-errorForeground); }
+        #log .log-error { color: var(--vscode-errorForeground); white-space: pre-wrap; }
         #terminal-input {
             display: none;
             gap: 6px;

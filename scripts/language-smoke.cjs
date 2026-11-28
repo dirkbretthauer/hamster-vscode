@@ -582,10 +582,12 @@ function runProgram(parser, runner, source, runtime = createRuntime()) {
         `
             int failures = 0;
             String message = "";
+            String getMessageResult = "";
             void main() {
                 try { vor(); } catch (MauerDaException error) {
                     failures = failures + 1;
-                    message = error.getMessage();
+                    message = error.toString();
+                    getMessageResult = error.getMessage();
                 }
                 try { nimm(); } catch (KachelLeerException error) {
                     failures = failures + 1;
@@ -599,6 +601,8 @@ function runProgram(parser, runner, source, runtime = createRuntime()) {
     );
     assert.equal(builtinState.scopes[0].get('failures'), 3);
     assert.match(builtinState.scopes[0].get('message'), /runtime failure from vor/);
+    // Like the reference, a failed hamster command carries no message, only its toString text.
+    assert.equal(builtinState.scopes[0].get('getMessageResult'), null);
 
     assert.throws(
         () => runProgram(parser, runner, `

@@ -13,11 +13,20 @@ import {
 const AUTO_HAMSTER_COLOR = -1;
 const MAX_HAMSTER_COLOR = 9;
 
-/** Tags an `Error` with the Hamster exception type name the runner/debugger expect. */
-export function hamsterError(type, message) {
+/**
+ * Tags an `Error` with the Hamster exception type name the runner/debugger expect.
+ * `tile` is the `{ row, col }` the exception reports through `getReihe`/`getSpalte`.
+ */
+export function hamsterError(type, message, tile) {
     const error = new Error(message);
     error.hamsterExceptionType = type;
+    if (tile) error.hamsterTile = tile;
     return error;
+}
+
+/** The reference's English text, `WallInFrontException (3, 5)`, which is its toString and has no message. */
+function tileError(type, row, col) {
+    return hamsterError(type, type + ' (' + row + ', ' + col + ')', { row, col });
 }
 
 /**
@@ -98,19 +107,19 @@ export function createSimulatorEngine(renderCallback) {
             const h = getHamster(id);
             const nx = h.x + DX[h.dir];
             const ny = h.y + DY[h.dir];
-            if (isWall(nx, ny)) throw hamsterError('WallInFrontException', 'Wall at row=' + ny + ', col=' + nx);
+            if (isWall(nx, ny)) throw tileError('WallInFrontException', ny, nx);
             h.x = nx; h.y = ny; engineLog('[H' + id + '] vor()'); return cloneState(engineState);
         },
         linksUm(id = -1) { const h = getHamster(id); h.dir = (h.dir + 3) % 4; engineLog('[H' + id + '] linksUm()'); return cloneState(engineState); },
         nimm(id = -1) {
             const h = getHamster(id);
             const c = engineState.terrain.corn[h.y][h.x];
-            if (c <= 0) throw hamsterError('TileEmptyException', 'No grain at row=' + h.y + ', col=' + h.x);
+            if (c <= 0) throw tileError('TileEmptyException', h.y, h.x);
             engineState.terrain.corn[h.y][h.x] = c - 1; h.mouth += 1; engineLog('[H' + id + '] nimm()'); return cloneState(engineState);
         },
         gib(id = -1) {
             const h = getHamster(id);
-            if (h.mouth <= 0) throw hamsterError('MouthEmptyException', 'Hamster mouth is empty');
+            if (h.mouth <= 0) throw hamsterError('MouthEmptyException', 'MouthEmptyException');
             engineState.terrain.corn[h.y][h.x] += 1; h.mouth -= 1; engineLog('[H' + id + '] gib()'); return cloneState(engineState);
         },
         vornFrei(id = -1) { const h = getHamster(id); return !isWall(h.x + DX[h.dir], h.y + DY[h.dir]); },

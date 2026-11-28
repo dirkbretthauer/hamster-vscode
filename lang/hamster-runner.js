@@ -24,7 +24,7 @@ export class HamsterLanguageException extends Error {
     constructor(value) {
         const typeName = exceptionTypeName(value);
         const detail = value?.message ? ': ' + value.message : '';
-        super(typeName + detail);
+        super(value?.referenceText ?? typeName + detail);
         this.name = typeName;
         this.value = value;
     }
@@ -58,6 +58,9 @@ const BUILTIN_EXCEPTION_SUPERTYPES = new Map([
     ['Exception', 'Throwable'],
     ['Throwable', 'Object'],
 ]);
+
+/** Failed hamster commands, whose engine text is the reference toString rather than a message. */
+const HAMSTER_FAILURE_TYPES = new Set(['WallInFrontException', 'TileEmptyException', 'MouthEmptyException']);
 
 // ---------------------------------------------------------------------------
 // Hamster instructions that constitute breakpoints (mode A1/B).
@@ -546,10 +549,34 @@ function* programGenerator(state, mainFn) {
     });
     try {
         yield* executeStatementGen(mainFn.body, state, 0);
+    } catch (error) {
+        recordErrorStack(error, state);
+        throw error;
     } finally {
         state.frames.pop();
         state.finished = true;
     }
+}
+
+/**
+ * Records where an error escaping the current frame was thrown, as Java's
+ * stack trace does: innermost call first, each with the line of the statement
+ * it was executing. Outer frames keep the innermost capture.
+ */
+function recordErrorStack(error, state) {
+    if (!error || typeof error !== 'object' || error instanceof RunnerPause || error.hamsterStack) return;
+    error.hamsterStack = state.frames.map(frame => ({
+        name: frame.name,
+        line: (frame.statementLoc || frame.loc)?.line ?? null,
+    })).reverse();
+}
+
+/** The uncaught-error text the simulator log shows: the exception, then one `at` line per frame. */
+export function formatUncaughtError(error) {
+    const text = error instanceof Error ? error.message : String(error);
+    const frames = error?.hamsterStack || [];
+    return [text, ...frames.map(frame =>
+        '    at ' + frame.name + (frame.line ? ' (line ' + frame.line + ')' : ''))].join('\n');
 }
 
 function* initializeClassGen(state, className, callDepth, loc) {
@@ -585,6 +612,9 @@ function* initializeClassGen(state, className, callDepth, loc) {
                         throw new Error('Static initializer blocks cannot return');
                     }
                 }
+            } catch (error) {
+                recordErrorStack(error, state);
+                throw error;
             } finally {
                 state.frames.pop();
             }
@@ -603,6 +633,10 @@ function* initializeClassGen(state, className, callDepth, loc) {
 function* executeStatementGen(node, state, callDepth) {
     if (!node) return undefined;
     consumeEvaluationStep(state);
+    if (node.type !== ASTNodeType.Block && node.loc) {
+        const frame = state.frames[state.frames.length - 1];
+        if (frame) frame.statementLoc = node.loc;
+    }
 
     // Statement-level yield – swallowed by the runner in 'instruction'
     // granularity mode, but observed by the debugger in 'statement' mode so
@@ -1170,6 +1204,9 @@ function* invokeUserFunctionGen(fn, args, state, callDepth, receiver = null, cla
             return fn.returnType === 'void' ? undefined : result.value;
         }
         return fn.returnType === 'void' ? undefined : defaultValueForType(fn.returnType);
+    } catch (error) {
+        recordErrorStack(error, state);
+        throw error;
     } finally {
         if (lock) state.scheduler.exitMonitor(lock);
         state.scopes.pop();
@@ -1719,6 +1756,8 @@ function* invokeConstructorGen(declaration, constructor, args, receiver, state, 
     try {
         const statements = constructor?.body?.statements || [];
         const chainingCall = getConstructorChainingCall(statements[0]);
+        // `this(...)`/`super(...)` run outside executeStatementGen, so record their line here.
+        if (statements[0]?.loc && chainingCall) state.frames[state.frames.length - 1].statementLoc = statements[0].loc;
         if (chainingCall?.kind === 'this') {
             const chainedArgs = [];
             for (const argument of chainingCall.arguments) {
@@ -1787,6 +1826,9 @@ function* invokeConstructorGen(declaration, constructor, args, receiver, state, 
                 return;
             }
         }
+    } catch (error) {
+        recordErrorStack(error, state);
+        throw error;
     } finally {
         state.scopes.pop();
         state.frames.pop();
@@ -2016,10 +2058,42 @@ function createExceptionValue(typeName, args = [], cause = null) {
     };
 }
 
+/**
+ * A failed `vor`/`nimm`/`gib`. As in the reference, it has no message, its
+ * toString is the engine's text (`WallInFrontException (3, 5)`), and wall and
+ * tile failures report their tile through `getReihe`/`getSpalte`.
+ */
+function createHamsterFailureValue(typeName, text, tile) {
+    return {
+        __kind: 'exception',
+        __className: typeName,
+        message: null,
+        cause: null,
+        tile,
+        referenceText: text,
+        toString() {
+            return text;
+        },
+    };
+}
+
+function invokeHamsterFailureMethod(exception, methodName) {
+    switch (methodName) {
+        case 'getMessage':
+        case 'getNachricht': return null;
+        case 'toString': return exception.referenceText;
+        case 'getReihe': if (exception.tile) return exception.tile.row; break;
+        case 'getSpalte': if (exception.tile) return exception.tile.col; break;
+        case 'getCause': return null;
+    }
+    throw new Error('Unknown exception method: ' + methodName);
+}
+
 function invokeExceptionMethod(exception, methodName, args) {
     if (args.length > 0) {
         throw new Error(methodName + ' expects 0 arguments but got ' + args.length);
     }
+    if (exception.referenceText !== undefined) return invokeHamsterFailureMethod(exception, methodName);
     const message = exception.fields &&
         Object.prototype.hasOwnProperty.call(exception.fields, 'message')
         ? exception.fields.message
@@ -2073,6 +2147,11 @@ function normalizeBuiltinFailure(error) {
     const message = error instanceof Error ? error.message : String(error);
     const typeName = error?.hamsterExceptionType;
     if (!typeName) return error;
+    if (HAMSTER_FAILURE_TYPES.has(typeName)) {
+        return new HamsterLanguageException(
+            createHamsterFailureValue(typeName, message, error.hamsterTile || null)
+        );
+    }
     return new HamsterLanguageException(createExceptionValue(typeName, [message], error));
 }
 
