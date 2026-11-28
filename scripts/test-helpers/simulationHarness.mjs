@@ -45,6 +45,7 @@ function loadSimulatorStack() {
         const schedulerUrl = readModule('lang/hamster-scheduler.js', { './hamster-runner.js': runnerUrl });
         const sharedStateUrl = readModule('src/webview/shared/terrainEngineState.js');
         const javaTimeUrl = readModule('src/webview/simulator/javaTime.js');
+        const javaLangUrl = readModule('src/webview/simulator/javaLang.js');
 
         // `engine.js` reaches `parseTerrainFile` as a webview global, published by
         // `src/webview/langBundleEntry.js` (`Object.assign(window, …)`). Headlessly
@@ -60,6 +61,7 @@ function loadSimulatorStack() {
             '../shared/terrainEngineState.js': sharedStateUrl,
             './engine.js': engineUrl,
             './javaTime.js': javaTimeUrl,
+            './javaLang.js': javaLangUrl,
         });
         return {
             parser: await import(parserUrl),
