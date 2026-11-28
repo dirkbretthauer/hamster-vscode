@@ -452,7 +452,10 @@ export function createDebuggerController({
     function disconnect() {
         dbgActive = false;
         dbgCancelOperation();
+        // Ending the session ends its program, so Reset can restore the territory.
+        setRunnerState(null);
         vscodeApi.postMessage({ type: 'clearHighlight' });
+        setStatus('Debug session ended');
     }
 
     function sendStackTrace(requestId, threadId) {

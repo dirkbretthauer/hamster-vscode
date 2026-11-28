@@ -29,6 +29,12 @@ export class HamsterPanel {
     /** URI of the program currently loaded or being debugged, used to resolve the right editor to highlight. */
     private _programUri: vscode.Uri | undefined;
     private _programLoadVersion = 0;
+    /**
+     * The program and `.ter` text the simulator's territory was last loaded for.
+     * Focusing the program again must not reload an unchanged file: that would
+     * discard edits made in the simulator and stop a running program.
+     */
+    private _loadedTerrainKey: string | undefined;
     /** Editors that currently carry the step highlight decoration, so it can be cleared from all of them. */
     private _decoratedEditors = new Set<vscode.TextEditor>();
     private constructor(
@@ -38,6 +44,9 @@ export class HamsterPanel {
         private options: HamsterPanelOptions = {},
     ) {
         this._programUri = options.initialProgramUri;
+        if (options.initialProgramUri) {
+            this._loadedTerrainKey = terrainKey(options.initialProgramUri, options.initialTerrain);
+        }
         this.panel.webview.onDidReceiveMessage(
             msg => this.handleMessage(msg),
             null,
@@ -97,8 +106,12 @@ export class HamsterPanel {
         this.clearHighlight();
     }
 
+    /** Loads the program's `.ter` file (or the default territory) unless it is already loaded unchanged. */
     async sendTerrain(hamUri: vscode.Uri) {
         const terrain = await resolveTerrain(hamUri);
+        const key = terrainKey(hamUri, terrain);
+        if (key === this._loadedTerrainKey) return;
+        this._loadedTerrainKey = key;
         if (terrain) {
             this.sendTerrainContent(terrain);
         } else {
@@ -231,6 +244,10 @@ export class HamsterPanel {
             this.disposables.pop()?.dispose();
         }
     }
+}
+
+function terrainKey(hamUri: vscode.Uri, terrain: string | undefined): string {
+    return hamUri.toString() + '\n' + (terrain || '');
 }
 
 /**
