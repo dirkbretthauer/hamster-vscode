@@ -12,6 +12,10 @@ import { createSimulatorRenderer, DEFAULT_CELL_SIZE, ZOOM_STEP } from './rendere
 import { createDebuggerController } from './debugger.js';
 import { eventToCell, updateHoverText, readCornAmount } from '../shared/terrainHitTest.js';
 
+/** Size of the territory the reference simulator starts with (`SimulationModel`). */
+const STARTUP_TERRAIN_WIDTH = 14;
+const STARTUP_TERRAIN_HEIGHT = 10;
+
 export function bootstrap() {
     const vscodeApi = acquireVsCodeApi();
     const canvas = document.getElementById('terrain');
@@ -418,17 +422,11 @@ export function bootstrap() {
                 break;
             case 'loadTerrain':
                 doStop();
-                try {
-                    engine.loadTerrain(msg.terrain);
-                    statusEl.textContent = 'Terrain loaded';
-                } catch (e) {
-                    statusEl.textContent = 'Terrain error: ' + (e.message || e);
-                    console.error('loadTerrain failed:', e, 'input:', JSON.stringify(msg.terrain).substring(0, 200));
-                }
+                if (loadTerrainOrReport(msg.terrain)) statusEl.textContent = 'Terrain loaded';
                 break;
             case 'resetTerrain':
                 doStop();
-                initEngine(10, 8);
+                initEngine(STARTUP_TERRAIN_WIDTH, STARTUP_TERRAIN_HEIGHT);
                 statusEl.textContent = 'Terrain reset to default';
                 break;
             case 'command':
@@ -453,13 +451,24 @@ export function bootstrap() {
         }
     });
 
-    // Init terrain – use embedded data if provided, else default 10x8
-    if (initialTerrain) {
-        try { engine.loadTerrain(initialTerrain); }
-        catch (e) { initEngine(10, 8); }
-    } else {
-        initEngine(10, 8);
+    /**
+     * Loads `.ter` text; on a format error keeps the current terrain and
+     * reports the error in the status bar and as a VS Code error message.
+     */
+    function loadTerrainOrReport(text) {
+        try {
+            engine.loadTerrain(text);
+            return true;
+        } catch (e) {
+            const message = e.message || String(e);
+            statusEl.textContent = message;
+            vscodeApi.postMessage({ type: 'error', message: 'Could not load the terrain file. ' + message });
+            return false;
+        }
     }
+
+    initEngine(STARTUP_TERRAIN_WIDTH, STARTUP_TERRAIN_HEIGHT);
+    if (initialTerrain) loadTerrainOrReport(initialTerrain);
     if (initialProgram) {
         currentSource = initialProgram;
     }

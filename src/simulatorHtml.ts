@@ -197,7 +197,7 @@ export function buildSimulatorHtml(params: SimulatorHtmlParams): string {
     </div>
     <div class="edit-toolbar">
         <label>W <input type="number" id="ter-w" value="10" min="1" max="30"></label>
-        <label>H <input type="number" id="ter-h" value="8" min="1" max="20"></label>
+        <label>H <input type="number" id="ter-h" value="10" min="1" max="20"></label>
         <button id="btn-new-terrain">New</button>
         <span style="opacity:0.4;margin:0 2px">|</span>
         <button class="active" data-tool="wall">Wall</button>
@@ -224,7 +224,11 @@ export function buildSimulatorHtml(params: SimulatorHtmlParams): string {
     <!-- Simulator engine, runtime adapter, debugger controller, renderer, and UI bootstrap -->
     <script nonce="${nonce}" src="${simulatorScriptUri}"></script>
     <script nonce="${nonce}">
-    document.getElementById('status').textContent = 'Ready \u2013 open a .ham file and click Run';
+    {
+        // Keep a status bootstrap already set, such as a terrain load error.
+        const statusEl = document.getElementById('status');
+        if (statusEl.textContent === 'Loading...') statusEl.textContent = 'Ready \u2013 open a .ham file and click Run';
+    }
     </script>
 </body>
 </html>`;

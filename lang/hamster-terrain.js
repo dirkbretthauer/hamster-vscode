@@ -5,15 +5,22 @@
  * editor webview (terrainEditor.ts) so both read/write terrain data the
  * same way. Pure, DOM-free logic so it can also be unit tested directly.
  *
- * File layout:
- *   line 0:        width
- *   line 1:        height
- *   lines 2..h+1:  one row per terrain line (`#`=wall, `*`=corn pile,
- *                  `^>v<`=hamster facing north/east/south/west on a corn pile)
+ * File layout, as read and written by the reference simulator
+ * (`de/hamster/simulation/model/Terrain.java`):
+ *   line 1:        width
+ *   line 2:        height
+ *   next h lines:  one row per terrain line, at least `width` characters:
+ *                  ` ` floor, `#` wall, `*` corn pile, `^>v<` hamster facing
+ *                  north/east/south/west (its tile may hold corn too)
  *   next N lines:  corn amount for each `*`/hamster cell, in row-major order
  *   next line:     the default hamster's mouth (corn) count
- *   optional line: `@default <x> <y>` selecting which hamster cell is the
- *                  default hamster when more than one hamster is present
+ * Every line is terminated, with CRLF or LF; the reference writes the
+ * platform's line ending and all its sample files use CRLF.
+ *
+ * Extension (not in the reference, which keeps only the last hamster cell):
+ * every hamster cell is loaded as a hamster, and when there is more than one,
+ * an extra `@default <x> <y>` line after the mouth count selects the default
+ * hamster (otherwise the last hamster cell is the default, as in the reference).
  */
 
 const DIR_NORTH = 0;
@@ -23,27 +30,53 @@ const DIR_WEST = 3;
 
 const DIR_CHARS = ['^', '>', 'v', '<'];
 const CHAR_TO_DIR = { '^': DIR_NORTH, '>': DIR_EAST, 'v': DIR_SOUTH, '<': DIR_WEST };
+const FLOOR_CHAR = ' ';
+const WALL_CHAR = '#';
+const CORN_CHAR = '*';
+
+/** A malformed `.ter` file. `line` is the 1-based line the problem was found on. */
+export class TerrainFormatError extends Error {
+    constructor(message, line) {
+        super('Territory error: ' + message + ' (line ' + line + ')');
+        this.name = 'TerrainFormatError';
+        this.line = line;
+    }
+}
+
+/** Reads the non-negative integer on 0-based line `index`, or throws naming `what`. */
+function readCount(lines, index, what, isPositive = false) {
+    const text = (lines[index] ?? '').trim();
+    const value = /^\d+$/.test(text) ? Number(text) : NaN;
+    if (Number.isNaN(value) || (isPositive && value < 1)) {
+        const found = index < lines.length ? '"' + text + '"' : 'end of file';
+        throw new TerrainFormatError('expected ' + what + ', found ' + found, index + 1);
+    }
+    return value;
+}
 
 function normalizeDir(dir) {
     return ((dir % 4) + 4) % 4;
 }
 
 /**
- * Parses `.ter` source text.
- *
- * Returns `null` when the declared width/height is missing or invalid.
- * Otherwise returns `{ width, height, walls, corn, defaultHamster, additionalHamsters }`
+ * Parses `.ter` source text into
+ * `{ width, height, walls, corn, defaultHamster, additionalHamsters, lineEnding }`,
  * where `walls`/`corn` are `height x width` arrays, `defaultHamster` is
- * `{x, y, dir, mouth}`, and `additionalHamsters` is an array of
- * `{x, y, dir, mouth, color}` for any extra hamster cells found.
+ * `{x, y, dir, mouth}`, `additionalHamsters` is an array of
+ * `{x, y, dir, mouth, color}`, and `lineEnding` is `'\r\n'` or `'\n'`,
+ * whichever the file uses.
+ *
+ * Throws `TerrainFormatError` for an invalid size, a short row, an unknown
+ * tile character, or a missing or non-numeric count, where the reference
+ * fails with "Territory error." too.
  */
 export function parseTerrainFile(text) {
-    const lines = String(text).split(/\r?\n/);
-    const width = parseInt(lines[0], 10);
-    const height = parseInt(lines[1], 10);
-    if (!Number.isFinite(width) || !Number.isFinite(height) || width < 1 || height < 1) {
-        return null;
-    }
+    const source = String(text);
+    const lines = source.split(/\r?\n/);
+    // The terminator after the last line does not start another line.
+    if (lines[lines.length - 1] === '') lines.pop();
+    const width = readCount(lines, 0, 'a positive width', true);
+    const height = readCount(lines, 1, 'a positive height', true);
 
     const walls = Array.from({ length: height }, () => new Array(width).fill(0));
     const corn = Array.from({ length: height }, () => new Array(width).fill(0));
@@ -51,24 +84,35 @@ export function parseTerrainFile(text) {
     const hamsterCells = [];
 
     for (let row = 0; row < height; row++) {
-        const line = lines[row + 2] || '';
+        const lineIndex = row + 2;
+        const line = lines[lineIndex];
+        if (line === undefined || line.length < width) {
+            throw new TerrainFormatError('row ' + row + ' has fewer than ' + width + ' tiles', lineIndex + 1);
+        }
         for (let col = 0; col < width; col++) {
-            const c = line[col] || ' ';
-            if (c === '#') walls[row][col] = 1;
-            if (c === '*' || c in CHAR_TO_DIR) cornCells.push([row, col]);
-            if (c in CHAR_TO_DIR) hamsterCells.push({ x: col, y: row, dir: CHAR_TO_DIR[c] });
+            const c = line[col];
+            if (c === WALL_CHAR) {
+                walls[row][col] = 1;
+            } else if (c === CORN_CHAR) {
+                cornCells.push([row, col]);
+            } else if (c in CHAR_TO_DIR) {
+                cornCells.push([row, col]);
+                hamsterCells.push({ x: col, y: row, dir: CHAR_TO_DIR[c] });
+            } else if (c !== FLOOR_CHAR) {
+                throw new TerrainFormatError(
+                    'unknown tile character "' + c + '" in row ' + row + ', column ' + col, lineIndex + 1);
+            }
         }
     }
 
     const base = 2 + height;
     for (let i = 0; i < cornCells.length; i++) {
         const [row, col] = cornCells[i];
-        const val = parseInt(lines[base + i] || '0', 10);
-        corn[row][col] = Number.isNaN(val) ? 0 : val;
+        corn[row][col] = readCount(lines, base + i, 'the grain count of tile (' + row + ', ' + col + ')');
     }
 
     const mouthLine = base + cornCells.length;
-    const mouth = parseInt(lines[mouthLine] || '0', 10);
+    const mouth = readCount(lines, mouthLine, "the default hamster's grain count");
     const defaultMetadata = /^@default\s+(\d+)\s+(\d+)\s*$/.exec(lines[mouthLine + 1] || '');
     const metadataX = defaultMetadata ? parseInt(defaultMetadata[1], 10) : -1;
     const metadataY = defaultMetadata ? parseInt(defaultMetadata[2], 10) : -1;
@@ -76,12 +120,11 @@ export function parseTerrainFile(text) {
     let defaultIndex = hamsterCells.findIndex(h => h.x === metadataX && h.y === metadataY);
     if (defaultIndex < 0) defaultIndex = hamsterCells.length - 1;
 
-    const normalizedMouth = Number.isNaN(mouth) ? 0 : mouth;
-    let defaultHamster = { x: 0, y: 0, dir: DIR_EAST, mouth: normalizedMouth };
+    let defaultHamster = { x: 0, y: 0, dir: DIR_EAST, mouth };
     const additionalHamsters = [];
     if (defaultIndex >= 0) {
         const def = hamsterCells[defaultIndex];
-        defaultHamster = { x: def.x, y: def.y, dir: def.dir, mouth: normalizedMouth };
+        defaultHamster = { x: def.x, y: def.y, dir: def.dir, mouth };
         for (let i = 0; i < hamsterCells.length; i++) {
             if (i === defaultIndex) continue;
             const h = hamsterCells[i];
@@ -89,16 +132,19 @@ export function parseTerrainFile(text) {
         }
     }
 
-    return { width, height, walls, corn, defaultHamster, additionalHamsters };
+    const lineEnding = source.includes('\r\n') ? '\r\n' : '\n';
+    return { width, height, walls, corn, defaultHamster, additionalHamsters, lineEnding };
 }
 
 /**
- * Serializes terrain state back to `.ter` text.
+ * Serializes terrain state back to `.ter` text, terminating every line with
+ * `lineEnding` (pass the loaded file's `lineEnding` to keep it).
  *
  * `hamsters` must include the default hamster (identified by `id === -1`)
- * and any additional hamsters, each `{x, y, dir, mouth, id}`.
+ * and any additional hamsters, each `{x, y, dir, mouth, id}`. Like the
+ * reference, a hamster standing on a wall is written as the hamster.
  */
-export function serializeTerrainFile({ width, height, walls, corn, hamsters }) {
+export function serializeTerrainFile({ width, height, walls, corn, hamsters }, lineEnding = '\n') {
     const defaultHamster = hamsters.find(h => h.id === -1) || { x: 0, y: 0, dir: DIR_EAST, mouth: 0 };
     const lines = [];
     const cornPositions = [];
@@ -106,20 +152,18 @@ export function serializeTerrainFile({ width, height, walls, corn, hamsters }) {
     for (let row = 0; row < height; row++) {
         let line = '';
         for (let col = 0; col < width; col++) {
-            if (walls[row][col]) {
-                line += '#';
-                continue;
-            }
             const hamster = hamsters.find(h => h.x === col && h.y === row);
             const cornAmount = corn[row][col] || 0;
             if (hamster) {
                 line += DIR_CHARS[normalizeDir(hamster.dir)] || '>';
                 cornPositions.push({ x: col, y: row });
+            } else if (walls[row][col]) {
+                line += WALL_CHAR;
             } else if (cornAmount > 0) {
-                line += '*';
+                line += CORN_CHAR;
                 cornPositions.push({ x: col, y: row });
             } else {
-                line += ' ';
+                line += FLOOR_CHAR;
             }
         }
         lines.push(line);
@@ -135,5 +179,5 @@ export function serializeTerrainFile({ width, height, walls, corn, hamsters }) {
     if (hamsters.length > 1) {
         result.push('@default ' + defaultHamster.x + ' ' + defaultHamster.y);
     }
-    return result.join('\n');
+    return result.map(line => line + lineEnding).join('');
 }
