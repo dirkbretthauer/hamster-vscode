@@ -146,7 +146,15 @@ export function createSimulatorEngine(renderCallback, onLogEntry) {
             return cloneState(engineState);
         },
         start() { snapshot = cloneState(engineState); engineState.state = 1; return cloneState(engineState); },
-        reset() { if (snapshot) engineState = cloneState(snapshot); engineState.state = 0; render(); return cloneState(engineState); },
+        /** Like the reference's `SimulationModel.reset`, restores the territory saved by `start` once. */
+        reset() {
+            if (snapshot) engineState = cloneState(snapshot);
+            snapshot = null;
+            engineState.state = 0;
+            render();
+            return cloneState(engineState);
+        },
+        hasRunSnapshot() { return snapshot !== null; },
         vor(id = -1) {
             const h = getHamster(id);
             logged(id, 'vor()', () => {
@@ -251,8 +259,9 @@ export function createSimulatorEngine(renderCallback, onLogEntry) {
             if (value) engineState.terrain.corn[row][col] = 0;
             return cloneState(engineState);
         },
+        /** Walls keep no grain, so they are skipped, as in the reference's `SimulationController.setCorn`. */
         setCorn(col, row, count) {
-            if (inside(col, row)) engineState.terrain.corn[row][col] = Math.max(0, count | 0);
+            if (inside(col, row) && !isWall(col, row)) engineState.terrain.corn[row][col] = Math.max(0, count | 0);
             return cloneState(engineState);
         },
         setDefaultHamster(col, row, dir) {
@@ -267,6 +276,11 @@ export function createSimulatorEngine(renderCallback, onLogEntry) {
             const h = getHamster(-1);
             const d = (turns | 0);
             h.dir = ((h.dir + d) % 4 + 4) % 4;
+            return cloneState(engineState);
+        },
+        setDefaultHamsterMouth(count) {
+            const numericCount = Number(count);
+            getHamster(-1).mouth = Number.isFinite(numericCount) ? Math.max(0, Math.trunc(numericCount)) : 0;
             return cloneState(engineState);
         },
     };

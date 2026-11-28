@@ -688,6 +688,36 @@ test('Hamster.toString, bare rechtsUm and standard-hamster-last ordering match t
     assert.equal(all[all.length - 1].id, -1);
 });
 
+test('Reset restores the territory saved at the run start once, and grain is never put on a wall', async () => {
+    const { createSimulatorEngine } = await import(readWebviewModule('simulator/engine.js', {
+        '../shared/terrainEngineState.js': readWebviewModule('shared/terrainEngineState.js'),
+    }));
+    const { engine, initEngine, getEngineState } = createSimulatorEngine();
+    initEngine(4, 2);
+    const terrain = () => getEngineState().terrain;
+    const standardHamster = () => terrain().hamsters.find(h => h.id === -1);
+    engine.setWall(3, 1, 1);
+    engine.setCorn(3, 1, 5);
+    assert.equal(terrain().corn[1][3], 0, 'grain is not put on a wall');
+    assert.equal(terrain().walls[1][3], 1, 'the Corn tool keeps the wall');
+
+    const startColumn = standardHamster().x;
+    engine.start();
+    engine.vor(-1);
+    engine.setCorn(2, 1, 4);
+    engine.createHamster(1, 0, 1, 0);
+    assert.equal(engine.hasRunSnapshot(), true);
+    engine.reset();
+    assert.equal(standardHamster().x, startColumn);
+    assert.equal(terrain().corn[1][2], 0, 'edits made during the run are undone');
+    assert.equal(terrain().hamsters.length, 1, 'hamsters created by the program are removed');
+    assert.equal(engine.hasRunSnapshot(), false);
+
+    engine.vor(-1);
+    engine.reset();
+    assert.equal(standardHamster().x, startColumn + 1, 'a second Reset changes nothing');
+});
+
 test('hamster colours follow the reference: auto colour is id + 1, clamped to the last colour; log lines are darker except blue', async () => {
     const { hamsterColorIndex, hamsterLogColor } = await import(readWebviewModule('simulator/renderer.js', {
         '../shared/terrainCanvasRenderer.js': readWebviewModule('shared/terrainCanvasRenderer.js'),

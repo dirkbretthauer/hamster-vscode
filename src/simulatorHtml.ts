@@ -189,8 +189,9 @@ export function buildSimulatorHtml(params: SimulatorHtmlParams): string {
         <button id="btn-compile" title="Compile">&#10003; Compile</button>
         <button id="btn-run" title="Run">&#9654; Run</button>
         <button id="btn-step" title="Step">&#9193; Step</button>
+        <button id="btn-pause" title="Pause">&#9208; Pause</button>
         <button id="btn-stop" title="Stop">&#9209; Stop</button>
-        <button id="btn-reset" title="Reset">&#8634; Reset</button>
+        <button id="btn-reset" title="Restore the territory from the start of the last run" disabled>&#8634; Reset</button>
         <div class="zoom-control" role="group" aria-label="Zoom">
             <button id="btn-zoom-out" title="Zoom out" aria-label="Zoom out">-</button>
             <span id="zoom-value" aria-live="polite"></span>
@@ -198,7 +199,7 @@ export function buildSimulatorHtml(params: SimulatorHtmlParams): string {
         </div>
         <div class="speed-control">
             <label for="speed">Speed:</label>
-            <input type="range" id="speed" min="50" max="1000" value="400" step="50">
+            <input type="range" id="speed" min="0" max="1000" value="500" title="Delay after each hamster command; right is faster">
         </div>
     </div>
     <div class="edit-toolbar">
@@ -210,8 +211,10 @@ export function buildSimulatorHtml(params: SimulatorHtmlParams): string {
         <button data-tool="erase">Erase</button>
         <button data-tool="corn">Corn</button>
         <button data-tool="hamster">Move</button>
-        <button data-tool="rotate">Rotate</button>
         <label>Corn <input type="number" id="corn-amount" value="1" min="0"></label>
+        <span style="opacity:0.4;margin:0 2px">|</span>
+        <button id="btn-turn" title="Turn the hamster left">Turn</button>
+        <label title="Grains in the hamster's mouth">Mouth <input type="number" id="mouth-amount" value="0" min="0"></label>
         <span id="hover-info">Row -, Col -</span>
     </div>
     <div id="canvas-container">

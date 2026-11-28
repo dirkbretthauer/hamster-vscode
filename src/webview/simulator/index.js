@@ -15,6 +15,9 @@ import { eventToCell, updateHoverText, readCornAmount } from '../shared/terrainH
 /** Like the reference's log, drop the oldest lines once the text exceeds this many characters. */
 const LOG_CHARACTER_LIMIT = 20000;
 
+/** The reference's delay slider: 0 to 1000 ms after each hamster command, inverted so right is fast. */
+const MAX_COMMAND_DELAY_MS = 1000;
+
 /** Size of the territory the reference simulator starts with (`SimulationModel`). */
 const STARTUP_TERRAIN_WIDTH = 14;
 const STARTUP_TERRAIN_HEIGHT = 10;
@@ -32,6 +35,8 @@ export function bootstrap() {
     const zoomOutButton = document.getElementById('btn-zoom-out');
     const zoomInButton = document.getElementById('btn-zoom-in');
     const zoomValue = document.getElementById('zoom-value');
+    const resetButton = document.getElementById('btn-reset');
+    const mouthInput = document.getElementById('mouth-amount');
 
     const initialDataEl = document.getElementById('initial-data');
     const assetsUri = initialDataEl ? initialDataEl.getAttribute('data-assets-uri') : '';
@@ -82,7 +87,7 @@ export function bootstrap() {
             const id = thread?.hamster?.id;
             return typeof id === 'number' ? id : null;
         },
-        zoomValueEl: zoomValue, zoomOutButton, zoomInButton,
+        zoomValueEl: zoomValue, zoomOutButton, mouthInput,
     });
 
     function readTerminalValue(kind, hamsterId, prompt) {
@@ -121,6 +126,22 @@ export function bootstrap() {
 
     function stopRunLoop() {
         if (runTimerId !== null) { clearTimeout(runTimerId); runTimerId = null; }
+    }
+
+    function commandDelayMs() {
+        return MAX_COMMAND_DELAY_MS - parseInt(speedInput.value, 10);
+    }
+
+    /** Running, paused, or waiting for input: a program that has not ended. */
+    function isProgramActive() {
+        if (runTimerId !== null || resumeAfterInput) return true;
+        const activeScheduler = runnerState?.programState?.scheduler;
+        return Boolean(activeScheduler && !runnerState.finished && !activeScheduler.isFinished());
+    }
+
+    /** As in the reference, Reset restores the territory saved at the last run start, and only once the program has ended. */
+    function updateResetButton() {
+        resetButton.disabled = !engine.hasRunSnapshot() || isProgramActive();
     }
 
     function parseClassModules() {
@@ -171,17 +192,28 @@ export function bootstrap() {
         setRunnerState: (state) => { runnerState = state; },
         compileProgram,
         appendLog,
-        setStatus: (text) => { statusEl.textContent = text; },
+        setStatus: (text) => { statusEl.textContent = text; updateResetButton(); },
         requestTerminalInput,
         cancelTerminalInput,
         stopRunLoop,
         clearLog,
         setCurrentSource: (source) => { currentSource = source; },
-        getSpeedMs: () => parseInt(speedInput.value),
+        getSpeedMs: commandDelayMs,
     });
 
+    /**
+     * The pause after a step: the speed delay after a hamster command, as in
+     * the reference; the step's simulated time while every hamster sleeps,
+     * so `sleep` lasts as long as in the reference; otherwise none.
+     */
+    function delayAfterStepMs(result) {
+        if (result.thread === null) return 1 / window.STEPS_PER_MILLISECOND;
+        return result.instruction?.kind === 'instruction' ? commandDelayMs() : 0;
+    }
+
+    /** Runs one scheduler step; returns whether the program can continue and how long to wait before the next step. */
     function doStepInternal(resumeOnInput) {
-        if (!runnerState || !scheduler || scheduler.isFinished()) return false;
+        if (!runnerState || !scheduler || scheduler.isFinished()) return { hasMore: false, delayMs: 0 };
         try {
             const result = scheduler.step();
 
@@ -203,26 +235,26 @@ export function bootstrap() {
             if (result.status === 'needsInput') {
                 inputThread = result.thread;
                 requestTerminalInput(result.message, resumeOnInput);
-                return true;
+                return { hasMore: true, delayMs: 0 };
             }
             if (result.status === 'deadlocked') {
                 appendLog(result.report || 'All hamsters are blocked', true);
                 statusEl.textContent = 'Deadlocked';
                 vscodeApi.postMessage({ type: 'clearHighlight' });
-                return false;
+                return { hasMore: false, delayMs: 0 };
             }
             if (result.status === 'finished') {
                 runnerState.finished = true;
                 vscodeApi.postMessage({ type: 'clearHighlight' });
-                return false;
+                return { hasMore: false, delayMs: 0 };
             }
-            return true;
+            return { hasMore: true, delayMs: delayAfterStepMs(result) };
         } catch (e) {
             appendLog('Runtime error: ' + (e.message || e), true);
             runnerState.finished = true;
             vscodeApi.postMessage({ type: 'clearHighlight' });
             renderer.render();
-            return false;
+            return { hasMore: false, delayMs: 0 };
         }
     }
 
@@ -258,15 +290,16 @@ export function bootstrap() {
         }
     }
 
+    /** Starts the program, or continues it after Pause or Step. */
     function doRun() {
         if (runTimerId !== null) return;
         if (!runnerState || !scheduler || scheduler.isFinished()) {
             if (!compileProgram()) return;
+            engine.start();
         }
-        engine.start();
         statusEl.textContent = 'Running...';
         function tick() {
-            const hasMore = doStepInternal(() => {
+            const step = doStepInternal(() => {
                 statusEl.textContent = 'Running...';
                 runTimerId = setTimeout(tick, 0);
             });
@@ -274,41 +307,54 @@ export function bootstrap() {
                 runTimerId = null;
                 return;
             }
-            if (hasMore) {
-                runTimerId = setTimeout(tick, parseInt(speedInput.value));
+            if (step.hasMore) {
+                runTimerId = setTimeout(tick, step.delayMs);
             } else {
                 runTimerId = null;
                 statusEl.textContent = 'Finished';
+                updateResetButton();
             }
         }
         tick();
+        updateResetButton();
     }
 
+    /** Runs one step; during a run it pauses first, as the reference only steps a paused program. */
     function doStep() {
+        stopRunLoop();
         if (!runnerState || !scheduler || scheduler.isFinished()) {
             if (!compileProgram()) return;
             engine.start();
         }
-        const hasMore = doStepInternal(doStep);
+        const step = doStepInternal(doStep);
+        updateResetButton();
         if (resumeAfterInput) return;
-        statusEl.textContent = hasMore ? 'Stepped' : 'Finished';
+        statusEl.textContent = step.hasMore ? 'Stepped' : 'Finished';
     }
 
+    /** Halts the run loop but keeps the program, so Run or Step continues it. */
+    function doPause() {
+        if (runTimerId === null) return;
+        stopRunLoop();
+        statusEl.textContent = 'Paused';
+    }
+
+    /** Ends the program; the next Run starts it again on the current territory. */
     function doStop() {
         stopRunLoop();
         cancelTerminalInput();
+        runnerState = null;
+        scheduler = null;
         vscodeApi.postMessage({ type: 'clearHighlight' });
         statusEl.textContent = 'Stopped';
+        updateResetButton();
     }
 
     function doReset() {
-        doStop();
-        runnerState = null;
-        scheduler = null;
+        if (resetButton.disabled) return;
         engine.reset();
-        clearLog();
-        vscodeApi.postMessage({ type: 'clearHighlight' });
         statusEl.textContent = 'Reset';
+        updateResetButton();
     }
 
     function handleCommand(cmd) {
@@ -316,6 +362,7 @@ export function bootstrap() {
             case 'compile': doCompile(); break;
             case 'run': doRun(); break;
             case 'step': doStep(); break;
+            case 'pause': doPause(); break;
             case 'stop': doStop(); break;
             case 'reset': doReset(); break;
         }
@@ -343,6 +390,7 @@ export function bootstrap() {
     document.getElementById('btn-step').addEventListener('click', () =>
         vscodeApi.postMessage({ type: 'commandRequest', command: 'step' })
     );
+    document.getElementById('btn-pause').addEventListener('click', () => handleCommand('pause'));
     document.getElementById('btn-stop').addEventListener('click', () => handleCommand('stop'));
     document.getElementById('btn-reset').addEventListener('click', () => handleCommand('reset'));
     zoomOutButton.addEventListener('click', () => renderer.setZoom(renderer.getCellSize() - ZOOM_STEP));
@@ -368,45 +416,49 @@ export function bootstrap() {
         const w = parseInt(document.getElementById('ter-w').value, 10);
         const h = parseInt(document.getElementById('ter-h').value, 10);
         if (isNaN(w) || isNaN(h) || w < 1 || h < 1) return;
+        doStop();
         initEngine(w, h);
         clearLog();
-        runnerState = null;
-        scheduler = null;
         statusEl.textContent = 'New terrain ' + w + '\u00d7' + h;
+        updateResetButton();
     });
 
+    document.getElementById('btn-turn').addEventListener('click', () => {
+        engine.rotateDefaultHamster(-1);
+        renderer.render();
+    });
+
+    mouthInput.addEventListener('change', () => {
+        engine.setDefaultHamsterMouth(mouthInput.value);
+        renderer.render();
+    });
+
+    /** Like the reference, the territory can be edited while a program runs. */
     function applyTool(cell) {
-        if (runTimerId !== null || !getEngineState()) return;
+        if (!cell || !getEngineState()) return;
         let changed = null;
         try {
             switch (currentTool) {
                 case 'wall':
-                    if (!cell) return;
                     changed = engine.setWall(cell.x, cell.y, 1); break;
                 case 'erase':
-                    if (!cell) return;
                     engine.setWall(cell.x, cell.y, 0);
                     changed = engine.setCorn(cell.x, cell.y, 0); break;
                 case 'corn':
-                    if (!cell) return;
-                    engine.setWall(cell.x, cell.y, 0);
                     changed = engine.setCorn(cell.x, cell.y, readCornAmount(cornInput)); break;
                 case 'hamster':
-                    if (!cell) return;
                     changed = engine.setDefaultHamster(cell.x, cell.y); break;
-                case 'rotate':
-                    changed = engine.rotateDefaultHamster(1); break;
             }
         } catch (err) {
             statusEl.textContent = err.message || 'Edit failed';
             return;
         }
-        if (changed) { renderer.render(); lastPaintCell = cell || null; }
+        if (changed) { renderer.render(); lastPaintCell = cell; }
     }
 
     canvas.addEventListener('mousedown', evt => {
         const cell = eventToCell(evt, canvas, getEngineState()?.terrain);
-        if (currentTool !== 'rotate' && !cell) return;
+        if (!cell) return;
         isDragging = true; lastPaintCell = null;
         applyTool(cell);
     });
@@ -414,7 +466,7 @@ export function bootstrap() {
         const cell = eventToCell(evt, canvas, getEngineState()?.terrain);
         updateHoverText(hoverInfo, getEngineState()?.terrain, cell);
         if (!isDragging) return;
-        if (currentTool !== 'rotate' && cell && lastPaintCell && lastPaintCell.x === cell.x && lastPaintCell.y === cell.y) return;
+        if (cell && lastPaintCell && lastPaintCell.x === cell.x && lastPaintCell.y === cell.y) return;
         applyTool(cell);
     });
     canvas.addEventListener('mouseleave', () => { updateHoverText(hoverInfo, null, null); isDragging = false; lastPaintCell = null; });
@@ -424,23 +476,26 @@ export function bootstrap() {
     window.addEventListener('message', event => {
         const msg = event.data;
         switch (msg.type) {
-            case 'loadProgram':
-                stopRunLoop();
-                cancelTerminalInput();
-                runnerState = null;
-                scheduler = null;
+            case 'loadProgram': {
+                const classSources = Array.isArray(msg.classSources) ? msg.classSources : [];
+                // Run and Step send the saved program first; an unchanged one must not end a paused program.
+                if (msg.source === currentSource && JSON.stringify(classSources) === JSON.stringify(currentClassSources)) break;
+                doStop();
                 currentSource = msg.source;
-                currentClassSources = Array.isArray(msg.classSources) ? msg.classSources : [];
+                currentClassSources = classSources;
                 statusEl.textContent = 'Program loaded';
                 break;
+            }
             case 'loadTerrain':
                 doStop();
                 if (loadTerrainOrReport(msg.terrain)) statusEl.textContent = 'Terrain loaded';
+                updateResetButton();
                 break;
             case 'resetTerrain':
                 doStop();
                 initEngine(STARTUP_TERRAIN_WIDTH, STARTUP_TERRAIN_HEIGHT);
                 statusEl.textContent = 'Terrain reset to default';
+                updateResetButton();
                 break;
             case 'command':
                 handleCommand(msg.command);

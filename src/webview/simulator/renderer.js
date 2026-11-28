@@ -8,8 +8,8 @@ import { drawTerrainBase, drawMouthBubble, drawHamsterFallback } from '../shared
 import { DIRECTION_ARROWS } from '../shared/terrainEngineState.js';
 
 export const DEFAULT_CELL_SIZE = 32;
+/** Like the reference, zooming out stops at 4 px and zooming in has no limit. */
 const MIN_CELL_SIZE = 4;
-const MAX_CELL_SIZE = 96;
 export const ZOOM_STEP = 4;
 
 /** The reference's `Utils.COLORS`: blue, red, green, yellow, cyan, magenta, orange, pink, gray, white. */
@@ -51,9 +51,9 @@ export function hamsterLogColor(hamster) {
  * @param {() => object} deps.getEngineState
  * @param {HTMLElement} deps.zoomValueEl
  * @param {HTMLButtonElement} deps.zoomOutButton
- * @param {HTMLButtonElement} deps.zoomInButton
+ * @param {HTMLInputElement} deps.mouthInput mirrors the default hamster's mouth content
  */
-export function createSimulatorRenderer({ canvas, ctx, assetsUri, getEngineState, getActiveHamsterId, zoomValueEl, zoomOutButton, zoomInButton }) {
+export function createSimulatorRenderer({ canvas, ctx, assetsUri, getEngineState, getActiveHamsterId, zoomValueEl, zoomOutButton, mouthInput }) {
     let cellSize = DEFAULT_CELL_SIZE;
     const tintedSprites = new Map();
     const spriteNames = ['hamsternorth.png', 'hamstereast.png', 'hamstersouth.png', 'hamsterwest.png'];
@@ -134,6 +134,8 @@ export function createSimulatorRenderer({ canvas, ctx, assetsUri, getEngineState
     function render() {
         const state = getEngineState();
         if (!state) return;
+        const defaultHamster = state.terrain.hamsters.find(h => h.id === -1);
+        if (defaultHamster && document.activeElement !== mouthInput) mouthInput.value = String(defaultHamster.mouth);
         drawTerrainBase(ctx, canvas, state.terrain, cellSize);
         const activeId = typeof getActiveHamsterId === 'function' ? getActiveHamsterId() : null;
         for (const h of state.terrain.hamsters) {
@@ -143,10 +145,9 @@ export function createSimulatorRenderer({ canvas, ctx, assetsUri, getEngineState
     }
 
     function setZoom(nextCellSize) {
-        cellSize = Math.min(MAX_CELL_SIZE, Math.max(MIN_CELL_SIZE, nextCellSize));
+        cellSize = Math.max(MIN_CELL_SIZE, nextCellSize);
         zoomValueEl.textContent = cellSize + ' px';
         zoomOutButton.disabled = cellSize === MIN_CELL_SIZE;
-        zoomInButton.disabled = cellSize === MAX_CELL_SIZE;
         render();
     }
 
