@@ -143,7 +143,7 @@ export function createDebuggerController({
                 vscodeApi.postMessage({ type: 'dbg:threadExited', threadId: event.threadId });
             } else if (event.kind === 'error') {
                 const message = 'Runtime error in ' + event.name + ': ' +
-                    (event.error?.message || event.error);
+                    window.formatUncaughtError(event.error);
                 appendLog(message, true);
                 vscodeApi.postMessage({
                     type: 'dbg:output', category: 'stderr', output: message + '\n',

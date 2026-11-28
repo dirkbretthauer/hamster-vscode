@@ -656,3 +656,132 @@ test('invalid hamster creation is catchable and Hamster.toString describes the h
         'Hamster has not been initialized yet',
     ]);
 });
+
+// ── failed commands, uncaught errors, and tile locks match the reference ────
+
+test('failed commands use the reference texts and report their tile, not a message', async () => {
+    // Hamster at row 1, column 0 facing east with a wall two tiles ahead: row and
+    // column differ, so a swapped pair would show.
+    const run = await runSimulation({
+        terrain: terrainFile(['     ', '> #  '], [0], 0),
+        program: `void main() {
+            vor();
+            try { vor(); }
+            catch (MauerDaException e) {
+                schreib(e.toString());
+                schreib(e.getReihe() + "/" + e.getSpalte());
+                schreib("" + e.getMessage());
+            }
+            try { nimm(); } catch (KachelLeerException e) { schreib("" + e); schreib(e.getReihe() + "/" + e.getSpalte()); }
+            try { gib(); } catch (MaulLeerException e) { schreib("" + e); }
+            linksUm();
+            vor();
+            try { vor(); } catch (WallInFrontException e) { schreib("" + e); }
+        }`,
+    });
+    assert.deepEqual(run.errors, []);
+    assert.deepEqual(run.output, [
+        'WallInFrontException (1, 2)', '1/2', 'null',
+        'TileEmptyException (1, 1)', '1/1',
+        'MouthEmptyException',
+        // The territory edge reports the tile outside it, as the reference does.
+        'WallInFrontException (-1, 1)',
+    ]);
+});
+
+test('an uncaught error reports its line and the call stack, innermost first', async () => {
+    const run = await runSimulation({
+        terrain: terrainFile(['     ', '> #  '], [0], 0),
+        program: `void main() {
+    schreib("start");
+    zweimalVor();
+}
+void zweimalVor() {
+    vor();
+    vor();
+    schreib("unreachable");
+}`,
+    });
+    assert.deepEqual(run.output, ['start']);
+    assert.deepEqual(run.errors, [
+        'WallInFrontException (1, 2)\n    at zweimalVor (line 7)\n    at main (line 3)',
+    ]);
+});
+
+test('an uncaught error in a hamster thread or constructor reports where it was thrown', async () => {
+    const run = await runSimulation({
+        terrain: terrainFile(['>    ', '  #  '], [0], 0),
+        classModules: [`/*class*/class Walker extends Hamster {
+    Walker(int row) {
+        super(row, 0, Hamster.OST, 0);
+    }
+    public void run() {
+        this.vor();
+        this.schritt();
+    }
+    void schritt() {
+        this.vor();
+    }
+}`],
+        program: `/*object-oriented program*/void main() {
+    Walker walker = new Walker(1);
+    walker.start();
+    Walker lost = new Walker(9);
+}`,
+    });
+    assert.equal(run.errors.length, 2);
+    assert.match(run.errors[0], /^HamsterInitializationException: .*outside.*\n {4}at Walker \(line 3\)\n {4}at main \(line 4\)$/);
+    assert.equal(run.errors[1], 'WallInFrontException (1, 2)\n    at schritt (line 10)\n    at run (line 7)');
+});
+
+test('Territorium.getKachel returns one lock object per tile that synchronized blocks share', async () => {
+    const identity = await runSimulation({
+        terrain: terrainFile(['>    ', '     '], [0], 0),
+        program: `void main() {
+            Object a = Territorium.getKachel(1, 2);
+            schreib("" + (a == Territorium.getKachel(1, 2)));
+            schreib("" + (a == Territory.getTile(1, 2)));
+            schreib("" + (a == Territorium.getKachel(0, 3)));
+            try { Territorium.getKachel(2, 0); schreib("inside"); }
+            catch (ArrayIndexOutOfBoundsException e) { schreib("outside"); }
+        }`,
+    });
+    assert.deepEqual(identity.errors, []);
+    assert.deepEqual(identity.output, ['true', 'true', 'false', 'outside']);
+
+    // Two hamsters do a read-modify-write split by a command on one shared tile
+    // lock. A fresh object per call would not exclude them and lose updates.
+    const classModule = `/*class*/class Counter extends Hamster {
+        static int total = 0;
+        Counter(int row) { super(row, 0, Hamster.OST, 0); }
+        public void run() {
+            int i = 0;
+            while (i < 6) {
+                synchronized (Territorium.getKachel(0, 0)) {
+                    int seen = Counter.total;
+                    this.linksUm();
+                    Counter.total = seen + 1;
+                }
+                i = i + 1;
+            }
+        }
+    }`;
+    for (let seed = 1; seed <= 10; seed++) {
+        const run = await runSimulation({
+            terrain: terrainFile(['>    ', '>    '], [0, 0], 0),
+            classModules: [classModule],
+            program: `/*object-oriented program*/void main() {
+                Counter a = new Counter(0);
+                Counter b = new Counter(1);
+                a.start();
+                b.start();
+            }`,
+            seed,
+        });
+        assert.deepEqual(run.errors, []);
+        assert.equal(
+            run.scheduler.threads()[0].state.staticFields.get('Counter').get('total'), 12,
+            'the tile lock must exclude the other hamster on seed ' + seed
+        );
+    }
+});

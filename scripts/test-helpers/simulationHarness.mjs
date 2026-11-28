@@ -229,7 +229,8 @@ export async function runSimulation({
     while (true) {
         result = scheduler.step();
         for (const event of result.events) {
-            if (event.kind === 'error') errors.push(event.error.message);
+            // As the simulator log shows it: the exception text plus its `at` lines.
+            if (event.kind === 'error') errors.push(stack.runner.formatUncaughtError(event.error));
         }
         if (result.status === 'needsInput') {
             if (pending.length === 0) { unansweredPrompt = result.message; break; }

@@ -464,6 +464,8 @@ function callCollectionMethod(receiver, methodName, args) {
 export function createHamsterRuntime({ engine, getEngineState, appendLog, readTerminalValue, currentTimeMillis }) {
     const wallClock = typeof currentTimeMillis === 'function' ? currentTimeMillis : () => Date.now();
     let clock = wallClock;
+    /** "row,col" → the tile's lock object (see `tileLock`). */
+    const tileLocks = new Map();
 
     function createCalendarFromArgs(args) {
         const calendar = createJavaCalendar(clock());
@@ -497,9 +499,26 @@ export function createHamsterRuntime({ engine, getEngineState, appendLog, readTe
         return hamsters.map(h => createHamsterRef(h.id, 'Hamster'));
     }
 
+    /**
+     * `Territorium.getKachel(row, col)`: one plain object per tile, the same on
+     * every call, so programs can `synchronized` on a tile. Like the
+     * reference's tile array, a position outside the territory throws.
+     */
+    function tileLock(terrain, row, col) {
+        if (!Number.isInteger(row) || !Number.isInteger(col) || !insideTerrain(terrain, col, row)) {
+            throw javaRuntimeException('ArrayIndexOutOfBoundsException',
+                'Tile (' + row + ', ' + col + ') is outside the territory');
+        }
+        const key = row + ',' + col;
+        if (!tileLocks.has(key)) tileLocks.set(key, { __kind: 'object', className: 'Object', fields: Object.create(null) });
+        return tileLocks.get(key);
+    }
+
     function callTerritoryBuiltin(methodName, args) {
         const terrain = getEngineState().terrain;
         switch (methodName) {
+            case 'getKachel':
+            case 'getTile': return tileLock(terrain, Number(args[0]), Number(args[1]));
             case 'getAnzahlReihen':
             case 'getNumberOfRows': return terrain.height;
             case 'getAnzahlSpalten':

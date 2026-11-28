@@ -168,7 +168,7 @@ export function bootstrap() {
             for (const event of result.events) {
                 if (event.kind === 'error') {
                     appendLog('Runtime error in ' + event.name + ': ' +
-                        (event.error?.message || event.error), true);
+                        window.formatUncaughtError(event.error), true);
                 }
             }
 
