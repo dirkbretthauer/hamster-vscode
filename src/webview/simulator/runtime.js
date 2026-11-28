@@ -13,6 +13,10 @@ import {
     isDateClassName, isCalendarClassName, createJavaDate, createJavaCalendar,
     callJavaDateMethod, callJavaCalendarMethod,
 } from './javaTime.js';
+import {
+    JAVA_LANG_NOT_HANDLED, callStringMethod, callNumberMethod, callJavaLangStatic, javaLangConstant,
+    createJavaLangObject, systemStream, callJavaLangObjectMethod,
+} from './javaLang.js';
 
 const TIMER_CLASS_NAMES = new Set(['Timer', 'java.util.Timer']);
 /** Top-level package names that may start a fully qualified class name such as `java.util.Calendar`. */
@@ -464,6 +468,11 @@ function callCollectionMethod(receiver, methodName, args) {
 export function createHamsterRuntime({ engine, getEngineState, appendLog, readTerminalValue, currentTimeMillis }) {
     const wallClock = typeof currentTimeMillis === 'function' ? currentTimeMillis : () => Date.now();
     let clock = wallClock;
+    /** Output and input for `System.out`/`System.err` and `Scanner(System.in)`, on the log and terminal. */
+    const javaLangIo = {
+        print: (text, isError) => appendLog(text, isError),
+        read: kind => readTerminalValue(kind, -1, ''),
+    };
     /** "row,col" → the tile's lock object (see `tileLock`). */
     const tileLocks = new Map();
 
@@ -610,6 +619,8 @@ export function createHamsterRuntime({ engine, getEngineState, appendLog, readTe
             if (TIMER_TASK_CLASS_NAMES.has(className)) {
                 return { __kind: 'object', className: 'TimerTask', fields: Object.create(null) };
             }
+            const javaLangObject = createJavaLangObject(className, args);
+            if (javaLangObject !== JAVA_LANG_NOT_HANDLED) return javaLangObject;
             if (className.endsWith('Hamster')) {
                 if (args.length === 0) {
                     return createHamsterRef(null, className);
@@ -658,6 +669,11 @@ export function createHamsterRuntime({ engine, getEngineState, appendLog, readTe
                     GRAU: 8, GRAY: 8, WEISS: 9, WHITE: 9,
                 };
                 if (Object.prototype.hasOwnProperty.call(constants, property)) return constants[property];
+            }
+            if (receiver && receiver.__kind === 'class') {
+                const className = simpleClassName(receiver.name);
+                const value = className === 'System' ? systemStream(property) : javaLangConstant(className, property);
+                if (value !== undefined) return value;
             }
             if (receiver && receiver.__kind === 'class' && isCalendarClassName(receiver.name) &&
                 Object.prototype.hasOwnProperty.call(CALENDAR_CONSTANTS, property)) {
@@ -718,9 +734,16 @@ export function createHamsterRuntime({ engine, getEngineState, appendLog, readTe
             }
             if (receiver && receiver.__kind === 'class') return this.callBuiltin(receiver.name + '.' + methodName, args);
             if (typeof receiver === 'string') {
-                if (methodName === 'equals') return receiver === String(args?.[0] ?? '');
-                if (methodName === 'equalsIgnoreCase') return receiver.toLowerCase() === String(args?.[0] ?? '').toLowerCase();
-                if (methodName === 'length') return receiver.length;
+                const result = callStringMethod(receiver, methodName, args);
+                if (result !== JAVA_LANG_NOT_HANDLED) return result;
+            }
+            if (typeof receiver === 'number') {
+                const result = callNumberMethod(receiver, methodName, args);
+                if (result !== JAVA_LANG_NOT_HANDLED) return result;
+            }
+            if (receiver && receiver.__kind === 'object') {
+                const result = callJavaLangObjectMethod(receiver, methodName, args, javaLangIo);
+                if (result !== JAVA_LANG_NOT_HANDLED) return result;
             }
             if (receiver && receiver.__kind === 'object' && !receiver.__className) {
                 throw unprovidedClassError(receiver.className, methodName);
@@ -728,7 +751,6 @@ export function createHamsterRuntime({ engine, getEngineState, appendLog, readTe
             throw new Error('Unsupported method call: ' + methodName);
         },
         callBuiltin(name, args) {
-            if (name === 'Math.random') return Math.random();
             const separator = name.lastIndexOf('.');
             const receiverName = separator >= 0 ? name.slice(0, separator) : '';
             const rawMethodName = separator >= 0 ? name.slice(separator + 1) : name;
@@ -737,6 +759,8 @@ export function createHamsterRuntime({ engine, getEngineState, appendLog, readTe
             if (receiverName === 'Territorium' || receiverName === 'Territory') {
                 return callTerritoryBuiltin(rawMethodName, args);
             }
+            const javaLangResult = callJavaLangStatic(simpleClassName(receiverName), rawMethodName, args);
+            if (javaLangResult !== JAVA_LANG_NOT_HANDLED) return javaLangResult;
             if (isCalendarClassName(receiverName) && rawMethodName === 'getInstance') {
                 if (args.length > 0) throw new Error('Calendar.getInstance expects no arguments');
                 return createJavaCalendar(clock());

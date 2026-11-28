@@ -24,6 +24,7 @@ function readWebviewModule(relativePath, replacements = {}) {
 async function loadSimulatorRuntime(options = {}) {
     const sharedStateUrl = readWebviewModule('shared/terrainEngineState.js');
     const javaTimeUrl = readWebviewModule('simulator/javaTime.js');
+    const javaLangUrl = readWebviewModule('simulator/javaLang.js');
     const engineUrl = readWebviewModule('simulator/engine.js', {
         '../shared/terrainEngineState.js': sharedStateUrl,
     });
@@ -31,6 +32,7 @@ async function loadSimulatorRuntime(options = {}) {
         '../shared/terrainEngineState.js': sharedStateUrl,
         './engine.js': engineUrl,
         './javaTime.js': javaTimeUrl,
+        './javaLang.js': javaLangUrl,
     });
     const { createSimulatorEngine } = await import(engineUrl);
     const { createHamsterRuntime } = await import(runtimeUrl);

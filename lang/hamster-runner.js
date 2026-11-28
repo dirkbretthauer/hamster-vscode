@@ -46,6 +46,8 @@ const BUILTIN_EXCEPTION_SUPERTYPES = new Map([
     ['ArrayIndexOutOfBoundsException', 'IndexOutOfBoundsException'],
     ['StringIndexOutOfBoundsException', 'IndexOutOfBoundsException'],
     ['IndexOutOfBoundsException', 'RuntimeException'],
+    ['ArithmeticException', 'RuntimeException'],
+    ['NumberFormatException', 'IllegalArgumentException'],
     ['IllegalArgumentException', 'RuntimeException'],
     ['IllegalStateException', 'RuntimeException'],
     ['IllegalMonitorStateException', 'RuntimeException'],
@@ -896,7 +898,7 @@ function* evalExpressionGen(node, state, callDepth) {
         case ASTNodeType.UnaryExpression: {
             const value = yield* evalExpressionGen(node.argument, state, callDepth);
             if (node.operator === '!') return !truthy(value);
-            if (node.operator === '-') return -Number(value);
+            if (node.operator === '-') return javaArithmetic('-', 0, Number(value));
             throw new Error('Unsupported unary operator: ' + node.operator);
         }
 
@@ -906,7 +908,7 @@ function* evalExpressionGen(node, state, callDepth) {
             }
             const reference = yield* resolveAssignmentTargetGen(state, node.argument, null, callDepth);
             const delta = node.operator === '++' ? 1 : -1;
-            const updated = Number(reference.get()) + delta;
+            const updated = javaArithmetic('+', Number(reference.get()), delta);
             reference.set(updated);
             return updated;
         }
@@ -918,7 +920,7 @@ function* evalExpressionGen(node, state, callDepth) {
             const reference = yield* resolveAssignmentTargetGen(state, node.argument, null, callDepth);
             const current = Number(reference.get());
             const delta = node.operator === '++' ? 1 : -1;
-            reference.set(current + delta);
+            reference.set(javaArithmetic('+', current, delta));
             return current;
         }
 
@@ -990,6 +992,7 @@ function* evalCallExpressionGen(node, state, callDepth) {
         }
 
         const receiver = yield* evalExpressionGen(node.callee.object, state, callDepth);
+        if (receiver === null) throw nullPointerException('Cannot invoke ' + methodName + '()');
 
         // Compatibility: static class calls → user functions
         if (receiver && receiver.__kind === 'class') {
@@ -1246,11 +1249,11 @@ function* evalBinaryExpressionGen(node, state, callDepth) {
             if (typeof left === 'string' || typeof right === 'string') {
                 return String(left) + String(right);
             }
-            return Number(left) + Number(right);
-        case '-': return Number(left) - Number(right);
-        case '*': return Number(left) * Number(right);
-        case '/': return Math.trunc(Number(left) / Number(right));
-        case '%': return Number(left) % Number(right);
+            return javaArithmetic('+', Number(left), Number(right));
+        case '-':
+        case '*':
+        case '/':
+        case '%': return javaArithmetic(op, Number(left), Number(right));
         case '==': return left === right;
         case '!=': return left !== right;
         case '<': return Number(left) < Number(right);
@@ -1260,6 +1263,51 @@ function* evalBinaryExpressionGen(node, state, callDepth) {
         default:
             throw new Error('Unsupported binary operator: ' + op);
     }
+}
+
+function isJavaInt(value) {
+    return Number.isInteger(value) && value >= JAVA_INT_MIN && value <= JAVA_INT_MAX;
+}
+
+/**
+ * Java arithmetic without static types: when both operands are int-range
+ * integers the operation is `int` arithmetic, which wraps at 32 bits,
+ * truncates division and throws `ArithmeticException` on division by zero.
+ * Anything else (`Math.random()` results, epoch milliseconds) is plain
+ * floating-point arithmetic, which covers `double` and the large `long`
+ * values the samples use.
+ */
+function javaArithmetic(op, left, right) {
+    if (!isJavaInt(left) || !isJavaInt(right)) {
+        switch (op) {
+            case '+': return left + right;
+            case '-': return left - right;
+            case '*': return left * right;
+            case '/': return left / right;
+            case '%': return left % right;
+        }
+    }
+    switch (op) {
+        case '+': return (left + right) | 0;
+        case '-': return (left - right) | 0;
+        case '*': return Math.imul(left, right);
+        case '/':
+            if (right === 0) throw javaArithmeticException();
+            return (left / right) | 0;
+        case '%':
+            if (right === 0) throw javaArithmeticException();
+            // `| 0` turns JavaScript's -0 (from `-4 % 2`) into Java's 0.
+            return (left % right) | 0;
+    }
+    throw new Error('Unsupported arithmetic operator: ' + op);
+}
+
+function javaArithmeticException() {
+    return new HamsterLanguageException(createExceptionValue('ArithmeticException', ['/ by zero']));
+}
+
+function nullPointerException(action) {
+    return new HamsterLanguageException(createExceptionValue('NullPointerException', [action + ' on null']));
 }
 
 // ---------------------------------------------------------------------------
@@ -1283,9 +1331,7 @@ function* evalMemberExpressionGen(node, state, callDepth) {
 }
 
 function readMemberValue(state, receiver, property, startClass = null) {
-    if (receiver == null) {
-        throw new Error('Cannot read property ' + property + ' of null');
-    }
+    if (receiver == null) throw nullPointerException('Cannot read field ' + property);
     if (Array.isArray(receiver) && property === 'length') {
         return receiver.length;
     }
@@ -1907,9 +1953,9 @@ function applyAssignmentOperator(operator, current, right) {
         if (typeof current === 'string' || typeof right === 'string') {
             return String(current) + String(right);
         }
-        return Number(current) + Number(right);
+        return javaArithmetic('+', Number(current), Number(right));
     }
-    if (operator === '-=') return Number(current) - Number(right);
+    if (operator === '-=') return javaArithmetic('-', Number(current), Number(right));
     throw new Error('Unsupported assignment operator: ' + operator);
 }
 
@@ -1959,9 +2005,7 @@ function* resolveAssignmentTargetGen(state, targetNode, name, callDepth) {
                 fieldStartClass = currentClassName(state);
             }
         }
-        if (receiver == null) {
-            throw new Error('Cannot assign member on null receiver');
-        }
+        if (receiver == null) throw nullPointerException('Cannot assign field ' + targetNode.property);
         if (receiver.__kind === 'class') {
             const staticOwner = findStaticFieldOwner(state, receiver.name, targetNode.property);
             if (staticOwner) {

@@ -19,7 +19,7 @@ import {
 
 // ── basic movement and sensing ──────────────────────────────────────────────
 
-for (const index of ['-1', '1', '5', '"0.5"', '0 / 0', '1 / 0']) {
+for (const index of ['-1', '1', '5', '"0.5"']) {
     for (const operation of [`schreib(a[${index}]);`, `a[${index}] = 9;`,
         `a[${index}] += 1;`, `a[${index}]++;`, `++a[${index}];`]) {
         test(`invalid array access throws without changing the array: ${operation}`, async () => {
@@ -784,4 +784,134 @@ test('Territorium.getKachel returns one lock object per tile that synchronized b
             'the tile lock must exclude the other hamster on seed ' + seed
         );
     }
+});
+
+// ── Java numeric semantics and java.lang library (issue #83) ────────────────
+
+test('int arithmetic wraps at 32 bits, truncates division, and leaves long-range values alone', async () => {
+    const run = await runSimulation({
+        program: `void main() {
+            int max = Integer.MAX_VALUE;
+            schreib("" + (max + 1));
+            int big = 100000;
+            schreib("" + (big * big));
+            schreib("" + (Integer.MIN_VALUE / -1));
+            schreib("" + (-7 / 2) + " " + (-7 % 3));
+            max++;
+            schreib("" + max);
+            int min = Integer.MIN_VALUE;
+            min -= 1;
+            schreib("" + min + " " + (-Integer.MIN_VALUE));
+            long large = 3000000000L;
+            schreib("" + (large + large));
+            schreib("" + (Math.sqrt(2) / 2 * 10 > 7));
+        }`,
+    });
+    assert.deepEqual(run.errors, []);
+    assert.deepEqual(run.output, [
+        '-2147483648', '1410065408', '-2147483648', '-3 -1', '-2147483648',
+        '2147483647 -2147483648', '6000000000', 'true',
+    ]);
+});
+
+test('integer division by zero throws ArithmeticException before an array is touched', async () => {
+    const run = await runSimulation({
+        program: `void main() {
+            int[] a = {7};
+            int zero = 0;
+            try { a[1 / zero] = 9; } catch (ArithmeticException e) { schreib(e.getMessage()); }
+            try { schreib("" + (5 % zero)); } catch (RuntimeException e) { schreib("remainder"); }
+            schreib("" + a[0]);
+            schreib("" + (1 / zero));
+        }`,
+    });
+    assert.deepEqual(run.output, ['/ by zero', 'remainder', '7']);
+    assert.deepEqual(run.errors, ['ArithmeticException: / by zero\n    at main (line 7)']);
+});
+
+test('calls and field access on null throw a catchable NullPointerException', async () => {
+    const run = await runSimulation({
+        program: `class Box { int value; }
+        void main() {
+            String text = null;
+            try { text.length(); } catch (NullPointerException e) { schreib("call"); }
+            Box box = null;
+            try { schreib("" + box.value); } catch (NullPointerException e) { schreib("read"); }
+            try { box.value = 1; } catch (RuntimeException e) { schreib("write"); }
+            Hamster nobody = null;
+            nobody.vor();
+        }`,
+    });
+    assert.deepEqual(run.output, ['call', 'read', 'write']);
+    assert.equal(run.errors.length, 1);
+    assert.match(run.errors[0], /^NullPointerException: Cannot invoke vor\(\) on null\n {4}at main \(line 9\)$/);
+});
+
+test('String methods and String.valueOf follow Java, including out-of-range substrings', async () => {
+    const run = await runSimulation({
+        program: `void main() {
+            String paul = "Hallo Paul!";
+            schreib("" + paul.compareTo("Hallo Willi!") + " " + "ab".compareTo("abc"));
+            schreib(paul.substring(6, 10) + "|" + paul.substring(6) + "|" + paul.charAt(1));
+            schreib("" + paul.indexOf(" ") + " " + paul.indexOf("x") + " " + paul.lastIndexOf("l"));
+            schreib("" + paul.startsWith(new String("Hallo")) + paul.endsWith("!") + paul.contains("Pa"));
+            schreib(paul.concat(" Wie geht es?") + "|" + paul.toUpperCase() + "|" + String.valueOf(false));
+            schreib("" + paul.equals("Hallo Paul!") + paul.equals(null) + "a".equalsIgnoreCase("A"));
+            try { paul.substring(4, 2); } catch (StringIndexOutOfBoundsException e) { schreib("range"); }
+            try { paul.charAt(11); } catch (IndexOutOfBoundsException e) { schreib("charAt"); }
+        }`,
+    });
+    assert.deepEqual(run.errors, []);
+    assert.deepEqual(run.output, [
+        '-7 -1',
+        'Paul|Paul!|a',
+        '5 -1 9',
+        'truetruetrue',
+        'Hallo Paul! Wie geht es?|HALLO PAUL!|false',
+        'truefalsetrue',
+        'range', 'charAt',
+    ]);
+});
+
+test('Integer and Math statics and boxed Integers work as in Java', async () => {
+    const run = await runSimulation({
+        program: `void main() {
+            schreib("" + (Integer.parseInt("-12") + 1) + " " + Integer.valueOf("7") + " " + Integer.toString(3));
+            try { Integer.parseInt("12a"); } catch (NumberFormatException e) { schreib(e.getMessage()); }
+            try { Integer.parseInt("2147483648"); } catch (IllegalArgumentException e) { schreib("overflow"); }
+            Object boxed = new Integer(4);
+            Integer unboxed = (Integer) boxed;
+            schreib("" + (unboxed.intValue() + 1) + " " + unboxed.equals(4) + " " + unboxed.compareTo(9));
+            schreib("" + Math.abs(-3) + " " + Math.max(2, 5) + " " + Math.min(2, 5) + " " + Math.pow(2, 10));
+            schreib("" + Math.sqrt(16) + " " + Math.floor(Math.PI) + " " + Math.round(Math.sqrt(2) * 10));
+            schreib("" + (Math.abs(Integer.MIN_VALUE) == Integer.MIN_VALUE));
+        }`,
+    });
+    assert.deepEqual(run.errors, []);
+    assert.deepEqual(run.output, [
+        '-11 7 3', 'For input string: "12a"', 'overflow', '5 true -1', '3 5 2 1024', '4 3 14', 'true',
+    ]);
+});
+
+test('StringBuilder, System.out/err and Scanner(System.in) use the log and terminal input', async () => {
+    const run = await runSimulation({
+        inputs: [3, 'Paula'],
+        program: `import java.util.Scanner;
+        void main() {
+            StringBuilder builder = new StringBuilder("ab");
+            builder.append(1).append("-").append(true);
+            builder.insert(0, ">");
+            schreib(builder.toString() + " " + builder.length());
+            schreib("" + new StringBuilder("abc").reverse());
+            System.out.println("out");
+            System.err.println("err");
+            System.out.print(42);
+            Scanner scanner = new Scanner(System.in);
+            int count = scanner.nextInt();
+            String name = scanner.next();
+            System.out.println(name + " " + (count * 2));
+        }`,
+    });
+    assert.deepEqual(run.errors, []);
+    assert.deepEqual(run.output, ['>ab1-true 9', 'cba', 'out', 'err', '42', 'Paula 6']);
 });

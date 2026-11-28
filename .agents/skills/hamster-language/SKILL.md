@@ -139,7 +139,9 @@ These features exist in the spec but are **not yet implemented**. Use this as a 
 
 ### Lexer gaps
 - `$` not allowed in identifiers
-- Hexadecimal/octal/binary and floating-point literals; `long` literals (`0L`) are accepted but are plain
+- Hexadecimal/octal/binary, floating-point and `char` literals (floating-point and `char` literals need
+  static numeric types first: the runner decides `int` arithmetic from the operand values, see
+  `javaArithmetic`); `long` literals (`0L`) are accepted but are plain
   JavaScript numbers (no 64-bit semantics)
 
 ### Parser gaps (known gaps)
@@ -151,6 +153,11 @@ code from `UnsupportedConstruct`; `npm run conformance` reports such programs se
   (`obj.<T>m()`), `&` type-parameter bounds, multi-catch unions (`catch (A | B e)`), try-with-resources
 
 ### Runner gaps
+- Lambdas and labelled `break`/`continue` are not parsed.
+- Numbers are untyped: `javaArithmetic` treats two int-range integer operands as Java `int` (32-bit
+  wrap, truncating division, `ArithmeticException` on `/ 0` and `% 0`) and anything else as `double`.
+  The `java.lang` subset (`String`, `Math`, `Integer`, `StringBuilder`, `System.out`/`err`,
+  `Scanner(System.in)`) lives in `src/webview/simulator/javaLang.js`.
 - Java library support includes `java.util.Random`'s no-argument/seeded constructors and
   `nextInt(bound)`, and the sample-used subset of `ArrayList`/`Vector`, `Stack`, `LinkedList`, `HashSet`,
   and `HashMap` (see `spec/vscode-port-status.md`). Equality-sensitive collection operations run in

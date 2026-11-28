@@ -1,0 +1,291 @@
+/**
+ * The `java.lang` subset the simulator provides: `String` methods and
+ * `String.valueOf`, `Math`, `Integer` (boxed `Integer`s are plain numbers, as
+ * autoboxing makes them in Java), `StringBuilder`/`StringBuffer`,
+ * `System.out`/`System.err`, and `Scanner(System.in)` on the terminal input.
+ *
+ * Numbers carry no static type: a `char` is a one-character string and Math
+ * functions return plain numbers, so `Math.sqrt(16)` prints as `4`, not `4.0`.
+ */
+
+/** Returned by the dispatchers below when a method is not part of this subset. */
+export const JAVA_LANG_NOT_HANDLED = Symbol('javaLangNotHandled');
+
+const JAVA_INT_MIN = -2147483648;
+const JAVA_INT_MAX = 2147483647;
+const STRING_BUILDER_CLASS_NAMES = new Set([
+    'StringBuilder', 'java.lang.StringBuilder', 'StringBuffer', 'java.lang.StringBuffer',
+]);
+const SCANNER_CLASS_NAMES = new Set(['Scanner', 'java.util.Scanner']);
+const INTEGER_CONSTANTS = { MAX_VALUE: JAVA_INT_MAX, MIN_VALUE: JAVA_INT_MIN };
+const MATH_CONSTANTS = { PI: Math.PI, E: Math.E };
+
+function javaException(typeName, message) {
+    const error = new Error(message);
+    error.name = typeName;
+    error.hamsterExceptionType = typeName;
+    return error;
+}
+
+function isIntRange(value) {
+    return Number.isInteger(value) && value >= JAVA_INT_MIN && value <= JAVA_INT_MAX;
+}
+
+function expectArgs(methodName, args, min, max = min) {
+    if (args.length < min || args.length > max) {
+        const expected = min === max ? String(min) : min + '-' + max;
+        throw new Error(methodName + ' expects ' + expected + ' arguments but got ' + args.length);
+    }
+}
+
+/** A `char` argument is a one-character string; an `int` one is a character code, as in `indexOf(int ch)`. */
+function asSearchText(value) {
+    return typeof value === 'number' ? String.fromCharCode(value) : String(value);
+}
+
+function checkStringIndex(text, index, limit) {
+    if (!Number.isInteger(index) || index < 0 || index > limit) {
+        throw javaException('StringIndexOutOfBoundsException',
+            'String index out of range: ' + index);
+    }
+}
+
+/** Java's `String.compareTo`: the first differing char codes, else the length difference. */
+function compareStrings(left, right) {
+    const shared = Math.min(left.length, right.length);
+    for (let i = 0; i < shared; i++) {
+        if (left.charCodeAt(i) !== right.charCodeAt(i)) return left.charCodeAt(i) - right.charCodeAt(i);
+    }
+    return left.length - right.length;
+}
+
+export function callStringMethod(text, methodName, args) {
+    const [first, second] = args;
+    switch (methodName) {
+        case 'length': expectArgs(methodName, args, 0); return text.length;
+        case 'isEmpty': expectArgs(methodName, args, 0); return text.length === 0;
+        case 'equals': expectArgs(methodName, args, 1); return typeof first === 'string' && text === first;
+        case 'equalsIgnoreCase':
+            expectArgs(methodName, args, 1);
+            return typeof first === 'string' && text.toLowerCase() === first.toLowerCase();
+        case 'charAt':
+            expectArgs(methodName, args, 1);
+            checkStringIndex(text, Number(first), text.length - 1);
+            return text.charAt(Number(first));
+        case 'substring': {
+            expectArgs(methodName, args, 1, 2);
+            const begin = Number(first);
+            const end = args.length > 1 ? Number(second) : text.length;
+            checkStringIndex(text, end, text.length);
+            checkStringIndex(text, begin, end);
+            return text.substring(begin, end);
+        }
+        case 'indexOf':
+            expectArgs(methodName, args, 1, 2);
+            return text.indexOf(asSearchText(first), args.length > 1 ? Math.max(0, Number(second)) : 0);
+        case 'lastIndexOf':
+            expectArgs(methodName, args, 1);
+            return text.lastIndexOf(asSearchText(first));
+        case 'contains': expectArgs(methodName, args, 1); return text.includes(String(first));
+        case 'startsWith': expectArgs(methodName, args, 1); return text.startsWith(String(first));
+        case 'endsWith': expectArgs(methodName, args, 1); return text.endsWith(String(first));
+        case 'compareTo': expectArgs(methodName, args, 1); return compareStrings(text, String(first));
+        case 'compareToIgnoreCase':
+            expectArgs(methodName, args, 1);
+            return compareStrings(text.toLowerCase(), String(first).toLowerCase());
+        case 'concat': expectArgs(methodName, args, 1); return text + String(first);
+        case 'replace':
+            expectArgs(methodName, args, 2);
+            return text.split(asSearchText(first)).join(asSearchText(second));
+        case 'toUpperCase': expectArgs(methodName, args, 0); return text.toUpperCase();
+        case 'toLowerCase': expectArgs(methodName, args, 0); return text.toLowerCase();
+        case 'trim': expectArgs(methodName, args, 0); return text.trim();
+        case 'toString': expectArgs(methodName, args, 0); return text;
+        default: return JAVA_LANG_NOT_HANDLED;
+    }
+}
+
+/** `Integer.parseInt`: optional sign and decimal digits within the int range, else `NumberFormatException`. */
+function parseJavaInt(value) {
+    const text = String(value);
+    const number = /^[+-]?\d+$/.test(text) ? Number(text) : NaN;
+    if (!isIntRange(number)) {
+        throw javaException('NumberFormatException', 'For input string: "' + text + '"');
+    }
+    return number;
+}
+
+function callIntegerStatic(methodName, args) {
+    switch (methodName) {
+        case 'parseInt': expectArgs('Integer.parseInt', args, 1); return parseJavaInt(args[0]);
+        case 'valueOf':
+            expectArgs('Integer.valueOf', args, 1);
+            return typeof args[0] === 'string' ? parseJavaInt(args[0]) : Number(args[0]);
+        case 'toString': expectArgs('Integer.toString', args, 1); return String(args[0]);
+        default: return JAVA_LANG_NOT_HANDLED;
+    }
+}
+
+/** Methods on a boxed number (`Integer`), which the runner holds as the number itself. */
+export function callNumberMethod(number, methodName, args) {
+    switch (methodName) {
+        case 'intValue': expectArgs(methodName, args, 0); return Math.trunc(number) | 0;
+        case 'doubleValue': expectArgs(methodName, args, 0); return number;
+        case 'toString': expectArgs(methodName, args, 0); return String(number);
+        case 'equals': expectArgs(methodName, args, 1); return typeof args[0] === 'number' && args[0] === number;
+        case 'compareTo': {
+            expectArgs(methodName, args, 1);
+            const other = Number(args[0]);
+            return number < other ? -1 : number > other ? 1 : 0;
+        }
+        default: return JAVA_LANG_NOT_HANDLED;
+    }
+}
+
+function callMathStatic(methodName, args) {
+    const numbers = args.map(Number);
+    const [a, b] = numbers;
+    switch (methodName) {
+        case 'random': expectArgs('Math.random', args, 0); return Math.random();
+        // Math.abs(Integer.MIN_VALUE) stays negative in Java: the int wraps.
+        case 'abs': expectArgs('Math.abs', args, 1); return isIntRange(a) ? Math.abs(a) | 0 : Math.abs(a);
+        case 'max': expectArgs('Math.max', args, 2); return Math.max(a, b);
+        case 'min': expectArgs('Math.min', args, 2); return Math.min(a, b);
+        case 'sqrt': expectArgs('Math.sqrt', args, 1); return Math.sqrt(a);
+        case 'pow': expectArgs('Math.pow', args, 2); return Math.pow(a, b);
+        case 'floor': expectArgs('Math.floor', args, 1); return Math.floor(a);
+        case 'ceil': expectArgs('Math.ceil', args, 1); return Math.ceil(a);
+        // Java rounds half up (Math.round(-2.5) is -2), which is also JavaScript's rule.
+        case 'round': expectArgs('Math.round', args, 1); return Math.round(a);
+        default: return JAVA_LANG_NOT_HANDLED;
+    }
+}
+
+/** Static `Math.*`, `Integer.*` and `String.valueOf` calls; `receiverName` is the simple class name. */
+export function callJavaLangStatic(receiverName, methodName, args) {
+    switch (receiverName) {
+        case 'Math': return callMathStatic(methodName, args);
+        case 'Integer': return callIntegerStatic(methodName, args);
+        case 'String':
+            if (methodName !== 'valueOf') return JAVA_LANG_NOT_HANDLED;
+            expectArgs('String.valueOf', args, 1);
+            return String(args[0]);
+        default: return JAVA_LANG_NOT_HANDLED;
+    }
+}
+
+/** `Integer.MAX_VALUE`, `Math.PI`, … ; `undefined` when the class has no such constant. */
+export function javaLangConstant(className, property) {
+    const constants = className === 'Integer' ? INTEGER_CONSTANTS : className === 'Math' ? MATH_CONSTANTS : null;
+    return constants && Object.prototype.hasOwnProperty.call(constants, property) ? constants[property] : undefined;
+}
+
+function createStringBuilder(className, args) {
+    expectArgs(className + ' constructor', args, 0, 1);
+    // `new StringBuilder(16)` sets a capacity, `new StringBuilder("x")` the initial text.
+    const text = typeof args[0] === 'string' ? args[0] : '';
+    const builder = { __kind: 'object', className, text, fields: Object.create(null) };
+    Object.defineProperty(builder, 'toString', { value: () => builder.text, enumerable: false });
+    return builder;
+}
+
+/**
+ * `new String(...)`, `new Integer(...)`, `new StringBuilder(...)` and
+ * `new Scanner(System.in)`; `JAVA_LANG_NOT_HANDLED` for any other class.
+ */
+export function createJavaLangObject(className, args) {
+    if (className === 'String' || className === 'java.lang.String') {
+        expectArgs('String constructor', args, 0, 1);
+        return args.length === 0 ? '' : String(args[0]);
+    }
+    if (className === 'Integer' || className === 'java.lang.Integer') {
+        expectArgs('Integer constructor', args, 1);
+        return typeof args[0] === 'string' ? parseJavaInt(args[0]) : Number(args[0]);
+    }
+    if (STRING_BUILDER_CLASS_NAMES.has(className)) return createStringBuilder(className, args);
+    if (SCANNER_CLASS_NAMES.has(className)) {
+        expectArgs('Scanner constructor', args, 1);
+        if (args[0]?.className !== 'InputStream') {
+            throw new Error('Scanner is only supported on System.in');
+        }
+        return { __kind: 'object', className: 'Scanner', fields: Object.create(null) };
+    }
+    return JAVA_LANG_NOT_HANDLED;
+}
+
+/** `System.out`, `System.err` and `System.in`; `undefined` for other members. */
+export function systemStream(property) {
+    if (property === 'out' || property === 'err') {
+        return { __kind: 'object', className: 'PrintStream', isError: property === 'err', fields: Object.create(null) };
+    }
+    if (property === 'in') return { __kind: 'object', className: 'InputStream', fields: Object.create(null) };
+    return undefined;
+}
+
+function callStringBuilderMethod(builder, methodName, args) {
+    switch (methodName) {
+        case 'append': expectArgs(methodName, args, 1); builder.text += String(args[0]); return builder;
+        case 'insert': {
+            expectArgs(methodName, args, 2);
+            const offset = Number(args[0]);
+            checkStringIndex(builder.text, offset, builder.text.length);
+            builder.text = builder.text.slice(0, offset) + String(args[1]) + builder.text.slice(offset);
+            return builder;
+        }
+        case 'reverse': expectArgs(methodName, args, 0); builder.text = [...builder.text].reverse().join(''); return builder;
+        case 'deleteCharAt': {
+            expectArgs(methodName, args, 1);
+            const index = Number(args[0]);
+            checkStringIndex(builder.text, index, builder.text.length - 1);
+            builder.text = builder.text.slice(0, index) + builder.text.slice(index + 1);
+            return builder;
+        }
+        case 'setLength': {
+            expectArgs(methodName, args, 1);
+            const length = Number(args[0]);
+            if (!Number.isInteger(length) || length < 0) {
+                throw javaException('StringIndexOutOfBoundsException', 'String index out of range: ' + length);
+            }
+            builder.text = builder.text.slice(0, length).padEnd(length, '\u0000');
+            return undefined;
+        }
+        case 'length': expectArgs(methodName, args, 0); return builder.text.length;
+        case 'charAt':
+            expectArgs(methodName, args, 1);
+            checkStringIndex(builder.text, Number(args[0]), builder.text.length - 1);
+            return builder.text.charAt(Number(args[0]));
+        case 'toString': expectArgs(methodName, args, 0); return builder.text;
+        default: return JAVA_LANG_NOT_HANDLED;
+    }
+}
+
+/**
+ * Methods on `StringBuilder`, `PrintStream` (`System.out`/`err`) and
+ * `Scanner` objects. `io.print(text, isError)` writes one log line;
+ * `io.read(kind)` reads terminal input like `liesZahl`/`liesZeichenkette`.
+ */
+export function callJavaLangObjectMethod(receiver, methodName, args, io) {
+    if (STRING_BUILDER_CLASS_NAMES.has(receiver.className)) {
+        return callStringBuilderMethod(receiver, methodName, args);
+    }
+    if (receiver.className === 'PrintStream') {
+        // Each print is its own log line: the log has no partial lines.
+        if (methodName === 'println' || methodName === 'print') {
+            expectArgs(methodName, args, methodName === 'println' ? 0 : 1, 1);
+            io.print(args.length > 0 ? String(args[0]) : '', receiver.isError);
+            return undefined;
+        }
+        if (methodName === 'flush') return undefined;
+        return JAVA_LANG_NOT_HANDLED;
+    }
+    if (receiver.className === 'Scanner') {
+        switch (methodName) {
+            case 'nextInt': expectArgs(methodName, args, 0); return io.read('number');
+            case 'next':
+            case 'nextLine': expectArgs(methodName, args, 0); return io.read('string');
+            case 'close': return undefined;
+            default: return JAVA_LANG_NOT_HANDLED;
+        }
+    }
+    return JAVA_LANG_NOT_HANDLED;
+}
