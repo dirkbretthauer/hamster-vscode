@@ -34,9 +34,15 @@ function tileError(type, row, col) {
  *   mirroring the inline render() calls the original webview script made at
  *   those same three points (gameplay/editing ops render via the caller
  *   instead, exactly as before).
+ * @param {(entry: { hamsterId: number|null, text: string, written?: string }) => void} [onLogEntry]
+ *   receives every instruction log line as it happens, formatted like the
+ *   reference's log (`vor();`, `vornFrei() : true`, `vor() : WallInFrontException (1, 2)`).
+ *   `hamsterId` is null for lines the reference does not colour (`init`, territory
+ *   queries); `written` is the text of a `schreib` call.
  */
-export function createSimulatorEngine(renderCallback) {
+export function createSimulatorEngine(renderCallback, onLogEntry) {
     const render = renderCallback || (() => {});
+    const emitLogEntry = onLogEntry || (() => {});
     let engineState = null;
     let snapshot = null;
     let nextId = 0;
@@ -55,16 +61,33 @@ export function createSimulatorEngine(renderCallback) {
         if (!h) throw hamsterError('HamsterNotInitializedException', 'Hamster not initialised');
         return h;
     }
-    function engineLog(msg) {
-        engineState.log.push(msg);
-        if (engineState.log.length > 200) engineState.log = engineState.log.slice(-200);
+    /** Logs one instruction: `call;` when it returns nothing, else `call : result`. */
+    function logInstruction(hamsterId, call, result, written) {
+        const text = result === undefined ? call + ';' : call + ' : ' + result;
+        emitLogEntry(written === undefined ? { hamsterId, text } : { hamsterId, text, written });
+    }
+
+    /**
+     * Runs a hamster command and logs it, with its result when `logsResult`,
+     * or with the failure it throws. Look the hamster up before calling this:
+     * like the reference, a call on an uninitialized hamster is not logged.
+     */
+    function logged(hamsterId, call, action, logsResult = false) {
+        let result;
+        try {
+            result = action();
+        } catch (error) {
+            if (error.hamsterExceptionType) logInstruction(hamsterId, call, error.message);
+            throw error;
+        }
+        logInstruction(hamsterId, call, logsResult ? result : undefined);
+        return result;
     }
 
     function initEngine(w, h) {
         engineState = {
             state: 0,
             terrain: makeTerrain(Math.max(1, w | 0), Math.max(1, h | 0)),
-            log: [],
             terminal: { needsInput: false, prompt: '', output: [] },
         };
         snapshot = null;
@@ -73,6 +96,27 @@ export function createSimulatorEngine(renderCallback) {
         askingHamsterId = null;
         render();
         return engineState;
+    }
+
+    function createValidatedHamster(row, col, dir, mouth, color) {
+        if (!Number.isInteger(row) || !Number.isInteger(col) || !inside(col, row)) {
+            throw hamsterError('HamsterInitializationException', 'Hamster position (' + row + '/' + col + ') is outside the territory');
+        }
+        if (isWall(col, row)) {
+            throw hamsterError('HamsterInitializationException', 'Hamster position (' + row + '/' + col + ') is a wall');
+        }
+        if (!Number.isInteger(dir) || dir < 0 || dir > 3) {
+            throw hamsterError('HamsterInitializationException', 'Invalid hamster direction ' + dir);
+        }
+        if (!Number.isInteger(mouth) || mouth < 0) {
+            throw hamsterError('HamsterInitializationException', 'Invalid number of grains ' + mouth);
+        }
+        const id = nextId++;
+        const isValidColor = Number.isInteger(color) && color >= AUTO_HAMSTER_COLOR && color <= MAX_HAMSTER_COLOR;
+        engineState.terrain.hamsters.push({
+            id, x: col, y: row, dir, mouth, color: isValidColor ? color : AUTO_HAMSTER_COLOR,
+        });
+        return id;
     }
 
     const engine = {
@@ -105,50 +149,66 @@ export function createSimulatorEngine(renderCallback) {
         reset() { if (snapshot) engineState = cloneState(snapshot); engineState.state = 0; render(); return cloneState(engineState); },
         vor(id = -1) {
             const h = getHamster(id);
-            const nx = h.x + DX[h.dir];
-            const ny = h.y + DY[h.dir];
-            if (isWall(nx, ny)) throw tileError('WallInFrontException', ny, nx);
-            h.x = nx; h.y = ny; engineLog('[H' + id + '] vor()'); return cloneState(engineState);
+            logged(id, 'vor()', () => {
+                const nx = h.x + DX[h.dir];
+                const ny = h.y + DY[h.dir];
+                if (isWall(nx, ny)) throw tileError('WallInFrontException', ny, nx);
+                h.x = nx; h.y = ny;
+            });
+            return cloneState(engineState);
         },
-        linksUm(id = -1) { const h = getHamster(id); h.dir = (h.dir + 3) % 4; engineLog('[H' + id + '] linksUm()'); return cloneState(engineState); },
+        linksUm(id = -1) {
+            const h = getHamster(id);
+            logged(id, 'linksUm()', () => { h.dir = (h.dir + 3) % 4; });
+            return cloneState(engineState);
+        },
         nimm(id = -1) {
             const h = getHamster(id);
-            const c = engineState.terrain.corn[h.y][h.x];
-            if (c <= 0) throw tileError('TileEmptyException', h.y, h.x);
-            engineState.terrain.corn[h.y][h.x] = c - 1; h.mouth += 1; engineLog('[H' + id + '] nimm()'); return cloneState(engineState);
+            logged(id, 'nimm()', () => {
+                const c = engineState.terrain.corn[h.y][h.x];
+                if (c <= 0) throw tileError('TileEmptyException', h.y, h.x);
+                engineState.terrain.corn[h.y][h.x] = c - 1; h.mouth += 1;
+            });
+            return cloneState(engineState);
         },
         gib(id = -1) {
             const h = getHamster(id);
-            if (h.mouth <= 0) throw hamsterError('MouthEmptyException', 'MouthEmptyException');
-            engineState.terrain.corn[h.y][h.x] += 1; h.mouth -= 1; engineLog('[H' + id + '] gib()'); return cloneState(engineState);
-        },
-        vornFrei(id = -1) { const h = getHamster(id); return !isWall(h.x + DX[h.dir], h.y + DY[h.dir]); },
-        kornDa(id = -1) { return engineState.terrain.corn[getHamster(id).y][getHamster(id).x] > 0; },
-        maulLeer(id = -1) { return getHamster(id).mouth === 0; },
-        getReihe(id = -1) { return getHamster(id).y; },
-        getSpalte(id = -1) { return getHamster(id).x; },
-        getBlickrichtung(id = -1) { return getHamster(id).dir; },
-        getAnzahlKoerner(id = -1) { return getHamster(id).mouth; },
-        getColor(id = -1) { return getHamster(id).color; },
-        createHamster(row, col, dir, mouth, color = AUTO_HAMSTER_COLOR) {
-            if (!Number.isInteger(row) || !Number.isInteger(col) || !inside(col, row)) {
-                throw hamsterError('HamsterInitializationException', 'Hamster position (' + row + '/' + col + ') is outside the territory');
-            }
-            if (isWall(col, row)) {
-                throw hamsterError('HamsterInitializationException', 'Hamster position (' + row + '/' + col + ') is a wall');
-            }
-            if (!Number.isInteger(dir) || dir < 0 || dir > 3) {
-                throw hamsterError('HamsterInitializationException', 'Invalid hamster direction ' + dir);
-            }
-            if (!Number.isInteger(mouth) || mouth < 0) {
-                throw hamsterError('HamsterInitializationException', 'Invalid number of grains ' + mouth);
-            }
-            const id = nextId++;
-            const isValidColor = Number.isInteger(color) && color >= AUTO_HAMSTER_COLOR && color <= MAX_HAMSTER_COLOR;
-            engineState.terrain.hamsters.push({
-                id, x: col, y: row, dir, mouth, color: isValidColor ? color : AUTO_HAMSTER_COLOR,
+            logged(id, 'gib()', () => {
+                if (h.mouth <= 0) throw hamsterError('MouthEmptyException', 'MouthEmptyException');
+                engineState.terrain.corn[h.y][h.x] += 1; h.mouth -= 1;
             });
-            return id;
+            return cloneState(engineState);
+        },
+        vornFrei(id = -1) {
+            const h = getHamster(id);
+            return logged(id, 'vornFrei()', () => !isWall(h.x + DX[h.dir], h.y + DY[h.dir]), true);
+        },
+        kornDa(id = -1) {
+            const h = getHamster(id);
+            return logged(id, 'kornDa()', () => engineState.terrain.corn[h.y][h.x] > 0, true);
+        },
+        maulLeer(id = -1) { const h = getHamster(id); return logged(id, 'maulLeer()', () => h.mouth === 0, true); },
+        getReihe(id = -1) { const h = getHamster(id); return logged(id, 'getReihe()', () => h.y, true); },
+        getSpalte(id = -1) { const h = getHamster(id); return logged(id, 'getSpalte()', () => h.x, true); },
+        getBlickrichtung(id = -1) { const h = getHamster(id); return logged(id, 'getBlickrichtung()', () => h.dir, true); },
+        getAnzahlKoerner(id = -1) { const h = getHamster(id); return logged(id, 'getAnzahlKoerner()', () => h.mouth, true); },
+        getColor(id = -1) { return getHamster(id).color; },
+        schreib(id, text) {
+            getHamster(id);
+            logInstruction(id, 'schreib("' + text + '")', undefined, text);
+        },
+        logInstruction,
+        createHamster(row, col, dir, mouth, color = AUTO_HAMSTER_COLOR) {
+            // The reference logs `init` uncoloured and names only the exception type on failure.
+            const call = 'init(' + row + ', ' + col + ', ' + dir + ', ' + mouth + ')';
+            try {
+                const id = createValidatedHamster(row, col, dir, mouth, color);
+                logInstruction(null, call);
+                return id;
+            } catch (error) {
+                if (error.hamsterExceptionType) logInstruction(null, call, error.hamsterExceptionType);
+                throw error;
+            }
         },
         getState() { return cloneState(engineState); },
         provideInput(val) {
@@ -214,7 +274,6 @@ export function createSimulatorEngine(renderCallback) {
     return {
         engine,
         initEngine,
-        engineLog,
         inside,
         isWall,
         getHamster,

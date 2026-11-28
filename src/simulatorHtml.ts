@@ -101,6 +101,12 @@ export function buildSimulatorHtml(params: SimulatorHtmlParams): string {
             background: var(--vscode-editor-background);
         }
         #log .log-error { color: var(--vscode-errorForeground); white-space: pre-wrap; }
+        #log .log-hamster { color: var(--hamster-color); }
+        /* The reference's log colours are made for a white background; lighten them so dark themes can read them. */
+        body.vscode-dark #log .log-hamster,
+        body.vscode-high-contrast:not(.vscode-high-contrast-light) #log .log-hamster {
+            color: color-mix(in srgb, var(--hamster-color) 55%, white);
+        }
         #terminal-input {
             display: none;
             gap: 6px;

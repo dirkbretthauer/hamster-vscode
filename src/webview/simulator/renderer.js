@@ -12,28 +12,35 @@ const MIN_CELL_SIZE = 4;
 const MAX_CELL_SIZE = 96;
 export const ZOOM_STEP = 4;
 
-const HAMSTER_COLORS = [
-    { css: '#0000ff', rgb: [0, 0, 255] },
-    { css: '#ff0000', rgb: [255, 0, 0] },
-    { css: '#00ff00', rgb: [0, 255, 0] },
-    { css: '#ffff00', rgb: [255, 255, 0] },
-    { css: '#00ffff', rgb: [0, 255, 255] },
-    { css: '#ff00ff', rgb: [255, 0, 255] },
-    { css: '#ffc800', rgb: [255, 200, 0] },
-    { css: '#ffafaf', rgb: [255, 175, 175] },
-    { css: '#808080', rgb: [128, 128, 128] },
-    { css: '#ffffff', rgb: [255, 255, 255] },
+/** The reference's `Utils.COLORS`: blue, red, green, yellow, cyan, magenta, orange, pink, gray, white. */
+const HAMSTER_RGB = [
+    [0, 0, 255], [255, 0, 0], [0, 255, 0], [255, 255, 0], [0, 255, 255],
+    [255, 0, 255], [255, 200, 0], [255, 175, 175], [128, 128, 128], [255, 255, 255],
 ];
+const MAX_COLOR_INDEX = HAMSTER_RGB.length - 1;
+/** Java's `Color.darker()` factor. */
+const DARKER_FACTOR = 0.7;
 
-/** Auto (-1) hamsters render in the simulator's default colour, red. */
-const AUTO_COLOR_VALUE = -1;
-const DEFAULT_AUTO_COLOR_INDEX = 1;
+/**
+ * The colour a hamster is drawn and logged in, as the reference's
+ * `SimulationPanel.drawHamster` picks it: an auto-coloured (-1) hamster uses
+ * the colour after its id (the first created hamster is red), and colours
+ * above white clamp to white. The default hamster is blue.
+ */
+export function hamsterColorIndex(hamster) {
+    const color = Math.trunc(Number(hamster.color));
+    const index = Number.isFinite(color) && color >= 0 ? color : hamster.id + 1;
+    return Math.min(Math.max(index, 0), MAX_COLOR_INDEX);
+}
 
-function getHamsterColorIndex(color) {
-    const numericColor = Number(color);
-    const index = Number.isFinite(numericColor) ? Math.trunc(numericColor) : 0;
-    if (index === AUTO_COLOR_VALUE) return DEFAULT_AUTO_COLOR_INDEX;
-    return ((index % HAMSTER_COLORS.length) + HAMSTER_COLORS.length) % HAMSTER_COLORS.length;
+/**
+ * CSS colour of a hamster's log lines, as in the reference's `LogPanel`: its
+ * drawing colour made darker, except blue, which stays as it is.
+ */
+export function hamsterLogColor(hamster) {
+    const index = hamsterColorIndex(hamster);
+    const rgb = index === 0 ? HAMSTER_RGB[0] : HAMSTER_RGB[index].map(channel => Math.floor(channel * DARKER_FACTOR));
+    return 'rgb(' + rgb.join(', ') + ')';
 }
 
 /**
@@ -67,7 +74,7 @@ export function createSimulatorRenderer({ canvas, ctx, assetsUri, getEngineState
         if (cached) return cached;
 
         try {
-            const color = HAMSTER_COLORS[colorIndex];
+            const [red, green, blue] = HAMSTER_RGB[colorIndex];
             const tinted = document.createElement('canvas');
             tinted.width = sprite.naturalWidth;
             tinted.height = sprite.naturalHeight;
@@ -76,12 +83,13 @@ export function createSimulatorRenderer({ canvas, ctx, assetsUri, getEngineState
             tintedContext.drawImage(sprite, 0, 0);
             const imageData = tintedContext.getImageData(0, 0, tinted.width, tinted.height);
             const pixels = imageData.data;
+            // The reference's `ColorFilter`: each channel is the colour masked by
+            // the pixel's blue channel, so the black outline stays black.
             for (let i = 0; i < pixels.length; i += 4) {
-                if (pixels[i + 2] > pixels[i] && pixels[i + 2] > pixels[i + 1]) {
-                    pixels[i] = color.rgb[0];
-                    pixels[i + 1] = color.rgb[1];
-                    pixels[i + 2] = color.rgb[2];
-                }
+                const mask = pixels[i + 2];
+                pixels[i] = red & mask;
+                pixels[i + 1] = green & mask;
+                pixels[i + 2] = blue & mask;
             }
             tintedContext.putImageData(imageData, 0, 0);
             tintedSprites.set(cacheKey, tinted);
@@ -111,8 +119,7 @@ export function createSimulatorRenderer({ canvas, ctx, assetsUri, getEngineState
     function drawHamster(h) {
         const dir = ((h.dir % 4) + 4) % 4;
         const sprite = sprites[dir];
-        const colorIndex = getHamsterColorIndex(h.color);
-        const color = HAMSTER_COLORS[colorIndex];
+        const colorIndex = hamsterColorIndex(h);
         if (sprite && sprite.complete && sprite.naturalWidth > 0) {
             const x = h.x * cellSize, y = h.y * cellSize, pad = Math.max(1, Math.floor(cellSize * 0.08));
             ctx.drawImage(getTintedSprite(sprite, dir, colorIndex), x + pad, y + pad, cellSize - pad * 2, cellSize - pad * 2);
@@ -121,7 +128,7 @@ export function createSimulatorRenderer({ canvas, ctx, assetsUri, getEngineState
             }
             return;
         }
-        drawHamsterFallback(ctx, h, cellSize, color.css, DIRECTION_ARROWS[dir]);
+        drawHamsterFallback(ctx, h, cellSize, 'rgb(' + HAMSTER_RGB[colorIndex].join(', ') + ')', DIRECTION_ARROWS[dir]);
     }
 
     function render() {

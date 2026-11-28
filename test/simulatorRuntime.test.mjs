@@ -687,3 +687,17 @@ test('Hamster.toString, bare rechtsUm and standard-hamster-last ordering match t
     const all = runtime.callBuiltin('Territorium.getHamster', []);
     assert.equal(all[all.length - 1].id, -1);
 });
+
+test('hamster colours follow the reference: auto colour is id + 1, clamped to the last colour; log lines are darker except blue', async () => {
+    const { hamsterColorIndex, hamsterLogColor } = await import(readWebviewModule('simulator/renderer.js', {
+        '../shared/terrainCanvasRenderer.js': readWebviewModule('shared/terrainCanvasRenderer.js'),
+        '../shared/terrainEngineState.js': readWebviewModule('shared/terrainEngineState.js'),
+    }));
+    assert.equal(hamsterColorIndex({ id: -1, color: -1 }), 0);
+    assert.equal(hamsterColorIndex({ id: 0, color: -1 }), 1);
+    assert.equal(hamsterColorIndex({ id: 12, color: -1 }), 9);
+    assert.equal(hamsterColorIndex({ id: 0, color: 4 }), 4);
+    assert.equal(hamsterLogColor({ id: -1, color: -1 }), 'rgb(0, 0, 255)');
+    assert.equal(hamsterLogColor({ id: 0, color: -1 }), 'rgb(178, 0, 0)');
+    assert.equal(hamsterLogColor({ id: 0, color: 6 }), 'rgb(178, 140, 0)');
+});

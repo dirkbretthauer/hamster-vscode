@@ -212,6 +212,16 @@ function javaRuntimeException(typeName, message) {
     return error;
 }
 
+/** `Territorium` query → the name its instruction log line uses (`hamster.*` labels in the reference). */
+const TERRITORY_LOG_NAMES = {
+    getAnzahlReihen: 'getAnzahlReihen', getNumberOfRows: 'getAnzahlReihen',
+    getAnzahlSpalten: 'getAnzahlSpalten', getNumberOfColumns: 'getAnzahlSpalten',
+    mauerDa: 'Mauer', wall: 'Mauer',
+    getAnzahlKoerner: 'getAnzahlKoerner', getNumberOfGrains: 'getAnzahlKoerner',
+    getAnzahlHamster: 'getAnzahlHamster', getNumberOfHamsters: 'getAnzahlHamster',
+    getHamster: 'getHamster',
+};
+
 const UNINITIALIZED_HAMSTER_TEXT = 'Hamster has not been initialized yet';
 const DIRECTION_NAMES = ['NORTH', 'EAST', 'SOUTH', 'WEST'];
 
@@ -462,7 +472,8 @@ function callCollectionMethod(receiver, methodName, args) {
  * @param {object} deps
  * @param {object} deps.engine the simulator engine's built-in API (vor/nimm/...)
  * @param {() => object} deps.getEngineState live (non-cloned) engine state
- * @param {(text: string) => void} deps.appendLog writes a line to the on-screen log
+ * @param {(text: string, isError?: boolean) => void} deps.appendLog writes `System.out`/`System.err`
+ *   output to the on-screen log (hamster commands log through the engine)
  * @param {(kind: 'number'|'string', hamsterId: number, prompt: string) => (number|string)} deps.readTerminalValue
  */
 export function createHamsterRuntime({ engine, getEngineState, appendLog, readTerminalValue, currentTimeMillis }) {
@@ -497,6 +508,14 @@ export function createHamsterRuntime({ engine, getEngineState, appendLog, readTe
         return ref;
     }
 
+    /** `liesZahl`/`liesZeichenkette`, logged with the value once it was typed (Scanner reads are not logged). */
+    function readAndLog(kind, hamsterId, prompt) {
+        const value = readTerminalValue(kind, hamsterId, prompt);
+        const call = (kind === 'number' ? 'liesZahl' : 'liesZeichenkette') + '("' + (prompt === undefined ? '' : String(prompt)) + '")';
+        engine.logInstruction(hamsterId, call, value);
+        return value;
+    }
+
     function territoryHamsters(args) {
         let hamsters = getEngineState().terrain.hamsters;
         if (args.length >= 2) {
@@ -523,7 +542,23 @@ export function createHamsterRuntime({ engine, getEngineState, appendLog, readTe
         return tileLocks.get(key);
     }
 
+    /**
+     * `Territorium` queries and their instruction log line, which the
+     * reference writes for every query except `getKachel` (`Mauer` is its
+     * log label for `mauerDa`). A call with a row and column names them.
+     */
     function callTerritoryBuiltin(methodName, args) {
+        const result = queryTerritory(methodName, args);
+        const logName = TERRITORY_LOG_NAMES[methodName];
+        if (logName) {
+            const cell = args.length >= 2 ? Number(args[0]) + ', ' + Number(args[1]) : '';
+            const logged = Array.isArray(result) ? '[' + result.map(h => h.id).join(', ') + ']' : result;
+            engine.logInstruction(null, logName + '(' + cell + ')', logged);
+        }
+        return result;
+    }
+
+    function queryTerritory(methodName, args) {
         const terrain = getEngineState().terrain;
         switch (methodName) {
             case 'getKachel':
@@ -568,9 +603,9 @@ export function createHamsterRuntime({ engine, getEngineState, appendLog, readTe
             case 'getColor':
             case 'getFarbe': return engine.getColor(hid);
             case 'toString': return describeHamster(getEngineState().terrain, hid);
-            case 'schreib': appendLog(String(args.length > 0 ? args[0] : '')); return undefined;
-            case 'liesZahl': return readTerminalValue('number', hid, args[0]);
-            case 'liesZeichenkette': return readTerminalValue('string', hid, args[0]);
+            case 'schreib': engine.schreib(hid, String(args.length > 0 ? args[0] : '')); return undefined;
+            case 'liesZahl': return readAndLog('number', hid, args[0]);
+            case 'liesZeichenkette': return readAndLog('string', hid, args[0]);
             // No matching built-in method: fall through to the generic class/string
             // handling below, which ends in "Unsupported method call" for hamsters.
             default: return HAMSTER_METHOD_NOT_HANDLED;
@@ -776,7 +811,7 @@ export function createHamsterRuntime({ engine, getEngineState, appendLog, readTe
             }
             if ((receiverName === 'Hamster' || receiverName.endsWith('Hamster')) &&
                 (rawMethodName === 'getAnzahlHamster' || rawMethodName === 'getNumberOfHamsters')) {
-                return getEngineState().terrain.hamsters.length;
+                return callTerritoryBuiltin('getAnzahlHamster', []);
             }
             const isHamsterReceiver = receiverName === 'Hamster' || receiverName.endsWith('Hamster');
             const methodName = !receiverName || isHamsterReceiver
@@ -807,9 +842,9 @@ export function createHamsterRuntime({ engine, getEngineState, appendLog, readTe
                         Number(args[0]), Number(args[1]), Number(args[2]), Number(args[3]),
                         args.length >= 5 ? Number(args[4]) : undefined,
                     );
-                case 'schreib': appendLog(String(args.length > 0 ? args[0] : '')); return undefined;
-                case 'liesZahl': return readTerminalValue('number', defaultHamsterId([]), args[0]);
-                case 'liesZeichenkette': return readTerminalValue('string', defaultHamsterId([]), args[0]);
+                case 'schreib': engine.schreib(-1, String(args.length > 0 ? args[0] : '')); return undefined;
+                case 'liesZahl': return readAndLog('number', -1, args[0]);
+                case 'liesZeichenkette': return readAndLog('string', -1, args[0]);
                 default: throw new Error('Unknown function: ' + name);
             }
         },
