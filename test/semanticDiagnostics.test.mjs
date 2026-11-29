@@ -160,3 +160,13 @@ test('accepts locals assigned on every path that reaches the read', () => {
     assert.deepEqual(messagesFor('boolean DEBUG = true;\nvoid main() { int x; if (DEBUG) { x = 1; } schreib("" + x); }'), []);
     assert.deepEqual(messagesFor('void f(int x) { schreib("" + x); }\nvoid main() { int[] a = {1}; for (int v : a) { f(v); } }'), []);
 });
+
+test('a local read in its own initializer is reported, not looped on', { timeout: 2000 }, () => {
+    assert.deepEqual(
+        messagesFor('void main() { int a = a; if (a > 0) { vor(); } }'),
+        ["Variable 'a' might not have been initialized"]
+    );
+    let chain = 'int x0 = 1; ';
+    for (let index = 1; index <= 30; index++) chain += `int x${index} = x${index - 1} + x${index - 1}; `;
+    assert.deepEqual(messagesFor(`void main() { ${chain} while (x30 > 0) { vor(); } }`), []);
+});
