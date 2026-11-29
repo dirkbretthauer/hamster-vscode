@@ -56,6 +56,18 @@ test('empty arrays and nested arrays check bounds and support exception supertyp
     assert.deepEqual(run.output, ['empty', 'outer', 'inner', '4', '6']);
 });
 
+test('final local and for-each variables parse and run', async () => {
+    const run = await runSimulation({
+        program: `void main() {
+            final int limit = 2;
+            final int[] values = {limit, limit + 1};
+            for (final int value : values) { schreib(value); }
+        }`,
+    });
+    assert.deepEqual(run.errors, []);
+    assert.deepEqual(run.output, ['2', '3']);
+});
+
 test('valid array updates evaluate their index once and preserve prefix/postfix values', async () => {
     const run = await runSimulation({
         program: `void main() {
