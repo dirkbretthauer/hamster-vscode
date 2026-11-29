@@ -153,7 +153,9 @@ code from `UnsupportedConstruct`; `npm run conformance` reports such programs se
   (`obj.<T>m()`), `&` type-parameter bounds, multi-catch unions (`catch (A | B e)`), try-with-resources
 
 ### Runner gaps
-- Lambdas and labelled `break`/`continue` are not parsed.
+- Lambdas and labelled `break`/`continue` are not parsed. Plain `continue` parses as an expression
+  statement holding the identifier `continue`: the runner fails with "Unknown variable: continue" and the
+  semantic pass reports "Unknown variable 'continue'" (no reference sample uses it).
 - Numbers are untyped: `javaArithmetic` treats two int-range integer operands as Java `int` (32-bit
   wrap, truncating division, `ArithmeticException` on `/ 0` and `% 0`) and anything else as `double`.
   The `java.lang` subset (`String`, `Math`, `Integer`, `StringBuilder`, `System.out`/`err`,
