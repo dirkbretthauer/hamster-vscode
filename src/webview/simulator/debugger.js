@@ -562,5 +562,6 @@ export function createDebuggerController({
     return {
         launch, setBreakpoints, continueRun, next, stepIn, stepOut, pause,
         sendStackTrace, sendScopes, sendVariables, sendThreads, evaluate, disconnect,
+        isActive: () => dbgActive,
     };
 }
