@@ -136,11 +136,14 @@ export function isPanelToHostMessage(value: unknown): value is PanelToHostMessag
 
 export type HostToTerrainEditorMessage = { type: 'loadTerrain'; terrain: string };
 
-export type TerrainEditorToHostMessage = { type: 'terrainChanged'; content: string };
+export type TerrainEditorToHostMessage =
+    | { type: 'ready' }
+    | { type: 'terrainChanged'; content: string };
 
 /** Validates a message posted by the terrain editor webview to the extension host. */
 export function isTerrainEditorToHostMessage(value: unknown): value is TerrainEditorToHostMessage {
-    return isRecord(value) && value.type === 'terrainChanged' && typeof value.content === 'string';
+    if (!isRecord(value)) return false;
+    return value.type === 'ready' || (value.type === 'terrainChanged' && typeof value.content === 'string');
 }
 
 export function isSimulatorCommand(value: unknown): value is SimulatorCommand {

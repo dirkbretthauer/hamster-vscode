@@ -1,10 +1,11 @@
 'use strict';
 /**
  * Minimal, filesystem-backed stand-in for the `vscode` module, covering only
- * the surface the tested host modules use (`Uri.file`/`Uri.joinPath`,
- * `workspace.fs.readFile`/`readDirectory`, `workspace.saveAll`, and
- * `EventEmitter`). Lets them be unit tested against a real temp directory
- * without a full Extension Host.
+ * the surface the tested host modules use (`Uri`, `workspace.fs`,
+ * `workspace.saveAll`, `EventEmitter`, and the edit types). Tests replace
+ * `workspace.applyEdit`/`onDidChangeTextDocument` with fakes. Lets the host
+ * modules be unit tested against a real temp directory without a full
+ * Extension Host.
  */
 const fs = require('node:fs');
 const path = require('node:path');
@@ -35,8 +36,39 @@ class EventEmitter {
     }
 }
 
+class Position {
+    constructor(line, character) {
+        this.line = line;
+        this.character = character;
+    }
+}
+
+class Range {
+    constructor(start, end) {
+        this.start = start;
+        this.end = end;
+    }
+}
+
+class WorkspaceEdit {
+    replacements = [];
+    replace(uri, range, newText) {
+        this.replacements.push({ uri, range, newText });
+    }
+}
+
 const vscode = {
     EventEmitter,
+    Position,
+    Range,
+    WorkspaceEdit,
+    TextDocumentChangeReason: { Undo: 1, Redo: 2 },
+    window: {
+        errors: [],
+        showErrorMessage(message) {
+            this.errors.push(message);
+        },
+    },
     FileType,
     Uri: {
         file: p => makeUri(p),

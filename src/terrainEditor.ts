@@ -36,40 +36,68 @@ export class TerrainEditorProvider implements vscode.CustomTextEditorProvider {
             escapedTerrain, langScriptUri.toString(), terrainEditorScriptUri.toString(),
         );
 
-        // Track the last content we sent to the document to prevent circular updates
-        let lastWebviewContent = '';
+        /**
+         * Webview edits sent to the document whose change events have not arrived yet. Those events
+         * only echo what the webview already shows; every other change (undo, redo, another editor)
+         * is posted, so the webview never paints over a newer document.
+         */
+        const pendingEchoes: string[] = [];
+        let webviewEdits = Promise.resolve();
 
-        webviewPanel.webview.onDidReceiveMessage(async msg => {
+        const messageSubscription = webviewPanel.webview.onDidReceiveMessage(msg => {
             if (!isTerrainEditorToHostMessage(msg)) {
                 console.error('Hamster: ignoring malformed message from terrain editor webview:', msg);
                 return;
             }
-            lastWebviewContent = msg.content;
-            await this.updateDocument(document, msg.content);
+            if (msg.type === 'ready') {
+                // A hidden webview is rebuilt from its first HTML when shown again, so resend the document.
+                this.postMessage(webviewPanel, { type: 'loadTerrain', terrain: document.getText() });
+                return;
+            }
+            // One at a time, so the change events arrive in the order of pendingEchoes.
+            webviewEdits = webviewEdits
+                .then(() => this.applyWebviewEdit(document, msg.content, pendingEchoes))
+                .catch(error => {
+                    vscode.window.showErrorMessage(`Hamster: failed to save terrain changes: ${error?.message ?? error}`);
+                });
         });
 
-        // When the document changes externally (e.g. git, undo), reload in the webview
         const changeSubscription = vscode.workspace.onDidChangeTextDocument(e => {
             if (e.document.uri.toString() !== document.uri.toString() || e.contentChanges.length === 0) return;
             const currentText = document.getText();
-            if (currentText === lastWebviewContent) return;
+            if (e.reason === undefined && pendingEchoes[0] === currentText) {
+                pendingEchoes.shift();
+                return;
+            }
             this.postMessage(webviewPanel, { type: 'loadTerrain', terrain: currentText });
         });
-        webviewPanel.onDidDispose(() => changeSubscription.dispose());
+        webviewPanel.onDidDispose(() => {
+            messageSubscription.dispose();
+            changeSubscription.dispose();
+        });
     }
 
     private postMessage(webviewPanel: vscode.WebviewPanel, msg: HostToTerrainEditorMessage) {
         webviewPanel.webview.postMessage(msg);
     }
 
-    private async updateDocument(document: vscode.TextDocument, content: string) {
+    private async applyWebviewEdit(document: vscode.TextDocument, content: string, pendingEchoes: string[]) {
+        // An unchanged document fires no change event, which would leave the echo pending forever.
+        if (content === document.getText()) return;
+        pendingEchoes.push(content);
         const edit = new vscode.WorkspaceEdit();
         const fullRange = new vscode.Range(
             new vscode.Position(0, 0),
             document.lineAt(document.lineCount - 1).range.end,
         );
         edit.replace(document.uri, fullRange, content);
-        const applied = await vscode.workspace.applyEdit(edit);
+        let applied = false;
+        try {
+            applied = await vscode.workspace.applyEdit(edit);
+        } finally {
+            const pending = pendingEchoes.indexOf(content);
+            if (!applied && pending >= 0) pendingEchoes.splice(pending, 1);
+        }
         if (!applied) {
             vscode.window.showErrorMessage('Hamster: failed to save terrain changes to the document.');
         }
