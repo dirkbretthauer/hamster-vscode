@@ -40,6 +40,8 @@ const EXCHANGER_CLASS_NAMES = concurrentClassNames('Exchanger');
 const ARRAY_BLOCKING_QUEUE_CLASS_NAMES = concurrentClassNames('ArrayBlockingQueue');
 const LINKED_BLOCKING_QUEUE_CLASS_NAMES = concurrentClassNames('LinkedBlockingQueue');
 const SYNCHRONOUS_QUEUE_CLASS_NAMES = concurrentClassNames('SynchronousQueue');
+const FUTURE_TASK_CLASS_NAMES = concurrentClassNames('FutureTask');
+const THREAD_CLASS_NAMES = new Set(['Thread', 'java.lang.Thread']);
 
 function concurrentObject(className, properties = {}) {
     return { __kind: 'object', className, ...properties, fields: Object.create(null) };
@@ -49,6 +51,50 @@ function requireIntegerArgument(value, isValid, typeName, message) {
     const number = Number(value);
     if (!Number.isInteger(number) || !isValid(number)) throw javaRuntimeException(typeName, message);
     return number;
+}
+
+/** `new Thread()`, `new Thread(target)`, `new Thread(name)` or `new Thread(target, name)`; the runner starts it. */
+function createJavaThread(className, args) {
+    if (args.length > 2) throw new Error('Thread constructor expects a Runnable and an optional name');
+    const [first = null, second = null] = args;
+    const isNameOnly = typeof first === 'string';
+    return concurrentObject(className, {
+        target: isNameOnly ? null : first,
+        threadName: isNameOnly ? first : (second === null ? null : String(second)),
+    });
+}
+
+/** `new FutureTask(callable)` returns call()'s result; `new FutureTask(runnable, result)` returns `result`. */
+function createJavaFutureTask(className, args) {
+    if (args.length < 1 || args.length > 2) {
+        throw new Error('FutureTask constructor expects a Callable, or a Runnable and its result');
+    }
+    if (args[0] === null || args[0] === undefined) {
+        throw javaRuntimeException('NullPointerException', 'FutureTask needs a task');
+    }
+    return concurrentObject(className, {
+        task: args[0], usesCall: args.length === 1, result: args.length > 1 ? args[1] : null,
+    });
+}
+
+/** `Executors` factories; the pool size bounds how many tasks run at once. */
+function createJavaExecutor(methodName, args) {
+    switch (methodName) {
+        case 'newFixedThreadPool': {
+            if (args.length !== 1) throw new Error('Executors.newFixedThreadPool expects a thread count');
+            const poolSize = requireIntegerArgument(args[0], value => value > 0,
+                'IllegalArgumentException', 'the thread count must be positive');
+            return concurrentObject('ExecutorService', { poolSize });
+        }
+        case 'newSingleThreadExecutor':
+            if (args.length !== 0) throw new Error('Executors.newSingleThreadExecutor expects no arguments');
+            return concurrentObject('ExecutorService', { poolSize: 1 });
+        case 'newCachedThreadPool':
+            if (args.length !== 0) throw new Error('Executors.newCachedThreadPool expects no arguments');
+            return concurrentObject('ExecutorService', { poolSize: Infinity });
+        default:
+            throw new Error('Unknown function: Executors.' + methodName);
+    }
 }
 
 function createJavaCountDownLatch(className, args) {
@@ -638,6 +684,8 @@ export function createHamsterRuntime({ engine, getEngineState, appendLog, readTe
             if (CYCLIC_BARRIER_CLASS_NAMES.has(className)) return createJavaCyclicBarrier(className, args);
             if (EXCHANGER_CLASS_NAMES.has(className)) return createJavaExchanger(className, args);
             if (isBlockingQueueClassName(className)) return createJavaBlockingQueue(className, args);
+            if (FUTURE_TASK_CLASS_NAMES.has(className)) return createJavaFutureTask(className, args);
+            if (THREAD_CLASS_NAMES.has(className)) return createJavaThread(className, args);
             if (className === 'Random' || className === 'java.util.Random') {
                 if (args.length > 1) throw new Error('Random constructor expects zero or one seed argument');
                 const seed = args.length === 0
@@ -794,6 +842,7 @@ export function createHamsterRuntime({ engine, getEngineState, appendLog, readTe
             if (receiverName === 'Territorium' || receiverName === 'Territory') {
                 return callTerritoryBuiltin(rawMethodName, args);
             }
+            if (simpleClassName(receiverName) === 'Executors') return createJavaExecutor(rawMethodName, args);
             const javaLangResult = callJavaLangStatic(simpleClassName(receiverName), rawMethodName, args);
             if (javaLangResult !== JAVA_LANG_NOT_HANDLED) return javaLangResult;
             if (isCalendarClassName(receiverName) && rawMethodName === 'getInstance') {

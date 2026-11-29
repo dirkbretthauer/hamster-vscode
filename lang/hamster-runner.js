@@ -53,6 +53,9 @@ const BUILTIN_EXCEPTION_SUPERTYPES = new Map([
     ['IllegalMonitorStateException', 'RuntimeException'],
     ['NullPointerException', 'RuntimeException'],
     ['BrokenBarrierException', 'Exception'],
+    ['ExecutionException', 'Exception'],
+    ['CancellationException', 'IllegalStateException'],
+    ['RejectedExecutionException', 'RuntimeException'],
     ['NoSuchElementException', 'RuntimeException'],
     ['EmptyStackException', 'RuntimeException'],
     ['InterruptedException', 'Exception'],
@@ -2483,7 +2486,10 @@ function* tryThreadOperationGen(receiver, methodName, args, state, loc) {
     if (!THREAD_INSTANCE_OPERATIONS.has(methodName)) return THREAD_OPERATION_NOT_HANDLED;
 
     const className = receiver.__className || receiver.className || null;
-    let thread = scheduler.threadFor(receiver);
+    // `Thread.currentThread()` on a thread without a hamster object (main, pool and timer threads) returns a handle.
+    let thread = receiver.__kind === 'threadHandle'
+        ? scheduler.threadById(receiver.__threadId)
+        : scheduler.threadFor(receiver);
 
     try {
         switch (methodName) {
@@ -2494,7 +2500,14 @@ function* tryThreadOperationGen(receiver, methodName, args, state, loc) {
                 const runMethod = className
                     ? findMethod(state, className, 'run', 0, false)
                     : null;
-                thread = scheduler.spawn(receiver, runMethod, className || 'Hamster');
+                if (!runMethod && isConcurrentLibraryInstance(receiver, 'Thread')) {
+                    // `new Thread(runnable)` runs its target's run(), or a FutureTask's task.
+                    thread = scheduler.spawnNative(receiver,
+                        threadState => runRunnableGen(receiver.target, threadState),
+                        receiver.threadName || 'Thread');
+                } else {
+                    thread = scheduler.spawn(receiver, runMethod, className || 'Hamster');
+                }
                 scheduler.start(thread);
                 return undefined;
             }
@@ -2528,7 +2541,7 @@ function* tryThreadOperationGen(receiver, methodName, args, state, loc) {
                 scheduler.setThreadName(receiver, String(args[0] ?? ''), thread);
                 return undefined;
             case 'getName':
-                return thread ? thread.name : scheduler.pendingName(receiver, className);
+                return thread ? thread.name : scheduler.pendingName(receiver, receiver.threadName || className);
             default:
                 return THREAD_OPERATION_NOT_HANDLED;
         }
@@ -2681,6 +2694,12 @@ function* tryConcurrentOperationGen(receiver, methodName, args, state) {
             requireConcurrentArity('Exchanger', methodName, args, 1);
             return yield* scheduler.exchange(receiver, args[0]);
         }
+        if (isConcurrentLibraryInstance(receiver, 'FutureTask')) {
+            return yield* callFutureTaskGen(scheduler, receiver, methodName, args, state);
+        }
+        if (isConcurrentLibraryInstance(receiver, 'ExecutorService')) {
+            return yield* callExecutorServiceGen(scheduler, receiver, methodName, args, state);
+        }
         const queueClassName = blockingQueueClassName(receiver);
         if (queueClassName) {
             return yield* callBlockingQueueGen(scheduler, receiver, queueClassName, methodName, args);
@@ -2741,6 +2760,119 @@ function* callCyclicBarrierGen(scheduler, barrier, methodName, args, state) {
         case 'isBroken':
             requireConcurrentArity('CyclicBarrier', methodName, args, 0);
             return scheduler.barrierIsBroken(barrier);
+        default:
+            return CONCURRENT_OPERATION_NOT_HANDLED;
+    }
+}
+
+// ── FutureTask, ExecutorService and Thread targets ──────────────────────────
+
+/** Runs a `Runnable` given to `new Thread(...)` or an executor; a FutureTask runs its task. */
+function* runRunnableGen(target, state) {
+    if (target === null || target === undefined) return undefined;
+    if (isConcurrentLibraryInstance(target, 'FutureTask')) return yield* runFutureTaskGen(target, state);
+    return yield* invokeObjectMethodGen(target, 'run', [], state);
+}
+
+/**
+ * Runs a FutureTask once. As in Java, a Java exception thrown by the task is
+ * kept for `get()` instead of ending the thread; an internal error is still
+ * reported.
+ */
+function* runFutureTaskGen(future, state) {
+    const scheduler = state.scheduler;
+    if (!scheduler.futureTaskClaim(future)) return undefined;
+    let outcome;
+    try {
+        if (future.usesCall) {
+            outcome = { value: yield* invokeObjectMethodGen(future.task, 'call', [], state) };
+        } else {
+            yield* invokeObjectMethodGen(future.task, 'run', [], state);
+            outcome = { value: future.result };
+        }
+    } catch (error) {
+        const failure = normalizeBuiltinFailure(error);
+        scheduler.futureTaskSettle(future, { error: failure });
+        if (failure instanceof HamsterLanguageException) return undefined;
+        throw failure;
+    }
+    scheduler.futureTaskSettle(future, outcome);
+    return undefined;
+}
+
+/** Waits for the task; a failure comes back wrapped in `ExecutionException`, as in Java. */
+function* futureTaskGetGen(scheduler, future) {
+    yield* scheduler.futureTaskAwait(future);
+    const { isCancelled, outcome } = scheduler.futureTaskStatus(future);
+    if (isCancelled) throw new HamsterLanguageException(createExceptionValue('CancellationException'));
+    if (!outcome.error) return outcome.value;
+    if (!(outcome.error instanceof HamsterLanguageException)) throw outcome.error;
+    throw new HamsterLanguageException(createExceptionValue(
+        'ExecutionException', [outcome.error.message], outcome.error.value));
+}
+
+function* callFutureTaskGen(scheduler, future, methodName, args, state) {
+    switch (methodName) {
+        case 'run':
+            requireConcurrentArity('FutureTask', methodName, args, 0);
+            return yield* runFutureTaskGen(future, state);
+        case 'get':
+            requireConcurrentArity('FutureTask', methodName, args, 0);
+            return yield* futureTaskGetGen(scheduler, future);
+        case 'isDone':
+            requireConcurrentArity('FutureTask', methodName, args, 0);
+            return scheduler.futureTaskStatus(future).isDone;
+        case 'isCancelled':
+            requireConcurrentArity('FutureTask', methodName, args, 0);
+            return scheduler.futureTaskStatus(future).isCancelled;
+        case 'cancel':
+            requireConcurrentArity('FutureTask', methodName, args, 1);
+            return scheduler.futureTaskCancel(future, truthy(args[0]));
+        default:
+            return CONCURRENT_OPERATION_NOT_HANDLED;
+    }
+}
+
+function requireExecutorTask(task) {
+    if (task === null || task === undefined) {
+        throw queueException('NullPointerException', 'An executor cannot run a null task');
+    }
+    return task;
+}
+
+function* callExecutorServiceGen(scheduler, executor, methodName, args, state) {
+    switch (methodName) {
+        case 'execute':
+            requireConcurrentArity('ExecutorService', methodName, args, 1);
+            scheduler.executorExecute(executor, requireExecutorTask(args[0]), runRunnableGen);
+            return undefined;
+        case 'submit': {
+            if (args.length !== 2) requireConcurrentArity('ExecutorService', methodName, args, 1);
+            const task = requireExecutorTask(args[0]);
+            // submit(Callable) keeps call()'s result; submit(Runnable[, result]) runs run().
+            const isCallable = args.length === 1 && task.__className &&
+                findMethod(state, task.__className, 'call', 0, false);
+            const future = state.runtime.createObject('FutureTask',
+                isCallable ? [task] : [task, args.length > 1 ? args[1] : null]);
+            scheduler.executorExecute(executor, future, runRunnableGen);
+            return future;
+        }
+        case 'shutdown':
+            requireConcurrentArity('ExecutorService', methodName, args, 0);
+            scheduler.executorShutdown(executor);
+            return undefined;
+        case 'shutdownNow': {
+            requireConcurrentArity('ExecutorService', methodName, args, 0);
+            const pending = state.runtime.createObject('ArrayList', []);
+            pending.values.push(...scheduler.executorShutdownNow(executor));
+            return pending;
+        }
+        case 'isShutdown':
+            requireConcurrentArity('ExecutorService', methodName, args, 0);
+            return scheduler.executorIsShutdown(executor);
+        case 'isTerminated':
+            requireConcurrentArity('ExecutorService', methodName, args, 0);
+            return scheduler.executorIsTerminated(executor);
         default:
             return CONCURRENT_OPERATION_NOT_HANDLED;
     }

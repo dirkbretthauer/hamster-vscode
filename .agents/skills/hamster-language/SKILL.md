@@ -168,8 +168,9 @@ code from `UnsupportedConstruct`; `npm run conformance` reports such programs se
   `EmptyStackException` (a `RuntimeException`). `Timer`/`TimerTask` and `Calendar`/`Date` run on
   the simulation clock (see Concurrency below). `Semaphore`, `ReentrantLock`, `Condition`, and
   `AtomicBoolean` implement the course-used synchronization APIs, as do `CountDownLatch`,
-  `CyclicBarrier`, `Exchanger`, and `ArrayBlockingQueue`/`LinkedBlockingQueue`/`SynchronousQueue`
-  (untimed operations only); other classes
+  `CyclicBarrier`, `Exchanger`, `ArrayBlockingQueue`/`LinkedBlockingQueue`/`SynchronousQueue`
+  (untimed operations only), and `ExecutorService`/`Executors`/`FutureTask`/`Callable` (no timed
+  `get` or `awaitTermination`); other classes
   (`java.util.concurrent.*`, …) still fail with a message naming the class. Note
   `Thread`'s *own* members are supported (see below); it is the library classes around it that are not.
 - for-each iterates arrays, lists, queues, and sets; maps fail with a message naming the type
@@ -216,6 +217,10 @@ A started hamster is its own cooperatively-scheduled thread, matching the refere
   `callBlockingQueueGen`). The barrier action runs via `invokeObjectMethodGen(action, 'run')` after
   the last arriver installs the next generation. Interrupts wake coordinator waiters, which then
   throw `InterruptedException`; terminating a barrier waiter breaks the barrier.
+- `FutureTask`s and executors are coordinator records too (`callFutureTaskGen`,
+  `callExecutorServiceGen`). `runRunnableGen` runs any `Runnable` target, a FutureTask included,
+  for `new Thread(target)` (started through `scheduler.spawnNative`) and for pool threads
+  (`poolWorkerBody`). Idle pool threads are daemons, so a program without `shutdown()` can finish.
 
 ### Removed
 - The dead `state.stack` field is gone — it was declared but never read or written.

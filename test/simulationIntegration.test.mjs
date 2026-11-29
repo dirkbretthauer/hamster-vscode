@@ -665,6 +665,84 @@ test('blocking queues, latches, barriers, and exchangers coordinate real hamster
     }
 });
 
+for (const seed of [1, 2, 3, 4]) {
+    test(`a fixed thread pool runs every hamster task, at most pool-size at once, and rejects tasks after shutdown (seed ${seed})`, async () => {
+        const run = await runSimulation({
+            seed,
+            terrain: terrainFile(['>     ', '      '], [0], 0),
+            program: `/*object-oriented program*/
+            import java.util.concurrent.*;
+            class Zaehler { static int laufend = 0; static int hoechstens = 0; static int fertig = 0; }
+            class LaufHamster extends Hamster {
+                LaufHamster(Hamster ham) { super(ham); }
+                public void run() {
+                    synchronized (Zaehler.class) {
+                        Zaehler.laufend++;
+                        if (Zaehler.laufend > Zaehler.hoechstens) Zaehler.hoechstens = Zaehler.laufend;
+                    }
+                    while (this.vornFrei()) this.vor();
+                    synchronized (Zaehler.class) { Zaehler.laufend--; Zaehler.fertig++; }
+                }
+            }
+            void main() {
+                ExecutorService pool = Executors.newFixedThreadPool(2);
+                for (int i = 0; i < 5; i++) pool.execute(new LaufHamster(Hamster.getStandardHamster()));
+                pool.shutdown();
+                try { pool.execute(new LaufHamster(Hamster.getStandardHamster())); }
+                catch (RejectedExecutionException e) { schreib("rejected"); }
+                schreib("terminated " + pool.isTerminated());
+                while (!pool.isTerminated()) Thread.sleep(100);
+                schreib("fertig " + Zaehler.fertig + " hoechstens " + Zaehler.hoechstens);
+            }`,
+        });
+        assert.deepEqual(run.errors, []);
+        assert.deepEqual(run.output, ['rejected', 'terminated false', 'fertig 5 hoechstens 2']);
+    });
+}
+
+test('FutureTask and submit deliver call() results, wrap failures in ExecutionException, and report cancellation', async () => {
+    const run = await runSimulation({
+        program: `/*object-oriented program*/
+        import java.util.concurrent.*;
+        class Rechner implements Callable<Integer> {
+            int n;
+            Rechner(int n) { this.n = n; }
+            public Integer call() {
+                Thread.sleep(500);
+                if (n < 0) throw new IllegalArgumentException("negativ");
+                return n * 2;
+            }
+        }
+        class Melder implements Runnable { public void run() { schreib("runnable ran"); } }
+        class Namensmelder implements Runnable { public void run() { schreib(Thread.currentThread().getName()); } }
+        void main() {
+            schreib(Thread.currentThread().getName());
+            Thread melder = new Thread(new Melder());
+            melder.start();
+            melder.join();
+            FutureTask<Integer> f = new FutureTask<Integer>(new Rechner(21));
+            new Thread(f).start();
+            schreib("done before get " + f.isDone());
+            schreib("get " + f.get() + ", done " + f.isDone());
+            ExecutorService pool = Executors.newSingleThreadExecutor();
+            schreib("runnable result " + pool.submit(new Namensmelder()).get());
+            Future<Integer> fehler = pool.submit(new Rechner(-1));
+            try { fehler.get(); } catch (ExecutionException e) { schreib("failed: " + e.getCause().getMessage()); }
+            FutureTask<Integer> c = new FutureTask<Integer>(new Rechner(1));
+            schreib("cancel " + c.cancel(true) + " " + c.isCancelled() + " " + c.isDone());
+            try { c.get(); } catch (CancellationException e) { schreib("cancelled"); }
+            pool.shutdown();
+        }`,
+    });
+    assert.deepEqual(run.errors, []);
+    assert.equal(run.status, 'finished');
+    assert.deepEqual(run.output, [
+        'main', 'runnable ran', 'done before get false', 'get 42, done true',
+        'pool-1-thread-1', 'runnable result null', 'failed: negativ',
+        'cancel true true true', 'cancelled',
+    ]);
+});
+
 test('invalid hamster creation is catchable and Hamster.toString describes the hamster', async () => {
     const run = await runSimulation({
         terrain: terrainFile(['>    ', '     '], [0], 0),
