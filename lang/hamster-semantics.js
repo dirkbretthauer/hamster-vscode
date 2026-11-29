@@ -254,8 +254,324 @@ function checkDeclarationInitializer(node, errors) {
     ));
 }
 
+// ── Definite assignment and missing return (JLS 14.22 and 16) ──────────────
+//
+// The flow state is the set of local variable declarations definitely assigned
+// at a point, or UNREACHABLE where control cannot get to. Like the rest of this
+// pass it may miss an error javac reports, but must never report one javac
+// does not: where it is unsure, it counts a variable as assigned or a point as
+// unreachable.
+
+const UNREACHABLE = null;
+/** Bound to parameters, catch and for-each variables, which are always assigned. */
+const ALWAYS_ASSIGNED = Symbol('alwaysAssigned');
+const SHORT_CIRCUIT_OPERATORS = new Set(['&&', '||']);
+const CONSTANT_EXPRESSION_NODES = new Set([
+    ASTNodeType.Literal, ASTNodeType.BinaryExpression, ASTNodeType.UnaryExpression,
+    ASTNodeType.ConditionalExpression, ASTNodeType.CastExpression,
+    ASTNodeType.Identifier, ASTNodeType.MemberExpression,
+]);
+/** The parser reads `continue` as a bare identifier (a known gap); control does not fall through it. */
+const CONTINUE_KEYWORD = 'continue';
+
+function intersect(left, right) {
+    if (left === UNREACHABLE) return right;
+    if (right === UNREACHABLE) return left;
+    return new Set([...left].filter(declaration => right.has(declaration)));
+}
+
+function union(left, right) {
+    if (left === UNREACHABLE || right === UNREACHABLE) return UNREACHABLE;
+    return new Set([...left, ...right]);
+}
+
+function isLiteral(expression, value) {
+    return expression?.type === ASTNodeType.Literal && expression.value === value;
+}
+
+function isContinue(statement) {
+    return statement.expression?.type === ASTNodeType.Identifier && statement.expression.name === CONTINUE_KEYWORD;
+}
+
+class FlowAnalysis {
+    constructor(errors) {
+        this.errors = errors;
+        this.scopes = [new Map()];
+        /** One entry per enclosing loop or switch: the states at its `break`s. */
+        this.breakTargets = [];
+        this.reported = new Set();
+        /** Locals assigned after their declaration, which therefore are not `final`. */
+        this.reassigned = new Set();
+    }
+
+    inScope(action) {
+        this.scopes.push(new Map());
+        try {
+            return action();
+        } finally {
+            this.scopes.pop();
+        }
+    }
+
+    bind(name, declaration) {
+        this.scopes[this.scopes.length - 1].set(name, declaration);
+    }
+
+    resolve(name) {
+        for (let index = this.scopes.length - 1; index >= 0; index--) {
+            if (this.scopes[index].has(name)) return this.scopes[index].get(name);
+        }
+        return undefined;
+    }
+
+    use(identifier, state) {
+        const declaration = this.resolve(identifier.name);
+        if (!declaration || declaration === ALWAYS_ASSIGNED) return;
+        if (state.has(declaration) || this.reported.has(declaration)) return;
+        this.reported.add(declaration);
+        this.errors.push(semanticError(
+            `Variable '${identifier.name}' might not have been initialized`, identifier, identifier.name.length
+        ));
+    }
+
+    assign(name, state) {
+        const declaration = this.resolve(name);
+        if (!declaration || declaration === ALWAYS_ASSIGNED) return state;
+        this.reassigned.add(declaration);
+        return new Set(state).add(declaration);
+    }
+
+    /**
+     * Whether javac might fold the expression to a constant. `final` is not kept in the AST,
+     * so any field and any local with a constant initializer might be a constant variable.
+     */
+    mayBeConstant(expression) {
+        let mayBeConstant = true;
+        walk(expression, node => {
+            if (!CONSTANT_EXPRESSION_NODES.has(node.type)) {
+                mayBeConstant = false;
+            } else if (node.type === ASTNodeType.Identifier) {
+                const declaration = this.resolve(node.name);
+                const isVariable = declaration && (declaration === ALWAYS_ASSIGNED ||
+                    this.reassigned.has(declaration) || !declaration.initializer ||
+                    !this.mayBeConstant(declaration.initializer));
+                if (isVariable) {
+                    mayBeConstant = false;
+                }
+            }
+        });
+        return mayBeConstant;
+    }
+
+    /** Runs a loop or switch body; returns the body's state and the states at its `break`s. */
+    withBreakTarget(action) {
+        const breakStates = [];
+        this.breakTargets.push(breakStates);
+        try {
+            return { state: action(), breakStates };
+        } finally {
+            this.breakTargets.pop();
+        }
+    }
+
+    expression(node, state) {
+        if (state === UNREACHABLE || !isNode(node)) return state;
+        switch (node.type) {
+            case ASTNodeType.Identifier:
+                this.use(node, state);
+                return state;
+            case ASTNodeType.Assignment:
+                return this.assignment(node, state);
+            case ASTNodeType.CallExpression:
+                // A bare callee is a function name, not a variable read.
+                if (node.callee?.type !== ASTNodeType.Identifier) state = this.expression(node.callee, state);
+                return this.expressions(node.arguments, state);
+            case ASTNodeType.NewExpression:
+                state = this.expressions(node.arguments, state);
+                state = this.expressions(node.dimensions, state);
+                return this.expression(node.initializer, state);
+            case ASTNodeType.PrefixExpression:
+            case ASTNodeType.PostfixExpression:
+                state = this.expression(node.argument, state);
+                if (node.argument?.type === ASTNodeType.Identifier) this.assign(node.argument.name, state);
+                return state;
+            case ASTNodeType.ConditionalExpression: {
+                state = this.expression(node.test, state);
+                return intersect(this.expression(node.consequent, state), this.expression(node.alternate, state));
+            }
+            case ASTNodeType.BinaryExpression:
+                // The right operand of && and || may not run; counting its assignments anyway errs towards silence.
+                if (SHORT_CIRCUIT_OPERATORS.has(node.operator)) {
+                    return this.expression(node.right, this.expression(node.left, state));
+                }
+                break;
+            default:
+        }
+        forEachChild(node, child => { state = this.expression(child, state); });
+        return state;
+    }
+
+    expressions(nodes, state) {
+        for (const node of nodes ?? []) state = this.expression(node, state);
+        return state;
+    }
+
+    assignment(node, state) {
+        const target = node.target;
+        if (target?.type !== ASTNodeType.Identifier) {
+            return this.expression(node.value, this.expression(target, state));
+        }
+        // `x += 1` reads x first; `x = x + 1` reads it in the value.
+        if (node.operator !== '=') this.use(target, state);
+        return this.assign(target.name, this.expression(node.value, state));
+    }
+
+    statements(nodes, state) {
+        for (const node of nodes ?? []) state = this.statement(node, state);
+        return state;
+    }
+
+    statement(node, state) {
+        if (state === UNREACHABLE || !isNode(node)) return state;
+        switch (node.type) {
+            case ASTNodeType.Block:
+                return this.inScope(() => this.statements(node.statements, state));
+            case ASTNodeType.VariableDeclarationGroup:
+                return this.statements(node.declarations, state);
+            case ASTNodeType.VariableDecl:
+                state = this.expression(node.initializer, state);
+                this.bind(node.name, node);
+                return node.initializer ? new Set(state).add(node) : state;
+            case ASTNodeType.Assignment:
+                return this.assignment(node, state);
+            case ASTNodeType.ExpressionStmt:
+                return isContinue(node) ? UNREACHABLE : this.expression(node.expression, state);
+            case ASTNodeType.IfStatement:
+                return this.ifStatement(node, state);
+            case ASTNodeType.WhileStatement:
+                return this.whileStatement(node, state);
+            case ASTNodeType.DoWhileStatement:
+                return this.doWhileStatement(node, state);
+            case ASTNodeType.ForEachStatement:
+                return this.forEachStatement(node, state);
+            case ASTNodeType.SwitchStatement:
+                return this.switchStatement(node, state);
+            case ASTNodeType.TryStatement:
+                return this.tryStatement(node, state);
+            case ASTNodeType.SynchronizedStatement:
+                return this.statement(node.body, this.expression(node.lock, state));
+            case ASTNodeType.BreakStatement:
+                this.breakTargets[this.breakTargets.length - 1]?.push(state);
+                return UNREACHABLE;
+            case ASTNodeType.ReturnStatement:
+            case ASTNodeType.ThrowStatement:
+                this.expression(node.argument, state);
+                return UNREACHABLE;
+            default:
+                // Not modelled (e.g. a local class): treat what follows as unreachable, which reports nothing.
+                return UNREACHABLE;
+        }
+    }
+
+    /**
+     * For definite assignment javac skips the branch a constant condition rules out. When the
+     * condition might be a constant of unknown value, either branch alone may decide.
+     */
+    ifStatement(node, state) {
+        state = this.expression(node.test, state);
+        const consequent = this.statement(node.consequent, isLiteral(node.test, false) ? UNREACHABLE : state);
+        const elsePath = isLiteral(node.test, true) ? UNREACHABLE : state;
+        const alternate = node.alternate ? this.statement(node.alternate, elsePath) : elsePath;
+        const isUnknownConstant = node.test?.type !== ASTNodeType.Literal && this.mayBeConstant(node.test);
+        return isUnknownConstant ? union(consequent, alternate) : intersect(consequent, alternate);
+    }
+
+    /** After a loop: its normal exit (none if the condition may be constant `true`) and every `break`. */
+    loopExit(test, exitState, breakStates) {
+        let state = this.mayBeConstant(test) ? UNREACHABLE : exitState;
+        for (const breakState of breakStates) state = intersect(state, breakState);
+        return state;
+    }
+
+    whileStatement(node, state) {
+        state = this.expression(node.test, state);
+        const { breakStates } = this.withBreakTarget(() => this.statement(node.body, state));
+        return this.loopExit(node.test, state, breakStates);
+    }
+
+    doWhileStatement(node, state) {
+        const { state: afterBody, breakStates } = this.withBreakTarget(() => this.statement(node.body, state));
+        return this.loopExit(node.test, this.expression(node.test, afterBody), breakStates);
+    }
+
+    forEachStatement(node, state) {
+        state = this.expression(node.iterable, state);
+        const { breakStates } = this.withBreakTarget(() => this.inScope(() => {
+            this.bind(node.name, ALWAYS_ASSIGNED);
+            return this.statement(node.body, state);
+        }));
+        let exit = state;
+        for (const breakState of breakStates) exit = intersect(exit, breakState);
+        return exit;
+    }
+
+    /** A case group can be entered directly, so it starts from the state after the selector. */
+    switchStatement(node, state) {
+        const selected = this.expression(node.discriminant, state);
+        const cases = node.cases ?? [];
+        const { state: afterLastGroup, breakStates } = this.withBreakTarget(() => this.inScope(() => {
+            let groupState = selected;
+            for (const switchCase of cases) groupState = this.statements(switchCase.statements, selected);
+            return groupState;
+        }));
+        let exit = afterLastGroup;
+        if (!cases.some(switchCase => switchCase.test === null)) exit = intersect(exit, selected);
+        for (const breakState of breakStates) exit = intersect(exit, breakState);
+        return exit;
+    }
+
+    /**
+     * A catch can start before anything in the try ran. A finally runs before control leaves
+     * the try, by falling through or by `break`, so its assignments count on both paths.
+     */
+    tryStatement(node, state) {
+        const breaksBefore = this.breakTargets.map(breakStates => breakStates.length);
+        let exit = this.statement(node.block, state);
+        for (const handler of node.handlers ?? []) {
+            exit = intersect(exit, this.inScope(() => {
+                this.bind(handler.paramName, ALWAYS_ASSIGNED);
+                return this.statement(handler.body, state);
+            }));
+        }
+        if (!node.finalizer) return exit;
+        const escapingBreaks = this.breakTargets.map((breakStates, index) => breakStates.splice(breaksBefore[index]));
+        const afterFinally = this.statement(node.finalizer, state);
+        escapingBreaks.forEach((breakStates, index) => {
+            const throughFinally = breakStates.map(breakState => union(breakState, afterFinally));
+            this.breakTargets[index].push(...throughFinally.filter(breakState => breakState !== UNREACHABLE));
+        });
+        return union(exit, afterFinally);
+    }
+}
+
+/**
+ * Reports reads of local variables that are not definitely assigned and, for a
+ * non-void method, a body that can complete without a `return`.
+ */
+function checkFlow(fn, errors) {
+    const flow = new FlowAnalysis(errors);
+    for (const parameter of fn.parameters ?? []) flow.bind(parameter.name, ALWAYS_ASSIGNED);
+    const end = flow.statement(fn.body, new Set());
+    const returnsValue = fn.type === ASTNodeType.FunctionDecl &&
+        typeof fn.returnType === 'string' && fn.returnType !== 'void';
+    if (returnsValue && end !== UNREACHABLE) {
+        errors.push(semanticError(`Missing return statement in '${fn.name}'`, fn, fn.name.length));
+    }
+}
+
 function analyzeFunction(fn, context, errors, ownerDeclaration) {
     if (!fn.body) return;
+    checkFlow(fn, errors);
     const checkNames = context.resolvesAllNames;
     const declared = collectDeclaredNames(fn);
     const nameOnly = collectNameOnlyIdentifiers(fn.body);

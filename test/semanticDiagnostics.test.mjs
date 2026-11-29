@@ -98,3 +98,65 @@ test('varargs arity message and mismatch underline length', () => {
     const [error] = collectDiagnostics('void main() { int a = "hello"; }', { requireMain: false });
     assert.equal(error.token.length, '"hello"'.length);
 });
+
+test('reports a non-void method that can end without return', () => {
+    const missing = body => messagesFor(`int f(int n) { ${body} }`);
+    const error = ["Missing return statement in 'f'"];
+    assert.deepEqual(missing('if (n > 0) { return 1; }'), error);
+    assert.deepEqual(missing('while (true) { if (vornFrei()) break; }'), error);
+    assert.deepEqual(missing('while (vornFrei()) { vor(); }'), error);
+    assert.deepEqual(missing('switch (n) { case 1: return 1; case 2: return 2; }'), error);
+    assert.deepEqual(missing('switch (n) { case 1: break; default: return 2; }'), error);
+    assert.deepEqual(missing('try { return 1; } catch (Exception e) { vor(); }'), error);
+    assert.deepEqual(missing('boolean weiter = true; while (weiter) { weiter = vornFrei(); }'), error);
+    const located = collectDiagnostics('class A {\n  int get() { vor(); }\n}', { requireMain: false });
+    assert.deepEqual([located[0].token.line, located[0].token.column, located[0].token.length], [2, 7, 3]);
+});
+
+test('accepts every way a method body can avoid completing normally', () => {
+    for (const body of [
+        'if (n > 0) { return 1; } else { return 2; }',
+        'while (true) { vor(); }',
+        'for (;;) { vor(); }',
+        'do { vor(); } while (true);',
+        'switch (n) { case 1: return 1; default: return 2; }',
+        'try { return 1; } catch (Exception e) { return 2; }',
+        'try { vor(); } finally { return 1; }',
+        'throw new RuntimeException("x");',
+        // `ewig` may be final, which makes the loop endless for javac.
+        'boolean ewig = true; while (ewig) { vor(); }',
+    ]) {
+        assert.deepEqual(messagesFor(`int f(int n) { ${body} }`), [], body);
+    }
+    assert.deepEqual(messagesFor('class A { int n; A() { n = 1; } void g() { } }'), []);
+});
+
+test('reports locals read before they are definitely assigned, once each', () => {
+    const uninitialised = body => messagesFor(`void main() { int x; ${body} }`);
+    const error = ["Variable 'x' might not have been initialized"];
+    assert.deepEqual(uninitialised('if (vornFrei()) { x = 1; } schreib("" + x); schreib("" + x);'), error);
+    assert.deepEqual(uninitialised('x += 1;'), error);
+    assert.deepEqual(uninitialised('x = x + 1;'), error);
+    assert.deepEqual(uninitialised('x++;'), error);
+    assert.deepEqual(uninitialised('for (int i = 0; i < 3; i++) { x = i; } schreib("" + x);'), error);
+    assert.deepEqual(uninitialised('switch (getReihe()) { case 1: x = 1; break; case 2: x = 2; } schreib("" + x);'), error);
+    assert.deepEqual(uninitialised('try { x = 1; } catch (Exception e) { vor(); } schreib("" + x);'), error);
+});
+
+test('accepts locals assigned on every path that reaches the read', () => {
+    for (const body of [
+        'if (vornFrei()) { x = 1; } else { x = 2; } schreib("" + x);',
+        'do { x = 1; } while (vornFrei()); schreib("" + x);',
+        'while (true) { x = 1; break; } schreib("" + x);',
+        'switch (getReihe()) { case 1: x = 1; break; default: x = 2; } schreib("" + x);',
+        'try { x = 1; } catch (Exception e) { x = 2; } schreib("" + x);',
+        'try { vor(); } finally { x = 1; } schreib("" + x);',
+        'while (true) { try { break; } finally { x = 1; } } schreib("" + x);',
+        'if (vornFrei()) { return; } else { x = 1; } schreib("" + x);',
+    ]) {
+        assert.deepEqual(messagesFor(`void main() { int x; ${body} }`), [], body);
+    }
+    // DEBUG may be a constant `true`, for which javac skips the empty else path.
+    assert.deepEqual(messagesFor('boolean DEBUG = true;\nvoid main() { int x; if (DEBUG) { x = 1; } schreib("" + x); }'), []);
+    assert.deepEqual(messagesFor('void f(int x) { schreib("" + x); }\nvoid main() { int[] a = {1}; for (int v : a) { f(v); } }'), []);
+});
