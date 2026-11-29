@@ -836,6 +836,39 @@ test('join resumes once the joined hamster has terminated', async () => {
     assert.ok(log.indexOf('worker done') < log.indexOf('joined'));
 });
 
+test('an interrupted wait() throws only after it re-acquires the monitor', async () => {
+    for (const seed of [1, 2, 3, 4, 5]) {
+        const { log, errors } = await runProgram(`
+            class Box {
+                synchronized void waitHere() {
+                    schreib("waiting");
+                    try { this.wait(); schreib("returned normally"); }
+                    catch (InterruptedException e) { schreib("interrupted"); }
+                }
+            }
+            class Waiter extends Hamster {
+                Box box;
+                Waiter(Box box) { super(0, 0, 1, 0); this.box = box; }
+                public void run() { this.box.waitHere(); }
+            }
+            void main() {
+                Box box = new Box();
+                Waiter waiter = new Waiter(box);
+                waiter.start();
+                try { Thread.sleep(5000); } catch (InterruptedException e) {}
+                synchronized (box) {
+                    schreib("main enters");
+                    waiter.interrupt();
+                    vor(); vor(); vor();
+                    schreib("main leaves");
+                }
+            }
+        `, { seed });
+        assert.deepEqual(errors, [], `seed ${seed}`);
+        assert.deepEqual(log, ['waiting', 'main enters', 'main leaves', 'interrupted'], `seed ${seed}`);
+    }
+});
+
 test('interrupt breaks a sleeping hamster with a catchable InterruptedException', async () => {
     const { log } = await runProgram(`
         class W extends Hamster {
