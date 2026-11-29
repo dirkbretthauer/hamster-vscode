@@ -11,23 +11,24 @@ const ts = require('typescript');
 
 const repoRoot = path.resolve(__dirname, '..', '..');
 
-function loadTsModule(relativeSrcPath) {
-    const fullPath = path.resolve(repoRoot, relativeSrcPath);
-    const source = fs.readFileSync(fullPath, 'utf8');
-    const { outputText } = ts.transpileModule(source, {
+function transpile(source, fileName) {
+    return ts.transpileModule(source, {
         compilerOptions: {
             module: ts.ModuleKind.CommonJS,
             target: ts.ScriptTarget.ES2020,
             esModuleInterop: true,
         },
-        fileName: fullPath,
-    });
+        fileName,
+    }).outputText;
+}
 
-    const mod = new Module(fullPath, module);
-    mod.filename = fullPath;
-    mod.paths = Module._nodeModulePaths(path.dirname(fullPath));
-    mod._compile(outputText, fullPath);
-    return mod.exports;
+// Lets a loaded module import sibling `src/*.ts` files by extensionless path, as webpack resolves them.
+Module._extensions['.ts'] = (mod, fileName) => {
+    mod._compile(transpile(fs.readFileSync(fileName, 'utf8'), fileName), fileName);
+};
+
+function loadTsModule(relativeSrcPath) {
+    return require(path.resolve(repoRoot, relativeSrcPath));
 }
 
 module.exports = { loadTsModule, repoRoot };

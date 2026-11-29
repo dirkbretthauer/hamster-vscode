@@ -169,6 +169,7 @@ export class HamsterDebugSession implements vscode.DebugAdapter {
                     output: msg.output ?? '',
                 });
                 return;
+            case 'dbg:threads':
             case 'dbg:stackTrace':
             case 'dbg:scopes':
             case 'dbg:variables':

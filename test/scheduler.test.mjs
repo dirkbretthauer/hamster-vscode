@@ -135,6 +135,28 @@ async function runProgram(source, { seed = 1, maxSteps = 20000 } = {}) {
 
 // ── state split invariants ──────────────────────────────────────────────────
 
+test('debugger evaluation neither initializes classes nor starts threads for the program', async () => {
+    const { parser, runner, scheduler: schedulerModule } = await loadModules();
+    const log = [];
+    const ast = parser.parseProgram(`
+        class Counter { static int value = 42; }
+        class Worker extends Thread { public void run() { schreib("worker ran"); } }
+        void main() { Worker worker = new Worker(); vor(); schreib("value=" + Counter.value); }
+    `, { compatibility: true, strict: true });
+    const state = runner.createRunnerState(ast, createTestRuntime(log), [], {
+        createScheduler: (programState) => schedulerModule.createScheduler(programState, { random: seededRandom(1) }),
+    });
+    const scheduler = state.programState.scheduler;
+    scheduler.step(); // paused at vor()
+    assert.throws(
+        () => runner.evaluateExpression(parser.parseExpression('Counter.value'), state),
+        /cannot initialize class Counter/
+    );
+    assert.throws(() => runner.evaluateExpression(parser.parseExpression('worker.start()'), state));
+    for (let steps = 0; !scheduler.isFinished() && steps < 100; steps++) scheduler.step();
+    assert.deepEqual(log, ['value=42']);
+});
+
 test('every thread shares the one globals scope and the one static field table', async () => {
     const { state, scheduler } = await runProgram(`
         int shared;
@@ -812,6 +834,39 @@ test('join resumes once the joined hamster has terminated', async () => {
     `);
     assert.equal(log[log.length - 1], 'joined');
     assert.ok(log.indexOf('worker done') < log.indexOf('joined'));
+});
+
+test('an interrupted wait() throws only after it re-acquires the monitor', async () => {
+    for (const seed of [1, 2, 3, 4, 5]) {
+        const { log, errors } = await runProgram(`
+            class Box {
+                synchronized void waitHere() {
+                    schreib("waiting");
+                    try { this.wait(); schreib("returned normally"); }
+                    catch (InterruptedException e) { schreib("interrupted"); }
+                }
+            }
+            class Waiter extends Hamster {
+                Box box;
+                Waiter(Box box) { super(0, 0, 1, 0); this.box = box; }
+                public void run() { this.box.waitHere(); }
+            }
+            void main() {
+                Box box = new Box();
+                Waiter waiter = new Waiter(box);
+                waiter.start();
+                try { Thread.sleep(5000); } catch (InterruptedException e) {}
+                synchronized (box) {
+                    schreib("main enters");
+                    waiter.interrupt();
+                    vor(); vor(); vor();
+                    schreib("main leaves");
+                }
+            }
+        `, { seed });
+        assert.deepEqual(errors, [], `seed ${seed}`);
+        assert.deepEqual(log, ['waiting', 'main enters', 'main leaves', 'interrupted'], `seed ${seed}`);
+    }
 });
 
 test('interrupt breaks a sleeping hamster with a catchable InterruptedException', async () => {

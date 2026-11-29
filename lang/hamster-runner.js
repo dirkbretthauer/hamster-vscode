@@ -465,6 +465,8 @@ function stateForEvaluation(state, frameId) {
         scopes: state.scopes.slice(0, scopeEnd).map(scope => cloneEvaluationValue(scope, seen)),
         frames: state.frames.slice(0, Math.max(0, frameIndex + 1)),
         staticFields: cloneEvaluationValue(state.staticFields, seen),
+        // Threads, monitors and timers belong to the live program; evaluation must not start or block them.
+        scheduler: null,
         evaluationStepsRemaining: DEBUG_EVALUATION_STEP_LIMIT,
     };
 }
@@ -516,8 +518,12 @@ function validateDebuggerExpression(node) {
     }
 }
 
+function isDebuggerEvaluation(state) {
+    return state.evaluationStepsRemaining != null;
+}
+
 function consumeEvaluationStep(state) {
-    if (state.evaluationStepsRemaining == null) return;
+    if (!isDebuggerEvaluation(state)) return;
     state.evaluationStepsRemaining -= 1;
     if (state.evaluationStepsRemaining < 0) {
         throw new Error('Debugger evaluation exceeded the step limit');
@@ -590,6 +596,10 @@ function* initializeClassGen(state, className, callDepth, loc) {
     const initialization = state.classInitialization.get(className);
     if (initialization.status === 'initialized' || initialization.status === 'initializing') return;
     if (initialization.status === 'failed') throw initialization.error;
+    if (isDebuggerEvaluation(state)) {
+        // Initialization status is shared with the live program, and static initializers may have side effects.
+        throw new Error(`Debugger evaluation cannot initialize class ${className} before the program uses it`);
+    }
 
     initialization.status = 'initializing';
     try {

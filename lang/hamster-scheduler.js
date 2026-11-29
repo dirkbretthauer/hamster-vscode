@@ -194,7 +194,7 @@ export function createScheduler(programState, options = {}) {
     function monitorFor(lock) {
         let monitor = programState.monitors.get(lock);
         if (!monitor) {
-            monitor = { lock, owner: null, depth: 0, entryQueue: [], waitSet: [] };
+            monitor = { kind: 'monitor', lock, owner: null, depth: 0, entryQueue: [], waitSet: [] };
             programState.monitors.set(lock, monitor);
         }
         return monitor;
@@ -229,6 +229,17 @@ export function createScheduler(programState, options = {}) {
         next.status = ThreadStatus.RUNNABLE;
         acquire(monitor, next, next.pendingReentryDepth || 1);
         next.pendingReentryDepth = 0;
+    }
+
+    /** Ends a thread's `wait()` (timed out or interrupted): it must re-acquire the monitor before continuing. */
+    function requeueMonitorWaiter(thread) {
+        const monitor = thread.blockedOn;
+        const waiting = monitor.waitSet.indexOf(thread);
+        if (waiting >= 0) monitor.waitSet.splice(waiting, 1);
+        thread.wakeAtStep = null;
+        thread.status = ThreadStatus.BLOCKED;
+        monitor.entryQueue.push(thread);
+        admitNextOwner(monitor);
     }
 
     function lockFor(lock) {
@@ -576,13 +587,7 @@ export function createScheduler(programState, options = {}) {
                 (thread.status === ThreadStatus.TIMED_WAITING || thread.status === ThreadStatus.JOINING)) {
                 thread.wakeAtStep = null;
                 if (thread.status === ThreadStatus.TIMED_WAITING && thread.blockedOn) {
-                    // A timed monitor wait must re-acquire before continuing.
-                    const monitor = thread.blockedOn;
-                    const waiting = monitor.waitSet.indexOf(thread);
-                    if (waiting >= 0) monitor.waitSet.splice(waiting, 1);
-                    monitor.entryQueue.push(thread);
-                    thread.status = ThreadStatus.BLOCKED;
-                    admitNextOwner(monitor);
+                    requeueMonitorWaiter(thread);
                     continue;
                 }
                 thread.blockedOn = null;
@@ -1115,15 +1120,16 @@ export function createScheduler(programState, options = {}) {
                 grantSemaphoreWaiters(record);
                 return;
             }
+            if ((target.status === ThreadStatus.WAITING || target.status === ThreadStatus.TIMED_WAITING) &&
+                target.blockedOn?.kind === 'monitor') {
+                // `monitorWait` throws once it holds the monitor again.
+                requeueMonitorWaiter(target);
+                return;
+            }
             // Wake it so it can observe the flag and throw.
             if (target.status === ThreadStatus.WAITING ||
                 target.status === ThreadStatus.TIMED_WAITING ||
                 target.status === ThreadStatus.JOINING) {
-                if (target.status === ThreadStatus.WAITING && target.blockedOn) {
-                    const monitor = target.blockedOn;
-                    const index = monitor.waitSet.indexOf(target);
-                    if (index >= 0) monitor.waitSet.splice(index, 1);
-                }
                 target.blockedOn = null;
                 target.wakeAtStep = null;
                 target.status = ThreadStatus.RUNNABLE;
@@ -1203,29 +1209,24 @@ export function createScheduler(programState, options = {}) {
                 thread.wakeAtStep = stepCount + durationToSteps(milliseconds);
             }
 
-            let interrupted = false;
             while (thread.status === ThreadStatus.WAITING || thread.status === ThreadStatus.TIMED_WAITING) {
+                // Interrupted before waiting; an interrupt during the wait requeues the thread itself.
                 if (thread.interrupted) {
-                    thread.interrupted = false;
-                    interrupted = true;
-                    const index = monitor.waitSet.indexOf(thread);
-                    if (index >= 0) monitor.waitSet.splice(index, 1);
-                    thread.wakeAtStep = null;
-                    thread.blockedOn = monitor;
-                    thread.status = ThreadStatus.BLOCKED;
-                    monitor.entryQueue.push(thread);
-                    admitNextOwner(monitor);
+                    requeueMonitorWaiter(thread);
                     break;
                 }
                 yield BLOCKED_YIELD;
             }
 
-            // Signalled or interrupted: re-acquire before continuing (FR-022).
+            // Signalled, timed out or interrupted: re-acquire before continuing (FR-022).
             while (thread.status === ThreadStatus.BLOCKED) {
                 yield BLOCKED_YIELD;
             }
             thread.blockedOn = null;
-            if (interrupted) throw interruptedError('wait');
+            if (thread.interrupted) {
+                thread.interrupted = false;
+                throw interruptedError('wait');
+            }
         },
 
         monitorNotify(lock, all) {

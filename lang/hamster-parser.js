@@ -1658,12 +1658,18 @@ class Parser {
         return false;
     }
 
+    /** Whether a local variable declaration starts here, including `final int x` (the one modifier locals allow). */
     isTypeKeywordAhead() {
-        if (this.checkKeyword('int') || this.checkKeyword('boolean')) {
+        let start = this.current;
+        while (this.tokens[start]?.type === TokenType.KEYWORD && this.tokens[start].value === LOCAL_VARIABLE_MODIFIER) {
+            start++;
+        }
+        const typeToken = this.tokens[start];
+        if (typeToken?.type === TokenType.KEYWORD && (typeToken.value === 'int' || typeToken.value === 'boolean')) {
             return true;
         }
-        if (this.checkToken(TokenType.IDENTIFIER)) {
-            let idx = this.indexAfterTypeArguments(this.indexAfterQualifiedName(this.current));
+        if (typeToken?.type === TokenType.IDENTIFIER) {
+            let idx = this.indexAfterTypeArguments(this.indexAfterQualifiedName(start));
             while (idx < this.tokens.length && this.tokens[idx]?.type === TokenType.SYMBOL && this.tokens[idx].value === '[') {
                 if (this.tokens[idx + 1]?.type !== TokenType.SYMBOL || this.tokens[idx + 1]?.value !== ']') {
                     return false;
@@ -2137,6 +2143,7 @@ function makeBinary(operatorToken, left, right) {
 
 const PRIMITIVE_TYPE_KEYWORDS = new Set(['int', 'boolean']);
 
+const LOCAL_VARIABLE_MODIFIER = 'final';
 const MODIFIER_KEYWORDS = new Set([
     'public', 'private', 'protected', 'static', 'final', 'abstract', 'synchronized',
 ]);
