@@ -63,6 +63,13 @@ const CoordinatorKind = Object.freeze({
     BARRIER: 'cyclicBarrier',
     EXCHANGER: 'exchanger',
     BLOCKING_QUEUE: 'blockingQueue',
+    FUTURE_TASK: 'futureTask',
+    EXECUTOR: 'executor',
+});
+
+/** A FutureTask's life cycle; Java keeps a running task NEW, here it is RUNNING so it can only run once. */
+const FutureState = Object.freeze({
+    NEW: 'new', RUNNING: 'running', DONE: 'done', CANCELLED: 'cancelled',
 });
 const COORDINATOR_KINDS = new Set(Object.values(CoordinatorKind));
 
@@ -112,6 +119,8 @@ export function createScheduler(programState, options = {}) {
     /** TimerTask object → its scheduling state. */
     const timerTasks = new Map();
     let nextTimerSerial = 0;
+    /** Numbers thread pools like Java's `pool-N-thread-M` worker names. */
+    let nextPoolSerial = 1;
     const reentrantLocks = new Map();
     const semaphores = new Map();
     const conditions = new Map();
@@ -333,6 +342,24 @@ export function createScheduler(programState, options = {}) {
             () => ({ capacity: queue.capacity, items: [], takers: [], putters: [] }));
     }
 
+    function futureTaskFor(future) {
+        return coordinatorFor(future, CoordinatorKind.FUTURE_TASK,
+            () => ({ state: FutureState.NEW, outcome: null, runner: null, waiters: [] }));
+    }
+
+    function executorFor(executor) {
+        return coordinatorFor(executor, CoordinatorKind.EXECUTOR, () => ({
+            poolSize: executor.poolSize,
+            poolNumber: nextPoolSerial++,
+            nextWorkerNumber: 1,
+            queue: [],
+            workers: new Set(),
+            idleWorkers: [],
+            isShutdown: false,
+            runTask: null,
+        }));
+    }
+
     function wakeWaiter(waiter) {
         waiter.done = true;
         const thread = waiter.thread;
@@ -446,6 +473,12 @@ export function createScheduler(programState, options = {}) {
                     removeWaiter(record.takers, thread);
                     removeWaiter(record.putters, thread);
                     break;
+                case CoordinatorKind.FUTURE_TASK:
+                    removeWaiter(record.waiters, thread);
+                    break;
+                case CoordinatorKind.EXECUTOR:
+                    removeWaiter(record.idleWorkers, thread);
+                    break;
             }
         }
     }
@@ -464,6 +497,10 @@ export function createScheduler(programState, options = {}) {
                 return record.takers.some(waiter => waiter.thread === thread)
                     ? `waiting to take from an empty ${record.className}`
                     : `waiting to put into a full ${record.className}`;
+            case CoordinatorKind.FUTURE_TASK:
+                return 'suspended in FutureTask.get(), the task has not finished';
+            case CoordinatorKind.EXECUTOR:
+                return 'an idle pool thread waiting for a task';
             default:
                 return null;
         }
@@ -708,6 +745,60 @@ export function createScheduler(programState, options = {}) {
         pendingEvents.push({ kind: 'started', threadId: thread.id, name: thread.name });
     }
 
+    // ── thread pools (ExecutorService) ──────────────────────────────────────
+
+    function startPoolWorker(record, firstTask) {
+        if (liveThreads().length >= maxThreads) {
+            throw schedulerError('Too many hamster threads (limit ' + maxThreads + ')');
+        }
+        const name = `pool-${record.poolNumber}-thread-${record.nextWorkerNumber++}`;
+        const state = createNativeThreadState(programState,
+            threadState => poolWorkerBody(record, firstTask, threadState));
+        const thread = makeThread(name, null, state);
+        state.thread = thread;
+        threads.push(thread);
+        record.workers.add(thread);
+        thread.status = ThreadStatus.RUNNABLE;
+        pendingEvents.push({ kind: 'started', threadId: thread.id, name: thread.name });
+    }
+
+    /**
+     * The next queued task, or null once the pool is shut down and drained.
+     * An idle worker is a daemon, so it does not keep the program alive; in
+     * Java it would, until `shutdown()`. Interrupts are ignored while idle, as
+     * in Java's `getTask`.
+     */
+    function* takePoolTask(record, thread) {
+        if (record.queue.length > 0) return record.queue.shift();
+        if (record.isShutdown) return null;
+        thread.daemon = true;
+        const waiter = { thread, done: false, task: null };
+        record.idleWorkers.push(waiter);
+        while (!waiter.done) {
+            thread.interrupted = false;
+            thread.status = ThreadStatus.WAITING;
+            thread.blockedOn = record;
+            yield BLOCKED_YIELD;
+        }
+        return waiter.task;
+    }
+
+    function* poolWorkerBody(record, firstTask, state) {
+        const thread = state.thread;
+        try {
+            for (let task = firstTask; task; task = yield* takePoolTask(record, thread)) {
+                // A stale interrupt meant for the previous task must not reach the next one.
+                thread.interrupted = false;
+                yield* record.runTask(task, state);
+            }
+        } finally {
+            record.workers.delete(thread);
+            removeWaiter(record.idleWorkers, thread);
+            // A task that threw ends its worker, as in Java; a new worker takes over the queue.
+            if (record.queue.length > 0) startPoolWorker(record, record.queue.shift());
+        }
+    }
+
     function hasPendingInput() {
         return threads.some(thread => thread.pendingInput !== null &&
             thread.status !== ThreadStatus.TERMINATED);
@@ -817,6 +908,7 @@ export function createScheduler(programState, options = {}) {
             semaphores.clear();
             conditions.clear();
             coordinators.clear();
+            nextPoolSerial = 1;
             clockOriginMillis = now();
         },
 
@@ -1462,6 +1554,123 @@ export function createScheduler(programState, options = {}) {
             const record = blockingQueueFor(queue);
             record.items.length = 0;
             refillBlockingQueue(record);
+        },
+
+        // ── FutureTask / ExecutorService, called by the runner ──────────────
+
+        /** Marks a FutureTask as running on the current thread; false if it already ran or was cancelled. */
+        futureTaskClaim(future) {
+            const record = futureTaskFor(future);
+            if (record.state !== FutureState.NEW) return false;
+            record.state = FutureState.RUNNING;
+            record.runner = current;
+            return true;
+        },
+
+        /** Stores `{ value }` or `{ error }`; ignored when the task was cancelled meanwhile. */
+        futureTaskSettle(future, outcome) {
+            const record = futureTaskFor(future);
+            record.runner = null;
+            if (record.state !== FutureState.RUNNING) return;
+            record.state = FutureState.DONE;
+            record.outcome = outcome;
+            for (const waiter of record.waiters.splice(0)) wakeWaiter(waiter);
+        },
+
+        futureTaskCancel(future, mayInterruptIfRunning) {
+            const record = futureTaskFor(future);
+            if (record.state === FutureState.DONE || record.state === FutureState.CANCELLED) return false;
+            const runner = record.state === FutureState.RUNNING ? record.runner : null;
+            record.state = FutureState.CANCELLED;
+            for (const waiter of record.waiters.splice(0)) wakeWaiter(waiter);
+            if (mayInterruptIfRunning && runner) scheduler.interrupt(runner);
+            return true;
+        },
+
+        /** `{ isDone, isCancelled, outcome }`; a cancelled task counts as done, as in Java. */
+        futureTaskStatus(future) {
+            const record = futureTaskFor(future);
+            return {
+                isDone: record.state === FutureState.DONE || record.state === FutureState.CANCELLED,
+                isCancelled: record.state === FutureState.CANCELLED,
+                outcome: record.outcome,
+            };
+        },
+
+        *futureTaskAwait(future) {
+            const record = futureTaskFor(future);
+            throwIfInterrupted('FutureTask.get');
+            if (record.state === FutureState.DONE || record.state === FutureState.CANCELLED) return;
+            const waiter = { thread: current, done: false };
+            record.waiters.push(waiter);
+            yield* parkWaiter(record, waiter,
+                () => removeWaiter(record.waiters, waiter.thread), 'FutureTask.get');
+        },
+
+        /**
+         * Hands `task` to an idle worker, starts a new one while the pool is
+         * below its size, or queues it. `runTask(task, state)` runs a task on
+         * a worker thread.
+         */
+        executorExecute(executor, task, runTask) {
+            const record = executorFor(executor);
+            if (record.isShutdown) {
+                throw javaException('RejectedExecutionException', 'the executor has been shut down');
+            }
+            record.runTask = runTask;
+            const idle = record.idleWorkers.shift();
+            if (idle) {
+                idle.task = task;
+                // Not a daemon from here on, or the program could end before the task runs.
+                idle.thread.daemon = false;
+                wakeWaiter(idle);
+            } else if (record.workers.size < record.poolSize) {
+                startPoolWorker(record, task);
+            } else {
+                record.queue.push(task);
+            }
+        },
+
+        /** Queued tasks still run; idle workers end. */
+        executorShutdown(executor) {
+            const record = executorFor(executor);
+            record.isShutdown = true;
+            for (const waiter of record.idleWorkers.splice(0)) wakeWaiter(waiter);
+        },
+
+        /** Interrupts the running tasks and returns the queued ones, which never run. */
+        executorShutdownNow(executor) {
+            const record = executorFor(executor);
+            scheduler.executorShutdown(executor);
+            const pending = record.queue.splice(0);
+            for (const worker of record.workers) scheduler.interrupt(worker);
+            return pending;
+        },
+
+        executorIsShutdown(executor) {
+            return executorFor(executor).isShutdown;
+        },
+
+        executorIsTerminated(executor) {
+            const record = executorFor(executor);
+            return record.isShutdown && record.workers.size === 0;
+        },
+
+        // ── java.util.Thread with a Runnable target, called by the runner ───
+
+        /** A thread whose body is `makeBody(state)`, for `new Thread(runnable)`. Not started yet. */
+        spawnNative(owner, makeBody, name) {
+            if (liveThreads().length >= maxThreads) {
+                throw schedulerError('Too many hamster threads (limit ' + maxThreads + ')');
+            }
+            const state = createNativeThreadState(programState, makeBody);
+            const settings = settingsFor(owner);
+            const thread = makeThread(settings.name || name, owner, state);
+            thread.daemon = settings.daemon;
+            thread.priority = settings.priority;
+            state.thread = thread;
+            threads.push(thread);
+            return thread;
         },
 
         // ── java.util.Timer / TimerTask, called by the runner ───────────────
