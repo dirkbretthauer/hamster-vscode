@@ -90,7 +90,8 @@ test('isPanelToHostMessage rejects malformed or unknown simulator-webview messag
     assert.equal(isPanelToHostMessage({ type: '__proto__' }), false);
 });
 
-test('isTerrainEditorToHostMessage accepts only well-formed terrainChanged payloads', () => {
+test('isTerrainEditorToHostMessage accepts ready and well-formed terrainChanged payloads', () => {
+    assert.equal(isTerrainEditorToHostMessage({ type: 'ready' }), true);
     assert.equal(isTerrainEditorToHostMessage({ type: 'terrainChanged', content: '10\n8\n' }), true);
     assert.equal(isTerrainEditorToHostMessage({ type: 'terrainChanged', content: '' }), true);
 });

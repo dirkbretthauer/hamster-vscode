@@ -68,6 +68,8 @@ export function bootstrap() {
     window.addEventListener('message', event => {
         if (event.data.type === 'loadTerrain') loadDocument(event.data.terrain);
     });
+    // The embedded terrain is stale when VS Code rebuilds a hidden editor; the host answers with the document.
+    vscodeApi.postMessage({ type: 'ready' });
 
     // ── Terrain editing ──
     let currentTool = 'wall';
