@@ -345,22 +345,28 @@ class FlowAnalysis {
      * Whether javac might fold the expression to a constant. `final` is not kept in the AST,
      * so any field and any local with a constant initializer might be a constant variable.
      */
-    mayBeConstant(expression) {
+    mayBeConstant(expression, known = new Map()) {
         let mayBeConstant = true;
         walk(expression, node => {
-            if (!CONSTANT_EXPRESSION_NODES.has(node.type)) {
-                mayBeConstant = false;
-            } else if (node.type === ASTNodeType.Identifier) {
-                const declaration = this.resolve(node.name);
-                const isVariable = declaration && (declaration === ALWAYS_ASSIGNED ||
-                    this.reassigned.has(declaration) || !declaration.initializer ||
-                    !this.mayBeConstant(declaration.initializer));
-                if (isVariable) {
-                    mayBeConstant = false;
-                }
-            }
+            const isConstantNode = CONSTANT_EXPRESSION_NODES.has(node.type) &&
+                (node.type !== ASTNodeType.Identifier || this.mayBeConstantVariable(node.name, known));
+            mayBeConstant &&= isConstantNode;
         });
         return mayBeConstant;
+    }
+
+    /** `known` answers each declaration once per query, which also ends cycles such as `int a = a;`. */
+    mayBeConstantVariable(name, known) {
+        const declaration = this.resolve(name);
+        if (!declaration) return true;
+        if (declaration === ALWAYS_ASSIGNED || this.reassigned.has(declaration) || !declaration.initializer) {
+            return false;
+        }
+        if (!known.has(declaration)) {
+            known.set(declaration, true);
+            known.set(declaration, this.mayBeConstant(declaration.initializer, known));
+        }
+        return known.get(declaration);
     }
 
     /** Runs a loop or switch body; returns the body's state and the states at its `break`s. */
@@ -439,8 +445,9 @@ class FlowAnalysis {
             case ASTNodeType.VariableDeclarationGroup:
                 return this.statements(node.declarations, state);
             case ASTNodeType.VariableDecl:
-                state = this.expression(node.initializer, state);
+                // A local is in scope in its own initializer, so `int a = a;` reads the unassigned local.
                 this.bind(node.name, node);
+                state = this.expression(node.initializer, state);
                 return node.initializer ? new Set(state).add(node) : state;
             case ASTNodeType.Assignment:
                 return this.assignment(node, state);
