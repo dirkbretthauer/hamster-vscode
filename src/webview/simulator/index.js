@@ -48,7 +48,8 @@ export function bootstrap() {
     } catch {}
 
     let runnerState = null;
-    let scheduler = null;
+    /** The program's scheduler, from whichever of the toolbar or the debugger started it. */
+    const activeScheduler = () => runnerState?.programState?.scheduler ?? null;
     let currentSource = '';
     let currentClassSources = Array.isArray(initialClassSources) ? initialClassSources : [];
     let resumeAfterInput = null;
@@ -83,7 +84,7 @@ export function bootstrap() {
     const renderer = createSimulatorRenderer({
         canvas, ctx, assetsUri, getEngineState,
         getActiveHamsterId: () => {
-            const thread = scheduler?.current();
+            const thread = activeScheduler()?.current();
             const id = thread?.hamster?.id;
             return typeof id === 'number' ? id : null;
         },
@@ -114,7 +115,7 @@ export function bootstrap() {
 
     function cancelTerminalInput() {
         resumeAfterInput = null;
-        if (scheduler) scheduler.provideInput(inputThread);
+        activeScheduler()?.provideInput(inputThread);
         inputThread = null;
         terminalForm.classList.remove('visible');
         const engineState = getEngineState();
@@ -135,8 +136,8 @@ export function bootstrap() {
     /** Running, paused, or waiting for input: a program that has not ended. */
     function isProgramActive() {
         if (runTimerId !== null || resumeAfterInput) return true;
-        const activeScheduler = runnerState?.programState?.scheduler;
-        return Boolean(activeScheduler && !runnerState.finished && !activeScheduler.isFinished());
+        const scheduler = activeScheduler();
+        return Boolean(scheduler && !runnerState.finished && !scheduler.isFinished());
     }
 
     /** As in the reference, Reset restores the territory saved at the last run start, and only once the program has ended. */
@@ -164,7 +165,6 @@ export function bootstrap() {
             return false;
         }
         runnerState = null;
-        scheduler = null;
         clearLog();
         try {
             const ast = window.parseProgram(currentSource);
@@ -174,7 +174,6 @@ export function bootstrap() {
             runnerState = window.createRunnerState(ast, runtime, parseClassModules(), {
                 createScheduler: window.createScheduler,
             });
-            scheduler = runnerState.programState.scheduler;
             return true;
         } catch (e) {
             appendLog('Compile error: ' + (e.message || e), true);
@@ -213,7 +212,8 @@ export function bootstrap() {
 
     /** Runs one scheduler step; returns whether the program can continue and how long to wait before the next step. */
     function doStepInternal(resumeOnInput) {
-        if (!runnerState || !scheduler || scheduler.isFinished()) return { hasMore: false, delayMs: 0 };
+        const scheduler = activeScheduler();
+        if (!scheduler || scheduler.isFinished()) return { hasMore: false, delayMs: 0 };
         try {
             const result = scheduler.step();
 
@@ -261,7 +261,6 @@ export function bootstrap() {
     function doCompile() {
         doStop();
         runnerState = null;
-        scheduler = null;
         if (!currentSource) {
             statusEl.textContent = 'No program loaded';
             vscodeApi.postMessage({ type: 'error', message: 'No program loaded. Open a .ham file first.' });
@@ -293,7 +292,7 @@ export function bootstrap() {
     /** Starts the program, or continues it after Pause or Step. */
     function doRun() {
         if (runTimerId !== null) return;
-        if (!runnerState || !scheduler || scheduler.isFinished()) {
+        if (!activeScheduler() || activeScheduler().isFinished()) {
             if (!compileProgram()) return;
             engine.start();
         }
@@ -322,7 +321,7 @@ export function bootstrap() {
     /** Runs one step; during a run it pauses first, as the reference only steps a paused program. */
     function doStep() {
         stopRunLoop();
-        if (!runnerState || !scheduler || scheduler.isFinished()) {
+        if (!activeScheduler() || activeScheduler().isFinished()) {
             if (!compileProgram()) return;
             engine.start();
         }
@@ -344,7 +343,6 @@ export function bootstrap() {
         stopRunLoop();
         cancelTerminalInput();
         runnerState = null;
-        scheduler = null;
         vscodeApi.postMessage({ type: 'clearHighlight' });
         statusEl.textContent = 'Stopped';
         updateResetButton();
@@ -358,6 +356,11 @@ export function bootstrap() {
     }
 
     function handleCommand(cmd) {
+        // The debug session owns the program; stepping it here would move it behind the debugger's back.
+        if (dbg.isActive()) {
+            statusEl.textContent = 'Debugging: use the debug toolbar';
+            return;
+        }
         switch (cmd) {
             case 'compile': doCompile(); break;
             case 'run': doRun(); break;
@@ -374,7 +377,7 @@ export function bootstrap() {
         const resume = resumeAfterInput;
         engine.provideInput(terminalValue.value);
         // Unpark only the hamster that asked; the others were never blocked.
-        if (scheduler) scheduler.provideInput(inputThread);
+        activeScheduler()?.provideInput(inputThread);
         inputThread = null;
         resumeAfterInput = null;
         terminalForm.classList.remove('visible');
