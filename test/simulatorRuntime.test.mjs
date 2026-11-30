@@ -731,3 +731,22 @@ test('hamster colours follow the reference: auto colour is id + 1, clamped to th
     assert.equal(hamsterLogColor({ id: 0, color: -1 }), 'rgb(178, 0, 0)');
     assert.equal(hamsterLogColor({ id: 0, color: 6 }), 'rgb(178, 140, 0)');
 });
+
+test('HamsterException.getHamster() returns the hamster whose command failed', async () => {
+    const { parser, runner } = await loadLanguageRunner();
+    const printed = [];
+    const runtime = await loadSimulatorRuntime({ appendLog: text => printed.push(String(text)) });
+    const ast = parser.parseProgram(`void main() {
+    Hamster paula = new Hamster(0, 0, 0, 0);
+    try { paula.vor(); } catch (HamsterException e) { System.out.println("explicit " + e.getHamster().getReihe()); }
+    try { nimm(); } catch (HamsterException e) { System.out.println("implicit " + e.getHamster().getReihe()); }
+    paula.linksUm();
+    try { paula.gib(); } catch (MouthEmptyException e) { System.out.println("mouth " + e.getHamster().getSpalte()); }
+}`);
+    const state = runner.createRunnerState(ast, runtime);
+    while (!state.finished) runner.executeRunnerStep(state);
+    const output = printed.join(' ');
+    assert.match(output, /explicit 0/);
+    assert.match(output, /implicit 0/);
+    assert.match(output, /mouth 0/);
+});
