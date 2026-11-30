@@ -2120,12 +2120,13 @@ function createExceptionValue(typeName, args = [], cause = null) {
  * toString is the engine's text (`WallInFrontException (3, 5)`), and wall and
  * tile failures report their tile through `getReihe`/`getSpalte`.
  */
-function createHamsterFailureValue(typeName, text, tile) {
+function createHamsterFailureValue(typeName, text, tile, hamster) {
     return {
         __kind: 'exception',
         __className: typeName,
         message: null,
         cause: null,
+        hamster: hamster ?? null,
         tile,
         referenceText: text,
         toString() {
@@ -2142,6 +2143,7 @@ function invokeHamsterFailureMethod(exception, methodName) {
         case 'getReihe': if (exception.tile) return exception.tile.row; break;
         case 'getSpalte': if (exception.tile) return exception.tile.col; break;
         case 'getCause': return null;
+        case 'getHamster': return exception.hamster;
     }
     throw new Error('Unknown exception method: ' + methodName);
 }
@@ -2165,6 +2167,7 @@ function invokeExceptionMethod(exception, methodName, args) {
     if (methodName === 'getCause') {
         return cause;
     }
+    if (methodName === 'getHamster' && 'hamster' in exception) return exception.hamster;
     if (methodName === 'toString') {
         const typeName = exception.__className || 'HamsterException';
         return typeName + (message ? ': ' + message : '');
@@ -2206,10 +2209,12 @@ function normalizeBuiltinFailure(error) {
     if (!typeName) return error;
     if (HAMSTER_FAILURE_TYPES.has(typeName)) {
         return new HamsterLanguageException(
-            createHamsterFailureValue(typeName, message, error.hamsterTile || null)
+            createHamsterFailureValue(typeName, message, error.hamsterTile || null, error.hamsterRef)
         );
     }
-    return new HamsterLanguageException(createExceptionValue(typeName, [message], error));
+    const value = createExceptionValue(typeName, [message], error);
+    if (error.hamsterRef) value.hamster = error.hamsterRef;
+    return new HamsterLanguageException(value);
 }
 
 function defaultValueForType(typeName) {

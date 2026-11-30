@@ -77,7 +77,10 @@ export function createSimulatorEngine(renderCallback, onLogEntry) {
         try {
             result = action();
         } catch (error) {
-            if (error.hamsterExceptionType) logInstruction(hamsterId, call, error.message);
+            if (error.hamsterExceptionType) {
+                logInstruction(hamsterId, call, error.message);
+                if (error.hamsterId === undefined) error.hamsterId = hamsterId;
+            }
             throw error;
         }
         logInstruction(hamsterId, call, logsResult ? result : undefined);

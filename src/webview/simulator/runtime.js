@@ -554,6 +554,22 @@ export function createHamsterRuntime({ engine, getEngineState, appendLog, readTe
         return ref;
     }
 
+    /**
+     * Records which hamster a failed command ran on, for `HamsterException.getHamster()`.
+     * An explicit receiver keeps its identity; implicit calls only know the engine's id.
+     */
+    function withFailingHamster(receiver, action) {
+        try {
+            return action();
+        } catch (error) {
+            if (error?.hamsterExceptionType && !error.hamsterRef) {
+                if (receiver) error.hamsterRef = receiver;
+                else if (error.hamsterId !== undefined) error.hamsterRef = createHamsterRef(error.hamsterId, 'Hamster');
+            }
+            throw error;
+        }
+    }
+
     /** `liesZahl`/`liesZeichenkette`, logged with the value once it was typed (Scanner reads are not logged). */
     function readAndLog(kind, hamsterId, prompt) {
         const value = readTerminalValue(kind, hamsterId, prompt);
@@ -812,7 +828,7 @@ export function createHamsterRuntime({ engine, getEngineState, appendLog, readTe
                 if (receiver.id === null && methodName === 'toString') return UNINITIALIZED_HAMSTER_TEXT;
                 if (receiver.id === null) throw hamsterError('HamsterNotInitializedException', receiver.className + ' is not initialized');
                 const hid = receiver.id;
-                const result = callHamsterInstanceMethod(hid, methodName, args);
+                const result = withFailingHamster(receiver, () => callHamsterInstanceMethod(hid, methodName, args));
                 if (result !== HAMSTER_METHOD_NOT_HANDLED) return result;
             }
             if (receiver && receiver.__kind === 'class') return this.callBuiltin(receiver.name + '.' + methodName, args);
@@ -834,6 +850,9 @@ export function createHamsterRuntime({ engine, getEngineState, appendLog, readTe
             throw new Error('Unsupported method call: ' + methodName);
         },
         callBuiltin(name, args) {
+            return withFailingHamster(null, () => this.callBuiltinUnguarded(name, args));
+        },
+        callBuiltinUnguarded(name, args) {
             const separator = name.lastIndexOf('.');
             const receiverName = separator >= 0 ? name.slice(0, separator) : '';
             const rawMethodName = separator >= 0 ? name.slice(separator + 1) : name;
