@@ -27,6 +27,11 @@
           "patterns": [
             { "name": "constant.character.escape.hamster", "match": "\\\\." }
           ]
+        },
+        {
+          "name": "string.quoted.single.hamster",
+          "match": "'(?:\\\\(?:u+[0-9A-Fa-f]{4}|[0-7]{1,3}|.)|[^'\\\\])'",
+          "captures": { "0": { "patterns": [{ "name": "constant.character.escape.hamster", "match": "\\\\(?:u+[0-9A-Fa-f]{4}|[0-7]{1,3}|.)" }] } }
         }
       ]
     },
@@ -39,14 +44,14 @@
     },
     "keywords": {
       "patterns": [
-        { "name": "keyword.control.hamster", "match": "\\b(if|else|while|do|for|switch|case|default|break|try|catch|finally|throw|return)\\b" },
+        { "name": "keyword.control.hamster", "match": "\\b(if|else|while|do|for|switch|case|default|break|continue|try|catch|finally|throw|return)\\b" },
         { "name": "keyword.other.hamster", "match": "\\b(new|this|super|class|interface|enum|extends|implements|throws|package|import)\\b" },
         { "name": "storage.modifier.hamster", "match": "\\b(public|private|protected|static|final|abstract|synchronized)\\b" }
       ]
     },
     "types": {
       "patterns": [
-        { "name": "storage.type.hamster", "match": "\\b(void|int|boolean|String|Hamster)\\b" }
+        { "name": "storage.type.hamster", "match": "\\b(void|int|boolean|char|String|Hamster)\\b" }
       ]
     },
     "hamster-builtins": {

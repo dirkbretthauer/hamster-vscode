@@ -1037,3 +1037,60 @@ test('StringBuilder, System.out/err and Scanner(System.in) use the log and termi
     assert.deepEqual(run.errors, []);
     assert.deepEqual(run.output, ['>ab1-true 9', 'cba', 'out', 'err', '42', 'Paula 6']);
 });
+
+test('continue skips to the next iteration and still runs a for loop update', async () => {
+    const run = await runSimulation({
+        program: `void main() {
+            int odd = 0;
+            for (int i = 0; i < 6; i++) { if (i % 2 == 0) continue; odd += i; }
+            int i = 0, skipped = 0;
+            while (i < 5) { i++; if (i == 3) continue; skipped += i; }
+            int d = 0, doSum = 0;
+            do { d++; if (d == 2) continue; doSum += d; } while (d < 4);
+            int[] values = {1, 2, 3, 4};
+            int switched = 0;
+            for (int value : values) { switch (value) { case 2: continue; default: switched += value; } }
+            int finallies = 0;
+            for (int k = 0; k < 3; k++) { try { if (k == 1) continue; } finally { finallies++; } }
+            schreib(odd + " " + skipped + " " + doSum + " " + switched + " " + finallies);
+        }`,
+    });
+    assert.deepEqual(run.errors, []);
+    assert.deepEqual(run.output, ['9 12 8 8 3']);
+});
+
+test('char literals compare and compute by code and print as characters', async () => {
+    const run = await runSimulation({
+        program: `void main() {
+            char c = 'A';
+            schreib(c + " " + (c + 1) + " " + (char) (c + 1) + " " + (int) c + " " + ('a' + 'b'));
+            schreib("" + (c == 'A') + (c == 65) + (c != 'B') + (c < 'B'));
+            c++;
+            c += 2;
+            int code = 'a';
+            schreib("" + c + " " + code + " " + '\\u0041' + '\\'' + ('\\n' == 10));
+            String text = "Hallo";
+            int count = 0;
+            for (int i = 0; i < text.length(); i++) { if (text.charAt(i) == 'l') count++; }
+            switch (text[1]) { case 'a': schreib(count + " a"); break; default: schreib("other"); }
+            char[] letters = "hey".toCharArray();
+            schreib(letters.length + " " + letters[2] + " " + Character.isDigit('5') + " " + Character.toUpperCase('q'));
+        }`,
+    });
+    assert.deepEqual(run.errors, []);
+    assert.deepEqual(run.output, ['A 66 B 65 195', 'truetruetruetrue', "D 97 A'true", '2 a', '3 y true Q']);
+});
+
+test('String.split follows Java for limits, trailing empty strings and regular expressions', async () => {
+    const run = await runSimulation({
+        program: `void main() {
+            String[] parts = "a,b,,c,,".split(",");
+            schreib(parts.length + " [" + parts[2] + "] " + parts[3]);
+            schreib("" + "a b  c".split(" +").length + " " + "a,b,c".split(",", 2)[1] + " " + "a,,".split(",", -1).length);
+            schreib("" + "abc".split("").length + " " + "".split(",").length + " " + ",a".split(",")[0].length());
+            try { "x".split("("); } catch (IllegalArgumentException e) { schreib("bad pattern"); }
+        }`,
+    });
+    assert.deepEqual(run.errors, []);
+    assert.deepEqual(run.output, ['4 [] c', '3 b,c 3', '3 1 0', 'bad pattern']);
+});

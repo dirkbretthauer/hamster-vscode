@@ -18,6 +18,7 @@ const KEYWORDS = new Set([
     'case',
     'default',
     'break',
+    'continue',
     'try',
     'catch',
     'finally',
@@ -83,11 +84,18 @@ const SINGLE_CHAR_OPERATORS = new Map([
     ['!', 'BANG'],
 ]);
 
+const SIMPLE_ESCAPES = new Map([
+    ['n', '\n'], ['r', '\r'], ['t', '\t'], ['b', '\b'], ['f', '\f'],
+    ['"', '"'], ["'", "'"], ['\\', '\\'],
+]);
+const UNICODE_ESCAPE_DIGITS = 4;
+
 export const TokenType = Object.freeze({
     EOF: 'EOF',
     IDENTIFIER: 'IDENTIFIER',
     INTEGER: 'INTEGER',
     STRING: 'STRING',
+    CHAR: 'CHAR',
     BOOLEAN: 'BOOLEAN',
     NULL: 'NULL',
     KEYWORD: 'KEYWORD',
@@ -191,6 +199,10 @@ export class HamsterLexer {
             return this.readString(startIndex, startLine, startColumn);
         }
 
+        if (ch === "'") {
+            return this.readCharLiteral(startIndex, startLine, startColumn);
+        }
+
         const maybeTwoChar = ch + this.peek();
         if (MULTI_CHAR_OPERATORS.has(maybeTwoChar)) {
             this.advance();
@@ -249,15 +261,7 @@ export class HamsterLexer {
                 if (this.isAtEnd() || this.peek() === '\r' || this.peek() === '\n') {
                     continue;
                 }
-                const escaped = this.advance();
-                switch (escaped) {
-                    case 'n': value += '\n'; break;
-                    case 'r': value += '\r'; break;
-                    case 't': value += '\t'; break;
-                    case '"': value += '"'; break;
-                    case '\\': value += '\\'; break;
-                    default: value += escaped; break;
-                }
+                value += this.readEscapeSequence();
                 continue;
             }
             value += ch;
@@ -268,6 +272,44 @@ export class HamsterLexer {
             startColumn,
             this.index - startIndex
         );
+    }
+
+    /** Decodes the escape after a consumed backslash; an unknown escape stands for its own character. */
+    readEscapeSequence() {
+        const escaped = this.advance();
+        if (escaped === 'u') {
+            while (this.peek() === 'u') this.advance();
+            let hex = '';
+            while (hex.length < UNICODE_ESCAPE_DIGITS && isHexDigit(this.peek())) hex += this.advance();
+            if (hex.length === UNICODE_ESCAPE_DIGITS) return String.fromCharCode(parseInt(hex, 16));
+            return 'u' + hex;
+        }
+        if (isOctalDigit(escaped)) {
+            // Java allows up to three octal digits, at most \377.
+            const maxDigits = escaped <= '3' ? 3 : 2;
+            let octal = escaped;
+            while (octal.length < maxDigits && isOctalDigit(this.peek())) octal += this.advance();
+            return String.fromCharCode(parseInt(octal, 8));
+        }
+        return SIMPLE_ESCAPES.get(escaped) ?? escaped;
+    }
+
+    readCharLiteral(startIndex, startLine, startColumn) {
+        const fail = message => new HamsterLexerError(message, startLine, startColumn, this.index - startIndex);
+        if (this.isAtEnd() || this.peek() === '\r' || this.peek() === '\n') {
+            throw fail('Unterminated character literal');
+        }
+        if (this.peek() === "'") {
+            this.advance();
+            throw fail('Empty character literal');
+        }
+        const ch = this.advance();
+        const value = ch === '\\' ? this.readEscapeSequence() : ch;
+        if (this.peek() !== "'") {
+            throw fail('Unterminated character literal');
+        }
+        this.advance();
+        return new Token(TokenType.CHAR, value, startLine, startColumn, this.index - startIndex);
     }
 
     skipTrivia() {
@@ -353,6 +395,14 @@ function isWhitespace(ch) {
 
 function isDigit(ch) {
     return ch >= '0' && ch <= '9';
+}
+
+function isOctalDigit(ch) {
+    return ch >= '0' && ch <= '7';
+}
+
+function isHexDigit(ch) {
+    return isDigit(ch) || (ch >= 'a' && ch <= 'f') || (ch >= 'A' && ch <= 'F');
 }
 
 function isIdentifierStart(ch) {

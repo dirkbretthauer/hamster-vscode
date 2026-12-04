@@ -162,6 +162,21 @@ test('accepts locals assigned on every path that reaches the read', () => {
     assert.deepEqual(messagesFor('void f(int x) { schreib("" + x); }\nvoid main() { int[] a = {1}; for (int v : a) { f(v); } }'), []);
 });
 
+test('continue ends the path through the loop body without hiding later reads', () => {
+    const uninitialised = ["Variable 'x' might not have been initialized"];
+    assert.deepEqual(messagesFor('void main() { int x; do { if (vornFrei()) continue; x = 1; } while (x > 0); }'), uninitialised);
+    assert.deepEqual(messagesFor('void main() { int x; do { x = 1; if (vornFrei()) continue; } while (x > 0); }'), []);
+    assert.deepEqual(messagesFor('void main() { for (int i = 0; i < 3; i++) { if (i == 1) continue; vor(); } }'), []);
+    assert.deepEqual(messagesFor("void main() { char c = 'a'; int n = 'b'; String s = 'c'; }"), [
+        'Type mismatch: cannot convert char to String',
+    ]);
+    assert.deepEqual(messagesFor('void main() { continue; }'), ['continue is only valid inside a loop']);
+    assert.deepEqual(
+        messagesFor('void main() { switch (1) { default: continue; } }'),
+        ['continue is only valid inside a loop']
+    );
+});
+
 test('a local read in its own initializer is reported, not looped on', { timeout: 2000 }, () => {
     assert.deepEqual(
         messagesFor('void main() { int a = a; if (a > 0) { vor(); } }'),

@@ -1,4 +1,8 @@
 import { ASTNodeType } from './hamster-parser.js';
+import { isJavaChar, javaChar, javaCharAt } from './hamster-char.js';
+
+/** Types a `char` widens to: its code, not its character. */
+const CHAR_WIDENING_TYPES = new Set(['int', 'long', 'short', 'byte', 'float', 'double']);
 
 export class RunnerPause extends Error {
     constructor(message = 'Runner paused') {
@@ -17,6 +21,8 @@ class ReturnSignal {
 }
 
 class BreakSignal {}
+
+class ContinueSignal {}
 
 const COLLECTION_METHOD_NOT_HANDLED = Symbol('collectionMethodNotHandled');
 
@@ -48,6 +54,7 @@ const BUILTIN_EXCEPTION_SUPERTYPES = new Map([
     ['IndexOutOfBoundsException', 'RuntimeException'],
     ['ArithmeticException', 'RuntimeException'],
     ['NumberFormatException', 'IllegalArgumentException'],
+    ['PatternSyntaxException', 'IllegalArgumentException'],
     ['IllegalArgumentException', 'RuntimeException'],
     ['IllegalStateException', 'RuntimeException'],
     ['IllegalMonitorStateException', 'RuntimeException'],
@@ -255,7 +262,9 @@ export function createProgramState(ast, runtime, classModules = []) {
     // Only constant initializers are evaluated here; others keep the type's default.
     for (const g of ast.globals || []) {
         const constant = constantInitializerValue(g.initializer);
-        programState.globalScope.set(g.name, constant.isConstant ? constant.value : defaultValueForType(g.varType));
+        programState.globalScope.set(g.name, constant.isConstant
+            ? convertForDeclaredType(g.varType, constant.value)
+            : defaultValueForType(g.varType));
     }
 
     return { programState, main };
@@ -619,7 +628,10 @@ function* initializeClassGen(state, className, callDepth, loc) {
                 if (initializer.kind === 'field') {
                     state.staticFields.get(className).set(
                         initializer.field.name,
-                        yield* evalExpressionGen(initializer.field.initializer, state, callDepth + 1)
+                        convertForDeclaredType(
+                            initializer.field.varType,
+                            yield* evalExpressionGen(initializer.field.initializer, state, callDepth + 1)
+                        )
                     );
                 } else {
                     const result = yield* executeStatementGen(initializer.body, state, callDepth + 1);
@@ -691,6 +703,7 @@ function* executeStatementGen(node, state, callDepth) {
                 const result = yield* executeStatementGen(node.body, state, callDepth);
                 if (result instanceof BreakSignal) return undefined;
                 if (result instanceof ReturnSignal) return result;
+                if (node.update) yield* executeStatementGen(node.update, state, callDepth);
             }
             return undefined;
         }
@@ -751,7 +764,7 @@ function* executeStatementGen(node, state, callDepth) {
                     for (const statement of node.cases[i].statements || []) {
                         const result = yield* executeStatementGen(statement, state, callDepth);
                         if (result instanceof BreakSignal) return undefined;
-                        if (result instanceof ReturnSignal) return result;
+                        if (isControlSignal(result)) return result;
                     }
                 }
             } finally {
@@ -762,6 +775,9 @@ function* executeStatementGen(node, state, callDepth) {
 
         case ASTNodeType.BreakStatement:
             return new BreakSignal();
+
+        case ASTNodeType.ContinueStatement:
+            return new ContinueSignal();
 
         case ASTNodeType.TryStatement:
             return yield* executeTryStatementGen(node, state, callDepth);
@@ -793,7 +809,7 @@ function* executeStatementGen(node, state, callDepth) {
         case ASTNodeType.VariableDecl: {
             let value = defaultValueForType(node.varType);
             if (node.initializer) {
-                value = yield* evalExpressionGen(node.initializer, state, callDepth);
+                value = convertForDeclaredType(node.varType, yield* evalExpressionGen(node.initializer, state, callDepth));
             }
             declareVariable(state, node.name, value);
             return undefined;
@@ -888,7 +904,7 @@ function* evalExpressionGen(node, state, callDepth) {
     consumeEvaluationStep(state);
     switch (node.type) {
         case ASTNodeType.Literal:
-            return node.value;
+            return literalValue(node);
 
         case ASTNodeType.Identifier:
             return resolveIdentifierValue(state, node.name);
@@ -921,7 +937,7 @@ function* evalExpressionGen(node, state, callDepth) {
             }
             const reference = yield* resolveAssignmentTargetGen(state, node.argument, null, callDepth);
             const delta = node.operator === '++' ? 1 : -1;
-            const updated = javaArithmetic('+', Number(reference.get()), delta);
+            const updated = incrementValue(reference.get(), delta);
             reference.set(updated);
             return updated;
         }
@@ -931,10 +947,10 @@ function* evalExpressionGen(node, state, callDepth) {
                 throw new Error('Unsupported postfix operator: ' + node.operator);
             }
             const reference = yield* resolveAssignmentTargetGen(state, node.argument, null, callDepth);
-            const current = Number(reference.get());
+            const current = reference.get();
             const delta = node.operator === '++' ? 1 : -1;
-            reference.set(javaArithmetic('+', current, delta));
-            return current;
+            reference.set(incrementValue(current, delta));
+            return isJavaChar(current) ? current : Number(current);
         }
 
         case ASTNodeType.InstanceofExpression:
@@ -1192,7 +1208,8 @@ function* invokeUserFunctionGen(fn, args, state, callDepth, receiver = null, cla
     const functionScope = new Map();
     const boundArgs = bindArguments(fn.parameters, args);
     for (let i = 0; i < fn.parameters.length; i++) {
-        functionScope.set(fn.parameters[i].name, boundArgs[i]);
+        const parameter = fn.parameters[i];
+        functionScope.set(parameter.name, convertForDeclaredType(parameter.paramType, boundArgs[i]));
     }
     if (receiver != null) {
         functionScope.set('this', receiver);
@@ -1217,7 +1234,7 @@ function* invokeUserFunctionGen(fn, args, state, callDepth, receiver = null, cla
         }
         const result = yield* executeStatementGen(fn.body, state, callDepth);
         if (result instanceof ReturnSignal) {
-            return fn.returnType === 'void' ? undefined : result.value;
+            return fn.returnType === 'void' ? undefined : convertForDeclaredType(fn.returnType, result.value);
         }
         return fn.returnType === 'void' ? undefined : defaultValueForType(fn.returnType);
     } catch (error) {
@@ -1267,8 +1284,8 @@ function* evalBinaryExpressionGen(node, state, callDepth) {
         case '*':
         case '/':
         case '%': return javaArithmetic(op, Number(left), Number(right));
-        case '==': return left === right;
-        case '!=': return left !== right;
+        case '==': return javaEquals(left, right);
+        case '!=': return !javaEquals(left, right);
         case '<': return Number(left) < Number(right);
         case '<=': return Number(left) <= Number(right);
         case '>': return Number(left) > Number(right);
@@ -1404,7 +1421,7 @@ function readIndexValue(target, index, loc) {
     }
     if (typeof target === 'string') {
         checkIndexBounds(target, index, loc);
-        return target.charAt(index);
+        return javaCharAt(target, index);
     }
     throw new Error('Index access is only supported for arrays and strings');
 }
@@ -1486,7 +1503,7 @@ function createNestedArray(lengths, leafValue) {
  */
 function constantInitializerValue(initializer) {
     if (initializer?.type === ASTNodeType.Literal) {
-        return { isConstant: true, value: initializer.value };
+        return { isConstant: true, value: literalValue(initializer) };
     }
     if (initializer?.type !== ASTNodeType.ArrayInitializer) {
         return { isConstant: false };
@@ -1694,7 +1711,9 @@ function isInstanceOf(value, node, state) {
 function castValue(value, node, state) {
     if (node.arrayDimensions > 0 || value == null) return value;
     if (node.targetType === 'int') return toJavaInt(value);
+    if (node.targetType === 'char') return javaChar(toJavaInt(value));
     if (node.targetType === 'boolean') return value;
+    if (isJavaChar(value) && CHAR_WIDENING_TYPES.has(node.targetType)) return value.code;
     const targetType = simpleTypeName(node.targetType);
     const valueType = runtimeTypeName(value);
     if (valueType && isKnownReferenceType(state, targetType) &&
@@ -1801,7 +1820,8 @@ function* invokeConstructorGen(declaration, constructor, args, receiver, state, 
     if (constructor) {
         const boundArgs = bindArguments(constructor.parameters, args);
         for (let i = 0; i < constructor.parameters.length; i++) {
-            constructorScope.set(constructor.parameters[i].name, boundArgs[i]);
+            const parameter = constructor.parameters[i];
+            constructorScope.set(parameter.name, convertForDeclaredType(parameter.paramType, boundArgs[i]));
         }
     }
     state.frames.push({
@@ -1860,7 +1880,7 @@ function* invokeConstructorGen(declaration, constructor, args, receiver, state, 
                 if (initializer.kind === 'field') {
                     const field = initializer.field;
                     const value = field.initializer
-                        ? yield* evalExpressionGen(field.initializer, state, callDepth)
+                        ? convertForDeclaredType(field.varType, yield* evalExpressionGen(field.initializer, state, callDepth))
                         : defaultValueForType(field.varType);
                     declaredFields[field.name] = value;
                     receiver.fields[field.name] = value;
@@ -1966,10 +1986,19 @@ function applyAssignmentOperator(operator, current, right) {
         if (typeof current === 'string' || typeof right === 'string') {
             return String(current) + String(right);
         }
-        return javaArithmetic('+', Number(current), Number(right));
+        return keepCharType(current, javaArithmetic('+', Number(current), Number(right)));
     }
-    if (operator === '-=') return javaArithmetic('-', Number(current), Number(right));
+    if (operator === '-=') return keepCharType(current, javaArithmetic('-', Number(current), Number(right)));
     throw new Error('Unsupported assignment operator: ' + operator);
+}
+
+/** `c += 1` and `c++` on a char stay chars: Java casts compound results back to the variable's type. */
+function keepCharType(current, result) {
+    return isJavaChar(current) ? javaChar(result) : result;
+}
+
+function incrementValue(current, delta) {
+    return keepCharType(current, javaArithmetic('+', Number(current), delta));
 }
 
 function* resolveAssignmentTargetGen(state, targetNode, name, callDepth) {
@@ -2095,11 +2124,26 @@ function truthy(value) {
 }
 
 function isControlSignal(value) {
-    return value instanceof ReturnSignal || value instanceof BreakSignal;
+    return value instanceof ReturnSignal || value instanceof BreakSignal || value instanceof ContinueSignal;
 }
 
+/** Java `==`: a char compares by its code with another char or a number. */
 function javaEquals(left, right) {
-    return left === right;
+    const isCharComparison = (isJavaChar(left) || isJavaChar(right)) &&
+        (isJavaChar(left) || typeof left === 'number') &&
+        (isJavaChar(right) || typeof right === 'number');
+    return isCharComparison ? Number(left) === Number(right) : left === right;
+}
+
+/** Assigning to a declared `char` narrows an int to a char; numeric types widen a char to its code. */
+function convertForDeclaredType(typeName, value) {
+    if (typeName === 'char' && typeof value === 'number') return javaChar(value);
+    if (isJavaChar(value) && CHAR_WIDENING_TYPES.has(typeName)) return value.code;
+    return value;
+}
+
+function literalValue(node) {
+    return node.literalType === 'char' ? javaCharAt(node.value, 0) : node.value;
 }
 
 function createExceptionValue(typeName, args = [], cause = null) {
@@ -2220,6 +2264,7 @@ function normalizeBuiltinFailure(error) {
 function defaultValueForType(typeName) {
     if (typeName === 'boolean') return false;
     if (typeName === 'int') return 0;
+    if (typeName === 'char') return javaChar(0);
     return null;
 }
 
