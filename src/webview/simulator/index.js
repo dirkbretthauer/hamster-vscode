@@ -276,16 +276,16 @@ export function bootstrap() {
             const errors = window.collectDiagnostics(currentSource);
             if (errors.length > 0) {
                 for (const error of errors) {
-                    appendLog('Check error: ' + (error.message || error), true);
+                    appendLog('Compile error: ' + (error.message || error), true);
                 }
-                statusEl.textContent = `Check failed (${errors.length} ${errors.length === 1 ? 'error' : 'errors'})`;
+                statusEl.textContent = `Compile failed (${errors.length} ${errors.length === 1 ? 'error' : 'errors'})`;
                 const firstLocatedError = errors.find(error =>
                     Number.isInteger(error.token?.line) || Number.isInteger(error.line));
                 const line = firstLocatedError?.token?.line ?? firstLocatedError?.line;
                 if (line > 0) vscodeApi.postMessage({ type: 'highlightLine', line });
                 vscodeApi.postMessage({
                     type: 'error',
-                    message: `Program check failed with ${errors.length} ${errors.length === 1 ? 'error' : 'errors'}. See the simulator log for details.`,
+                    message: `Compilation failed with ${errors.length} ${errors.length === 1 ? 'error' : 'errors'}. See the simulator log for details.`,
                 });
                 return;
             }
@@ -295,9 +295,9 @@ export function bootstrap() {
                 classModules = parseClassModules();
             } catch (error) {
                 const message = error.message || String(error);
-                appendLog('Check error in a class program: ' + message, true);
-                statusEl.textContent = 'Check failed';
-                vscodeApi.postMessage({ type: 'error', message: 'Program check failed in a class program: ' + message });
+                appendLog('Compile error in a class program: ' + message, true);
+                statusEl.textContent = 'Compile failed';
+                vscodeApi.postMessage({ type: 'error', message: 'Compilation failed in a class program: ' + message });
                 return;
             }
             if (ast.programType === 'class') {
@@ -305,17 +305,17 @@ export function bootstrap() {
             } else {
                 window.createRunnerState(ast, runtime, classModules);
             }
-            appendLog('Program check passed.');
-            statusEl.textContent = 'Check passed';
-            vscodeApi.postMessage({ type: 'info', message: 'Program check passed.' });
+            appendLog('Compilation successful \u2013 no errors found.');
+            statusEl.textContent = 'Compiled successfully';
+            vscodeApi.postMessage({ type: 'info', message: 'Compilation successful \u2013 no errors found.' });
         } catch (e) {
             const msg = e.message || String(e);
-            appendLog('Check error: ' + msg, true);
-            statusEl.textContent = 'Check failed';
+            appendLog('Compile error: ' + msg, true);
+            statusEl.textContent = 'Compile failed';
             if (e.token && e.token.line) {
                 vscodeApi.postMessage({ type: 'highlightLine', line: e.token.line });
             }
-            vscodeApi.postMessage({ type: 'error', message: 'Program check failed: ' + msg });
+            vscodeApi.postMessage({ type: 'error', message: 'Compile error: ' + msg });
         }
     }
 

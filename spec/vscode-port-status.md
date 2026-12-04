@@ -167,9 +167,9 @@ Deviations from the reference, required by the constitution's reference-fidelity
 - 🟢 `liesZahl`/`liesZeichenkette` and their English aliases use a cooperative pause with an inline webview prompt, then resume the pending Run, Step, or debugger operation.
 
 ### 7. Compiler Pipeline Equivalent
-- 🟢 `hamster.compile` is presented as **Check Program**, not compilation: there is no bytecode target. It reports syntax and supported semantic diagnostics for the active program (including `main` for runnable programs), then checks class-module syntax and runner setup. Class modules are not analyzed semantically in isolation, as they can use declarations from the active program.
-- 🟢 Program-type markers select validation behavior consistently across diagnostics, check, run, and debug paths; class files do not require `main()` and cannot be run directly.
-- 🟢 Live diagnostics (`diagnostics.ts`) recover after independent lexer/parser errors and underline each offending token using its exact source length; the program check lists the active program's diagnostics in the simulator log.
+- 🟢 `hamster.compile` is presented as **Compile Program** to match the reference's student-facing terminology. It reports syntax and supported semantic diagnostics for the active program (including `main` for runnable programs), then checks class-module syntax and runner setup. No bytecode is generated, and class modules are not analyzed semantically in isolation, as they can use declarations from the active program.
+- 🟢 Program-type markers select validation behavior consistently across diagnostics, compile, run, and debug paths; class files do not require `main()` and cannot be run directly.
+- 🟢 Live diagnostics (`diagnostics.ts`) recover after independent lexer/parser errors and underline each offending token using its exact source length; the compile command lists the active program's diagnostics in the simulator log.
 - 🟢 The extension host statically imports and bundles the lexer/parser module; raw source loading is limited to the nonce-protected simulator webview script.
 
 ### 8. Debugger (`hamsterDebugSession.ts` + debug bridge in `hamsterPanel.ts`)

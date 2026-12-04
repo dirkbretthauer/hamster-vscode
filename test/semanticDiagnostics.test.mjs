@@ -194,7 +194,7 @@ function fakeElement() {
     };
 }
 
-test('the simulator program check reports diagnostics without rejecting valid class modules', async () => {
+test('the simulator compile command reports diagnostics without rejecting valid class modules', async () => {
     const savedGlobals = ['window', 'document', 'acquireVsCodeApi']
         .map(name => [name, Object.getOwnPropertyDescriptor(globalThis, name)]);
     const elements = new Map();
@@ -261,7 +261,7 @@ test('the simulator program check reports diagnostics without rejecting valid cl
         }
         await import(moduleUrl(simulator));
         const send = message => listeners.get('message')({ data: message });
-        const check = (source, classSources = []) => {
+        const compile = (source, classSources = []) => {
             send({ type: 'loadProgram', source, classSources });
             messages.length = 0;
             runnerSetups = 0;
@@ -274,43 +274,47 @@ test('the simulator program check reports diagnostics without rejecting valid cl
             };
         };
 
-        const semantic = check('void main() {\n  int value = true;\n  missing();\n}');
-        assert.equal(semantic.status, 'Check failed (2 errors)');
-        assert.match(semantic.log[0], /Type mismatch.*line 2/);
+        const semantic = compile('void main() {\n  int value = true;\n  missing();\n}');
+        assert.equal(semantic.status, 'Compile failed (2 errors)');
+        assert.match(semantic.log[0], /^Compile error: Type mismatch.*line 2/);
         assert.match(semantic.log[1], /Unknown function 'missing'.*line 3/);
         assert.ok(semantic.messages.some(message => message.type === 'highlightLine' && message.line === 2));
-        assert.ok(semantic.messages.some(message => message.type === 'error'));
+        assert.ok(semantic.messages.some(message =>
+            message.type === 'error' && /^Compilation failed with 2 errors/.test(message.message)));
         assert.ok(!semantic.messages.some(message => message.type === 'info'));
         assert.equal(semantic.runnerSetups, 0);
 
-        const syntax = check('void main() {\n  int a = ;\n  int b = ;\n}');
-        assert.equal(syntax.status, 'Check failed (2 errors)');
+        const syntax = compile('void main() {\n  int a = ;\n  int b = ;\n}');
+        assert.equal(syntax.status, 'Compile failed (2 errors)');
         assert.equal(syntax.log.length, 2);
         assert.equal(syntax.runnerSetups, 0);
 
-        const missingMain = check('/*object-oriented program*/ class Helper {}');
+        const missingMain = compile('/*object-oriented program*/ class Helper {}');
         assert.match(missingMain.log[0], /must define void main/);
         assert.equal(missingMain.runnerSetups, 0);
 
-        const classProgram = check('/*class*/ class Helper { int value() { return 7; } }');
-        assert.equal(classProgram.status, 'Check passed');
+        const classProgram = compile('/*class*/ class Helper { int value() { return 7; } }');
+        assert.equal(classProgram.status, 'Compiled successfully');
         assert.equal(classProgram.runnerSetups, 0);
 
-        const emptyClass = check('/*class*/ void helper() {}');
+        const emptyClass = compile('/*class*/ void helper() {}');
         assert.match(emptyClass.log[0], /class program must declare a class/i);
 
-        const valid = check(
+        const valid = compile(
             'int shared = 7; void main() { Helper h = new Helper(); h.show(); }',
             ['/*class*/ class Helper { void show() { schreib(shared); } }']);
-        assert.equal(valid.status, 'Check passed');
+        assert.equal(valid.status, 'Compiled successfully');
         assert.equal(valid.runnerSetups, 1);
-        assert.ok(valid.messages.some(message => message.type === 'info'));
+        assert.ok(valid.messages.some(message =>
+            message.type === 'info' && /^Compilation successful/.test(message.message)));
 
-        const badClass = check(
+        const badClass = compile(
             'void main() {}',
             ['/*class*/\nclass Helper { void show() { int value = ; } }']);
-        assert.match(badClass.log[0], /class program.*line 2/i);
-        assert.ok(badClass.messages.some(message => message.type === 'error'));
+        assert.equal(badClass.status, 'Compile failed');
+        assert.match(badClass.log[0], /^Compile error in a class program:.*line 2/i);
+        assert.ok(badClass.messages.some(message =>
+            message.type === 'error' && /^Compilation failed in a class program:/.test(message.message)));
         assert.ok(!badClass.messages.some(message => message.type === 'highlightLine'));
     } finally {
         for (const [name, descriptor] of savedGlobals) {

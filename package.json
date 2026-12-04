@@ -47,7 +47,7 @@
       },
       {
         "command": "hamster.compile",
-        "title": "Hamster: Check Program",
+        "title": "Hamster: Compile Program",
         "icon": "$(check)"
       },
       {

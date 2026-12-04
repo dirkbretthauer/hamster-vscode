@@ -5,7 +5,7 @@ A VS Code extension for writing and running [Hamster Simulator](https://www.java
 ## Features
 
 - **Syntax highlighting** for `.ham` files (Java-like Hamster language)
-- **Simulator panel** with Run, Step, Pause, Stop, and Reset controls
+- **Simulator panel** with Compile, Run, Step, Pause, Stop, and Reset controls
 - **Terrain editor** for `.ter` files with wall, corn, and hamster placement tools
 - **Real-time diagnostics** showing parse errors as you type
 - **Step debugging** with line highlighting in the editor
@@ -23,7 +23,7 @@ Terrain files (`.ter`) placed alongside `.ham` files are loaded automatically. O
 | Command | Description |
 |---|---|
 | `Hamster: Open Simulator` | Open the simulator panel |
-| `Hamster: Check Program` | Check syntax and supported semantic errors |
+| `Hamster: Compile Program` | Check syntax and supported semantic errors |
 | `Hamster: Run Program` | Run the current program |
 | `Hamster: Step` | Execute one step |
 | `Hamster: Stop` | Stop execution |
