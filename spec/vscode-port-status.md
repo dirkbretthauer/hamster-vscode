@@ -167,9 +167,9 @@ Deviations from the reference, required by the constitution's reference-fidelity
 - 🟢 `liesZahl`/`liesZeichenkette` and their English aliases use a cooperative pause with an inline webview prompt, then resume the pending Run, Step, or debugger operation.
 
 ### 7. Compiler Pipeline Equivalent
-- 🟡 `hamster.compile` command is a **strict parse/validate** (`requireMain: true, strict: true`), not a real compilation step — reasonable given there's no bytecode target, but should be labeled/documented as "Check" rather than "Compile" to avoid confusing users familiar with the original.
-- 🟢 Program-type markers select validation behavior consistently across diagnostics, compile, run, and debug paths; class files do not require `main()` and cannot be run directly.
-- 🟢 Live diagnostics (`diagnostics.ts`) recover after independent lexer/parser errors and underline each offending token using its exact source length.
+- 🟢 `hamster.compile` is presented as **Check Program**, not compilation: there is no bytecode target. It reports syntax and supported semantic diagnostics for the active program (including `main` for runnable programs), then checks class-module syntax and runner setup. Class modules are not analyzed semantically in isolation, as they can use declarations from the active program.
+- 🟢 Program-type markers select validation behavior consistently across diagnostics, check, run, and debug paths; class files do not require `main()` and cannot be run directly.
+- 🟢 Live diagnostics (`diagnostics.ts`) recover after independent lexer/parser errors and underline each offending token using its exact source length; the program check lists the active program's diagnostics in the simulator log.
 - 🟢 The extension host statically imports and bundles the lexer/parser module; raw source loading is limited to the nonce-protected simulator webview script.
 
 ### 8. Debugger (`hamsterDebugSession.ts` + debug bridge in `hamsterPanel.ts`)
@@ -223,5 +223,5 @@ labeled `spec-conformance` plus a priority label (`P0`–`P3`).
 ### Semantic diagnostics (issue #82)
 - 🟢 `lang/hamster-semantics.js` adds a conservative editor-diagnostics pass (runs only when the program parses cleanly): unknown unqualified functions/variables, wrong argument counts for user functions, trivial literal type mismatches (`int x = true;`), duplicate classes. Validated against the reference sample corpus with zero false positives; checks for names are disabled when `import`/`package` is present.
 - 🟢 Flow checks (JLS 14.22/16): "Missing return statement" for non-void methods whose body can complete normally, and "Variable 'x' might not have been initialized" for locals read before definite assignment (reported once per variable). Covers `if`, loops (incl. `while (true)`/`for (;;)` and `break`), `switch` fall-through and `default`, `try`/`catch`/`finally` (a `break` through `finally` keeps its assignments), and `throw`. Where javac's answer depends on what this pass cannot see, it stays silent: `final` is not kept in the AST, so a condition built from fields or literal-initialised, never-reassigned locals counts as a possible constant (e.g. `while (ewig)` may be endless). Code after the misparsed `continue` counts as unreachable. Still zero false positives on the reference corpus.
-- 🔴 Still open: default keybindings, running the semantic pass in the `hamster.compile` command (still parse-only).
+- ⚪ Default keybindings are out of scope for #82; users can configure their own VS Code shortcuts.
 - ⚪ Diagnostic messages are English-only, with no locale switch (see section 9).

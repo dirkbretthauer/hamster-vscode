@@ -23,6 +23,7 @@ Terrain files (`.ter`) placed alongside `.ham` files are loaded automatically. O
 | Command | Description |
 |---|---|
 | `Hamster: Open Simulator` | Open the simulator panel |
+| `Hamster: Check Program` | Check syntax and supported semantic errors |
 | `Hamster: Run Program` | Run the current program |
 | `Hamster: Step` | Execute one step |
 | `Hamster: Stop` | Stop execution |

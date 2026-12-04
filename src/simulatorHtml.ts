@@ -186,7 +186,7 @@ export function buildSimulatorHtml(params: SimulatorHtmlParams): string {
 <body>
     <div id="initial-data" style="display:none" data-terrain="${escapedTerrain}" data-program="${escapedProgram}" data-class-sources="${escapedClassSources}" data-assets-uri="${escapedAssetsUri}"></div>
     <div class="toolbar">
-        <button id="btn-compile" title="Compile">&#10003; Compile</button>
+        <button id="btn-compile" title="Check Program">&#10003; Check</button>
         <button id="btn-run" title="Run">&#9654; Run</button>
         <button id="btn-step" title="Step">&#9193; Step</button>
         <button id="btn-pause" title="Pause">&#9208; Pause</button>
