@@ -266,22 +266,52 @@ export function bootstrap() {
             vscodeApi.postMessage({ type: 'error', message: 'No program loaded. Open a .ham file first.' });
             return;
         }
-        if (!window.parseProgram) {
+        if (!window.parseProgram || !window.collectDiagnostics) {
             statusEl.textContent = 'Language tools not loaded';
             vscodeApi.postMessage({ type: 'error', message: 'Language tools not loaded yet.' });
             return;
         }
         clearLog();
         try {
+            const errors = window.collectDiagnostics(currentSource);
+            if (errors.length > 0) {
+                for (const error of errors) {
+                    appendLog('Compile error: ' + (error.message || error), true);
+                }
+                statusEl.textContent = `Compile failed (${errors.length} ${errors.length === 1 ? 'error' : 'errors'})`;
+                const firstLocatedError = errors.find(error =>
+                    Number.isInteger(error.token?.line) || Number.isInteger(error.line));
+                const line = firstLocatedError?.token?.line ?? firstLocatedError?.line;
+                if (line > 0) vscodeApi.postMessage({ type: 'highlightLine', line });
+                vscodeApi.postMessage({
+                    type: 'error',
+                    message: `Compilation failed with ${errors.length} ${errors.length === 1 ? 'error' : 'errors'}. See the simulator log for details.`,
+                });
+                return;
+            }
             const ast = window.parseProgram(currentSource, { strict: true });
-            window.createRunnerState(ast, runtime, parseClassModules());
+            let classModules;
+            try {
+                classModules = parseClassModules();
+            } catch (error) {
+                const message = error.message || String(error);
+                appendLog('Compile error in a class program: ' + message, true);
+                statusEl.textContent = 'Compile failed';
+                vscodeApi.postMessage({ type: 'error', message: 'Compilation failed in a class program: ' + message });
+                return;
+            }
+            if (ast.programType === 'class') {
+                if (!ast.classes?.length) throw new Error('A class program must declare a class.');
+            } else {
+                window.createRunnerState(ast, runtime, classModules);
+            }
             appendLog('Compilation successful \u2013 no errors found.');
             statusEl.textContent = 'Compiled successfully';
             vscodeApi.postMessage({ type: 'info', message: 'Compilation successful \u2013 no errors found.' });
         } catch (e) {
             const msg = e.message || String(e);
             appendLog('Compile error: ' + msg, true);
-            statusEl.textContent = 'Compile error';
+            statusEl.textContent = 'Compile failed';
             if (e.token && e.token.line) {
                 vscodeApi.postMessage({ type: 'highlightLine', line: e.token.line });
             }

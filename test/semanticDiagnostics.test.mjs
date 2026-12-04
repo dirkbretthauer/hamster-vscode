@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { readFileSync } from 'node:fs';
 import { collectDiagnostics } from '../lang/hamster-semantics.js';
 
 const messagesFor = source =>
@@ -169,4 +170,156 @@ test('a local read in its own initializer is reported, not looped on', { timeout
     let chain = 'int x0 = 1; ';
     for (let index = 1; index <= 30; index++) chain += `int x${index} = x${index - 1} + x${index - 1}; `;
     assert.deepEqual(messagesFor(`void main() { ${chain} while (x30 > 0) { vor(); } }`), []);
+});
+
+function moduleUrl(source) {
+    return 'data:text/javascript;base64,' + Buffer.from(source).toString('base64');
+}
+
+function fakeElement() {
+    return {
+        children: [],
+        textContent: '',
+        value: '',
+        classList: { add() {}, remove() {}, toggle() {} },
+        style: { setProperty() {} },
+        addEventListener() {},
+        getAttribute() { return null; },
+        getContext() { return {}; },
+        focus() {},
+        appendChild(child) { this.children.push(child); },
+        removeChild(child) { this.children.splice(this.children.indexOf(child), 1); },
+        get firstChild() { return this.children[0] ?? null; },
+        set innerHTML(value) { this.children.length = 0; },
+    };
+}
+
+test('the simulator compile command reports diagnostics without rejecting valid class modules', async () => {
+    const savedGlobals = ['window', 'document', 'acquireVsCodeApi']
+        .map(name => [name, Object.getOwnPropertyDescriptor(globalThis, name)]);
+    const elements = new Map();
+    const listeners = new Map();
+    const messages = [];
+    globalThis.document = {
+        getElementById(id) {
+            if (!elements.has(id)) elements.set(id, fakeElement());
+            return elements.get(id);
+        },
+        createElement: fakeElement,
+        querySelectorAll: () => [],
+    };
+    globalThis.window = {
+        addEventListener(type, listener) { listeners.set(type, listener); },
+    };
+    globalThis.acquireVsCodeApi = () => ({ postMessage: message => messages.push(message) });
+
+    try {
+        let languageEntry = readFileSync(
+            new URL('../src/webview/langBundleEntry.js', import.meta.url), 'utf8');
+        for (const name of [
+            'hamster-lexer.js', 'hamster-parser.js', 'hamster-semantics.js',
+            'hamster-runner.js', 'hamster-terrain.js', 'hamster-scheduler.js',
+        ]) {
+            languageEntry = languageEntry.replace(
+                `'../../lang/${name}'`, JSON.stringify(new URL(`../lang/${name}`, import.meta.url).href));
+        }
+        await import(moduleUrl(languageEntry));
+        let runnerSetups = 0;
+        const createRunnerState = window.createRunnerState;
+        window.createRunnerState = (...args) => {
+            runnerSetups++;
+            return createRunnerState(...args);
+        };
+
+        const stubUrl = moduleUrl(`
+            export function createSimulatorEngine() {
+                const state = { terminal: {}, terrain: { hamsters: [] } };
+                return {
+                    engine: { hasRunSnapshot: () => false },
+                    initEngine() {},
+                    getEngineState: () => state,
+                };
+            }
+            export function createHamsterRuntime() { return { callBuiltin() {} }; }
+            export function createSimulatorRenderer() {
+                return { setZoom() {}, render() {}, getCellSize: () => 32 };
+            }
+            export function hamsterLogColor() {}
+            export const DEFAULT_CELL_SIZE = 32, ZOOM_STEP = 4;
+            export function createDebuggerController() { return { isActive: () => false }; }
+            export function eventToCell() {}
+            export function updateHoverText() {}
+            export function readCornAmount() {}
+        `);
+        let simulator = readFileSync(
+            new URL('../src/webview/simulator/index.js', import.meta.url), 'utf8');
+        for (const specifier of [
+            './engine.js', './runtime.js', './renderer.js', './debugger.js',
+            '../shared/terrainHitTest.js',
+        ]) {
+            simulator = simulator.replace(`'${specifier}'`, JSON.stringify(stubUrl));
+        }
+        await import(moduleUrl(simulator));
+        const send = message => listeners.get('message')({ data: message });
+        const compile = (source, classSources = []) => {
+            send({ type: 'loadProgram', source, classSources });
+            messages.length = 0;
+            runnerSetups = 0;
+            send({ type: 'command', command: 'compile' });
+            return {
+                status: elements.get('status').textContent,
+                log: elements.get('log').children.map(child => child.textContent),
+                messages: [...messages],
+                runnerSetups,
+            };
+        };
+
+        const semantic = compile('void main() {\n  int value = true;\n  missing();\n}');
+        assert.equal(semantic.status, 'Compile failed (2 errors)');
+        assert.match(semantic.log[0], /^Compile error: Type mismatch.*line 2/);
+        assert.match(semantic.log[1], /Unknown function 'missing'.*line 3/);
+        assert.ok(semantic.messages.some(message => message.type === 'highlightLine' && message.line === 2));
+        assert.ok(semantic.messages.some(message =>
+            message.type === 'error' && /^Compilation failed with 2 errors/.test(message.message)));
+        assert.ok(!semantic.messages.some(message => message.type === 'info'));
+        assert.equal(semantic.runnerSetups, 0);
+
+        const syntax = compile('void main() {\n  int a = ;\n  int b = ;\n}');
+        assert.equal(syntax.status, 'Compile failed (2 errors)');
+        assert.equal(syntax.log.length, 2);
+        assert.equal(syntax.runnerSetups, 0);
+
+        const missingMain = compile('/*object-oriented program*/ class Helper {}');
+        assert.match(missingMain.log[0], /must define void main/);
+        assert.equal(missingMain.runnerSetups, 0);
+
+        const classProgram = compile('/*class*/ class Helper { int value() { return 7; } }');
+        assert.equal(classProgram.status, 'Compiled successfully');
+        assert.equal(classProgram.runnerSetups, 0);
+
+        const emptyClass = compile('/*class*/ void helper() {}');
+        assert.match(emptyClass.log[0], /class program must declare a class/i);
+
+        const valid = compile(
+            'int shared = 7; void main() { Helper h = new Helper(); h.show(); }',
+            ['/*class*/ class Helper { void show() { schreib(shared); } }']);
+        assert.equal(valid.status, 'Compiled successfully');
+        assert.equal(valid.runnerSetups, 1);
+        assert.ok(valid.messages.some(message =>
+            message.type === 'info' && /^Compilation successful/.test(message.message)));
+
+        const badClass = compile(
+            'void main() {}',
+            ['/*class*/\nclass Helper { void show() { int value = ; } }']);
+        assert.equal(badClass.status, 'Compile failed');
+        assert.match(badClass.log[0], /^Compile error in a class program:.*line 2/i);
+        assert.ok(badClass.messages.some(message =>
+            message.type === 'error' && /^Compilation failed in a class program:/.test(message.message)));
+        assert.ok(!badClass.messages.some(message => message.type === 'highlightLine'));
+    } finally {
+        for (const [name, descriptor] of savedGlobals) {
+            if (descriptor) Object.defineProperty(globalThis, name, descriptor);
+            else delete globalThis[name];
+        }
+    }
 });
