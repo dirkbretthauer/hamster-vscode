@@ -111,7 +111,7 @@ The parser currently only supports `=`. To add compound assignment:
 - **Statements** – Add a `case ASTNodeType.XxxStatement:` in `executeStatementGen()`. Follow the generator pattern: use `yield*` to delegate to sub-expressions and `yield` to emit hamster instructions.
 - **Expressions** – Add a `case ASTNodeType.XxxExpression:` in `evalExpressionGen()`.
 - **Global variables** – `createRunnerState()` iterates `ast.globals[]` and pre-populates the root scope. Currently only literal initializers are evaluated eagerly; complex initializers would need generator-based evaluation.
-- **`for` loops already work** – `parseForStatement()` always desugars into `BlockStatement`/`WhileStatement` nodes, so the runner's `case ASTNodeType.ForStatement:` handler (which throws) is unreachable dead code, not an active gap.
+- **`for` loops already work** – `parseForStatement()` always desugars into `BlockStatement`/`WhileStatement` nodes (the update goes in `WhileStatement.update`), so the runner's `case ASTNodeType.ForStatement:` handler (which throws) is unreachable dead code, not an active gap.
 - **Compound assignment** – Modify the `case ASTNodeType.Assignment:` handler to read the current value, apply the operator, then assign.
 - **String concatenation** – The `+` operator in `evalBinaryExpressionGen` performs numeric addition unless either operand is a string, in which case it concatenates their string representations.
 
@@ -139,10 +139,13 @@ These features exist in the spec but are **not yet implemented**. Use this as a 
 
 ### Lexer gaps
 - `$` not allowed in identifiers
-- Hexadecimal/octal/binary, floating-point and `char` literals (floating-point and `char` literals need
-  static numeric types first: the runner decides `int` arithmetic from the operand values, see
-  `javaArithmetic`); `long` literals (`0L`) are accepted but are plain
-  JavaScript numbers (no 64-bit semantics)
+- Hexadecimal/octal/binary and floating-point literals (floating-point needs static numeric types
+  first: the runner decides `int` arithmetic from the operand values, see `javaArithmetic`); `long`
+  literals (`0L`) are accepted but are plain JavaScript numbers (no 64-bit semantics)
+- `char` literals are supported: a char is an interned `{ __kind: 'char', code }` value from
+  `lang/hamster-char.js` (shared across bundles via a `globalThis` registry so `===` holds), numeric
+  in arithmetic/comparison but printed as a character. `char` is not a keyword, so `(char) -1` does
+  not parse as a cast.
 
 ### Parser gaps (known gaps)
 All 920 Java-like reference samples parse (`node scripts/conformance.cjs --min-pass-rate=1`). Recognised
@@ -153,9 +156,11 @@ code from `UnsupportedConstruct`; `npm run conformance` reports such programs se
   (`obj.<T>m()`), `&` type-parameter bounds, multi-catch unions (`catch (A | B e)`), try-with-resources
 
 ### Runner gaps
-- Lambdas and labelled `break`/`continue` are not parsed. Plain `continue` parses as an expression
-  statement holding the identifier `continue`: the runner fails with "Unknown variable: continue" and the
-  semantic pass reports "Unknown variable 'continue'" (no reference sample uses it).
+- Lambdas and labelled `break`/`continue` are not parsed (out of scope per #83; no reference sample
+  uses them). Plain `continue` is a `ContinueStatement` (parser error outside a loop); `for` loops keep
+  their update in `WhileStatement.update` so it runs after a `continue`.
+- A declared `char`/numeric type converts initializers, parameters, and return values
+  (`convertForDeclaredType`), but a later plain assignment `x = 'a'` to an `int` keeps the char.
 - Numbers are untyped: `javaArithmetic` treats two int-range integer operands as Java `int` (32-bit
   wrap, truncating division, `ArithmeticException` on `/ 0` and `% 0`) and anything else as `double`.
   The `java.lang` subset (`String`, `Math`, `Integer`, `StringBuilder`, `System.out`/`err`,
@@ -229,7 +234,7 @@ A started hamster is its own cooperatively-scheduled thread, matching the refere
 
 ## Conventions
 
-- All four `lang/*.js` files use **ES module syntax** (`export`/`import`). The extension host bundles the parser through a static import. The simulator and terrain editor webviews load the same modules via a webpack-bundled `dist/webview/hamster-lang.js` script (built from `src/webview/langBundleEntry.js`), loaded with a nonce-protected `<script src>` tag rather than inlined/stripped copies.
+- All `lang/*.js` files use **ES module syntax** (`export`/`import`). The extension host bundles the parser through a static import. The simulator and terrain editor webviews load the same modules via a webpack-bundled `dist/webview/hamster-lang.js` script (built from `src/webview/langBundleEntry.js`), loaded with a nonce-protected `<script src>` tag rather than inlined/stripped copies.
 - Run `npm run watch` while editing `lang/*.js` so extension-host diagnostics and debugger validation stay in sync with the webview's runtime-loaded scripts.
 - AST nodes are **plain objects** with a `type` string field and `loc: { line, column }` for source mapping.
 - The parser uses a **checkpoint/rollback** pattern (`tryParseFunction`) for speculative parsing. Use the same pattern when adding ambiguous constructs.

@@ -29,6 +29,7 @@ const COMPATIBLE_TYPES_BY_LITERAL = Object.freeze({
     boolean: new Set(['boolean', 'Boolean']),
     String: new Set(['String']),
     int: new Set(['int', 'long', 'short', 'byte', 'float', 'double', 'Integer', 'Long', 'Double', 'char']),
+    char: new Set(['char', 'Character', 'int', 'long', 'short', 'byte', 'float', 'double']),
 });
 const CHECKED_TARGET_TYPES = new Set([
     'boolean', 'int', 'long', 'short', 'byte', 'float', 'double', 'char', 'String',
@@ -231,12 +232,14 @@ function literalKind(literal) {
     if (literal.literalType === 'boolean') return 'boolean';
     if (literal.literalType === 'int') return 'int';
     if (literal.literalType === 'string') return 'String';
+    if (literal.literalType === 'char') return 'char';
     return null;
 }
 
 // Source text is not kept on the node; escapes and radix make this an approximation.
 function approximateLiteralLength(literal) {
-    const text = literal.literalType === 'string' ? `"${literal.value}"` : String(literal.value);
+    const quote = { string: '"', char: "'" }[literal.literalType];
+    const text = quote ? quote + literal.value + quote : String(literal.value);
     return Math.max(1, text.length);
 }
 
@@ -271,8 +274,6 @@ const CONSTANT_EXPRESSION_NODES = new Set([
     ASTNodeType.ConditionalExpression, ASTNodeType.CastExpression,
     ASTNodeType.Identifier, ASTNodeType.MemberExpression,
 ]);
-/** The parser reads `continue` as a bare identifier (a known gap); control does not fall through it. */
-const CONTINUE_KEYWORD = 'continue';
 
 function intersect(left, right) {
     if (left === UNREACHABLE) return right;
@@ -289,8 +290,9 @@ function isLiteral(expression, value) {
     return expression?.type === ASTNodeType.Literal && expression.value === value;
 }
 
-function isContinue(statement) {
-    return statement.expression?.type === ASTNodeType.Identifier && statement.expression.name === CONTINUE_KEYWORD;
+function intersectAll(state, otherStates) {
+    for (const other of otherStates) state = intersect(state, other);
+    return state;
 }
 
 class FlowAnalysis {
@@ -299,6 +301,8 @@ class FlowAnalysis {
         this.scopes = [new Map()];
         /** One entry per enclosing loop or switch: the states at its `break`s. */
         this.breakTargets = [];
+        /** One entry per enclosing loop: the states at its `continue`s. */
+        this.continueTargets = [];
         this.reported = new Set();
         /** Locals assigned after their declaration, which therefore are not `final`. */
         this.reassigned = new Set();
@@ -380,6 +384,17 @@ class FlowAnalysis {
         }
     }
 
+    /** Runs a loop body; also returns the states at its `continue`s. */
+    withLoopTargets(action) {
+        const continueStates = [];
+        this.continueTargets.push(continueStates);
+        try {
+            return { ...this.withBreakTarget(action), continueStates };
+        } finally {
+            this.continueTargets.pop();
+        }
+    }
+
     expression(node, state) {
         if (state === UNREACHABLE || !isNode(node)) return state;
         switch (node.type) {
@@ -452,7 +467,7 @@ class FlowAnalysis {
             case ASTNodeType.Assignment:
                 return this.assignment(node, state);
             case ASTNodeType.ExpressionStmt:
-                return isContinue(node) ? UNREACHABLE : this.expression(node.expression, state);
+                return this.expression(node.expression, state);
             case ASTNodeType.IfStatement:
                 return this.ifStatement(node, state);
             case ASTNodeType.WhileStatement:
@@ -469,6 +484,9 @@ class FlowAnalysis {
                 return this.statement(node.body, this.expression(node.lock, state));
             case ASTNodeType.BreakStatement:
                 this.breakTargets[this.breakTargets.length - 1]?.push(state);
+                return UNREACHABLE;
+            case ASTNodeType.ContinueStatement:
+                this.continueTargets[this.continueTargets.length - 1]?.push(state);
                 return UNREACHABLE;
             case ASTNodeType.ReturnStatement:
             case ASTNodeType.ThrowStatement:
@@ -502,24 +520,24 @@ class FlowAnalysis {
 
     whileStatement(node, state) {
         state = this.expression(node.test, state);
-        const { breakStates } = this.withBreakTarget(() => this.statement(node.body, state));
+        const { state: afterBody, breakStates, continueStates } = this.withLoopTargets(() => this.statement(node.body, state));
+        this.statement(node.update, intersectAll(afterBody, continueStates));
         return this.loopExit(node.test, state, breakStates);
     }
 
     doWhileStatement(node, state) {
-        const { state: afterBody, breakStates } = this.withBreakTarget(() => this.statement(node.body, state));
-        return this.loopExit(node.test, this.expression(node.test, afterBody), breakStates);
+        const { state: afterBody, breakStates, continueStates } = this.withLoopTargets(() => this.statement(node.body, state));
+        const beforeTest = intersectAll(afterBody, continueStates);
+        return this.loopExit(node.test, this.expression(node.test, beforeTest), breakStates);
     }
 
     forEachStatement(node, state) {
         state = this.expression(node.iterable, state);
-        const { breakStates } = this.withBreakTarget(() => this.inScope(() => {
+        const { breakStates } = this.withLoopTargets(() => this.inScope(() => {
             this.bind(node.name, ALWAYS_ASSIGNED);
             return this.statement(node.body, state);
         }));
-        let exit = state;
-        for (const breakState of breakStates) exit = intersect(exit, breakState);
-        return exit;
+        return intersectAll(state, breakStates);
     }
 
     /** A case group can be entered directly, so it starts from the state after the selector. */
@@ -539,10 +557,11 @@ class FlowAnalysis {
 
     /**
      * A catch can start before anything in the try ran. A finally runs before control leaves
-     * the try, by falling through or by `break`, so its assignments count on both paths.
+     * the try, by falling through or by `break`/`continue`, so its assignments count on both paths.
      */
     tryStatement(node, state) {
-        const breaksBefore = this.breakTargets.map(breakStates => breakStates.length);
+        const jumpTargets = [...this.breakTargets, ...this.continueTargets];
+        const jumpsBefore = jumpTargets.map(jumpStates => jumpStates.length);
         let exit = this.statement(node.block, state);
         for (const handler of node.handlers ?? []) {
             exit = intersect(exit, this.inScope(() => {
@@ -551,11 +570,11 @@ class FlowAnalysis {
             }));
         }
         if (!node.finalizer) return exit;
-        const escapingBreaks = this.breakTargets.map((breakStates, index) => breakStates.splice(breaksBefore[index]));
+        const escapingJumps = jumpTargets.map((jumpStates, index) => jumpStates.splice(jumpsBefore[index]));
         const afterFinally = this.statement(node.finalizer, state);
-        escapingBreaks.forEach((breakStates, index) => {
-            const throughFinally = breakStates.map(breakState => union(breakState, afterFinally));
-            this.breakTargets[index].push(...throughFinally.filter(breakState => breakState !== UNREACHABLE));
+        escapingJumps.forEach((jumpStates, index) => {
+            const throughFinally = jumpStates.map(jumpState => union(jumpState, afterFinally));
+            jumpTargets[index].push(...throughFinally.filter(jumpState => jumpState !== UNREACHABLE));
         });
         return union(exit, afterFinally);
     }

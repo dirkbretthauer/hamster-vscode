@@ -24,7 +24,8 @@ function readWebviewModule(relativePath, replacements = {}) {
 async function loadSimulatorRuntime(options = {}) {
     const sharedStateUrl = readWebviewModule('shared/terrainEngineState.js');
     const javaTimeUrl = readWebviewModule('simulator/javaTime.js');
-    const javaLangUrl = readWebviewModule('simulator/javaLang.js');
+    const charUrl = moduleUrl(fs.readFileSync(path.join(webviewDir, '..', '..', 'lang', 'hamster-char.js'), 'utf8'));
+    const javaLangUrl = readWebviewModule('simulator/javaLang.js', { '../../../lang/hamster-char.js': charUrl });
     const engineUrl = readWebviewModule('simulator/engine.js', {
         '../shared/terrainEngineState.js': sharedStateUrl,
     });
@@ -53,8 +54,10 @@ async function loadLanguageRunner() {
     const parserSource = fs.readFileSync(path.join(langDir, 'hamster-parser.js'), 'utf8')
         .replace("'./hamster-lexer.js'", JSON.stringify(lexerUrl));
     const parserUrl = moduleUrl(parserSource);
+    const charUrl = moduleUrl(fs.readFileSync(path.join(langDir, 'hamster-char.js'), 'utf8'));
     const runnerSource = fs.readFileSync(path.join(langDir, 'hamster-runner.js'), 'utf8')
-        .replace("'./hamster-parser.js'", JSON.stringify(parserUrl));
+        .replace("'./hamster-parser.js'", JSON.stringify(parserUrl))
+        .replace("'./hamster-char.js'", JSON.stringify(charUrl));
     return {
         parser: await import(parserUrl),
         runner: await import(moduleUrl(runnerSource)),

@@ -17,6 +17,8 @@ programs (`.ham` files) with an integrated simulator webview, terrain editor, an
     `{ kind: 'instruction', ... }` / `{ kind: 'needsInput', ... }` steps for the UI
   - `hamster-terrain.js` – pure `.ter` terrain file parser/serializer, shared by the simulator
     webview (`src/webview/simulator/`) and the terrain editor webview (`src/webview/terrainEditor/`)
+  - `hamster-char.js` – Java `char` values (interned `{ __kind: 'char', code }` objects, shared
+    across bundles through a `globalThis` registry), used by the runner and `javaLang.js`
 - **`src/`** – TypeScript, the VS Code extension host:
   - `extension.ts` – activation, commands (`hamster.openSimulator/compile/run/step/stop/reset`)
   - `hamsterPanel.ts` – webview *panel* lifecycle/host integration only (creates the panel, builds

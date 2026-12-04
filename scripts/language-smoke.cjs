@@ -15,10 +15,12 @@ async function loadLanguageModules() {
         'utf8'
     ).replace("'./hamster-lexer.js'", JSON.stringify(lexerUrl));
     const parserUrl = moduleUrl(parserSource);
+    const charUrl = moduleUrl(fs.readFileSync(path.join(root, 'lang', 'hamster-char.js'), 'utf8'));
     const runnerSource = fs.readFileSync(
         path.join(root, 'lang', 'hamster-runner.js'),
         'utf8'
-    ).replace("'./hamster-parser.js'", JSON.stringify(parserUrl));
+    ).replace("'./hamster-parser.js'", JSON.stringify(parserUrl))
+        .replace("'./hamster-char.js'", JSON.stringify(charUrl));
     return {
         parser: await import(parserUrl),
         runner: await import(moduleUrl(runnerSource)),

@@ -23,6 +23,7 @@ export const ASTNodeType = Object.freeze({
     SwitchStatement: 'SwitchStatement',
     SwitchCase: 'SwitchCase',
     BreakStatement: 'BreakStatement',
+    ContinueStatement: 'ContinueStatement',
     TryStatement: 'TryStatement',
     CatchClause: 'CatchClause',
     ThrowStatement: 'ThrowStatement',
@@ -181,6 +182,7 @@ const EXECUTABLE_STATEMENT_TYPES = new Set([
     ASTNodeType.DoWhileStatement,
     ASTNodeType.SwitchStatement,
     ASTNodeType.BreakStatement,
+    ASTNodeType.ContinueStatement,
     ASTNodeType.TryStatement,
     ASTNodeType.ThrowStatement,
     ASTNodeType.ReturnStatement,
@@ -211,6 +213,9 @@ export function collectExecutableLines(ast) {
                 collectStatement(node.alternate);
                 break;
             case ASTNodeType.WhileStatement:
+                collectStatement(node.body);
+                collectStatement(node.update);
+                break;
             case ASTNodeType.DoWhileStatement:
             case ASTNodeType.SynchronizedStatement:
             case ASTNodeType.ForEachStatement:
@@ -266,6 +271,7 @@ class Parser {
         this.tokens = new HamsterLexer(source).tokenize(this.errors);
         this.current = 0;
         this.breakableDepth = 0;
+        this.loopDepth = 0;
         this.options = {
             requireMain: options.requireMain !== undefined ? options.requireMain : true,
             compatibility: options.compatibility === true,
@@ -679,6 +685,9 @@ class Parser {
         if (this.checkKeyword('break')) {
             return this.parseBreakStatement();
         }
+        if (this.checkKeyword('continue')) {
+            return this.parseContinueStatement();
+        }
         if (this.checkKeyword('return')) {
             return this.parseReturnStatement();
         }
@@ -889,12 +898,27 @@ class Parser {
         };
     }
 
+    parseContinueStatement() {
+        const continueToken = this.consumeKeyword('continue', 'Expected continue');
+        if (this.loopDepth === 0) {
+            throw new HamsterParserError('continue is only valid inside a loop', continueToken);
+        }
+        this.consumeSymbol(';', 'Expected ; after continue');
+        return {
+            type: ASTNodeType.ContinueStatement,
+            loc: locationFrom(continueToken),
+        };
+    }
+
+    /** Parses a loop body, where both `break` and `continue` are allowed. */
     parseBreakableStatement() {
         this.breakableDepth += 1;
+        this.loopDepth += 1;
         try {
             return this.parseStatement();
         } finally {
             this.breakableDepth -= 1;
+            this.loopDepth -= 1;
         }
     }
 
@@ -945,22 +969,8 @@ class Parser {
         this.consumeSymbol(')', 'Expected ) after for-loop update');
 
         const body = this.parseBreakableStatement();
-        let whileBody = body;
-        if (update) {
-            if (whileBody.type === ASTNodeType.Block) {
-                whileBody = {
-                    ...whileBody,
-                    statements: [...whileBody.statements, update],
-                };
-            } else {
-                whileBody = {
-                    type: ASTNodeType.Block,
-                    statements: [whileBody, update],
-                    loc: body.loc || locationFrom(forToken),
-                };
-            }
-        }
 
+        // The update stays separate from the body so that `continue` still runs it.
         const whileNode = {
             type: ASTNodeType.WhileStatement,
             test: test || {
@@ -969,7 +979,8 @@ class Parser {
                 literalType: 'boolean',
                 loc: locationFrom(forToken),
             },
-            body: whileBody,
+            body,
+            update,
             loc: locationFrom(forToken),
         };
 
@@ -1540,6 +1551,15 @@ class Parser {
                 type: ASTNodeType.Literal,
                 value: token.value,
                 literalType: 'string',
+                loc: locationFrom(token),
+            };
+        }
+        if (this.matchToken(TokenType.CHAR)) {
+            const token = this.previous();
+            return {
+                type: ASTNodeType.Literal,
+                value: token.value,
+                literalType: 'char',
                 loc: locationFrom(token),
             };
         }
@@ -2186,6 +2206,7 @@ function canStartReferenceCastOperand(token) {
         case TokenType.IDENTIFIER:
         case TokenType.INTEGER:
         case TokenType.STRING:
+        case TokenType.CHAR:
         case TokenType.BOOLEAN:
         case TokenType.NULL:
             return true;

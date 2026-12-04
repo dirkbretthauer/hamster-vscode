@@ -41,11 +41,17 @@ function loadSimulatorStack() {
         const lexerUrl = readModule('lang/hamster-lexer.js');
         const parserUrl = readModule('lang/hamster-parser.js', { './hamster-lexer.js': lexerUrl });
         const terrainUrl = readModule('lang/hamster-terrain.js');
-        const runnerUrl = readModule('lang/hamster-runner.js', { './hamster-parser.js': parserUrl });
+        const charUrl = readModule('lang/hamster-char.js');
+        const runnerUrl = readModule('lang/hamster-runner.js', {
+            './hamster-parser.js': parserUrl,
+            './hamster-char.js': charUrl,
+        });
         const schedulerUrl = readModule('lang/hamster-scheduler.js', { './hamster-runner.js': runnerUrl });
         const sharedStateUrl = readModule('src/webview/shared/terrainEngineState.js');
         const javaTimeUrl = readModule('src/webview/simulator/javaTime.js');
-        const javaLangUrl = readModule('src/webview/simulator/javaLang.js');
+        const javaLangUrl = readModule('src/webview/simulator/javaLang.js', {
+            '../../../lang/hamster-char.js': charUrl,
+        });
 
         // `engine.js` reaches `parseTerrainFile` as a webview global, published by
         // `src/webview/langBundleEntry.js` (`Object.assign(window, …)`). Headlessly

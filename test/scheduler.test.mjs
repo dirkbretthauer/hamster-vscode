@@ -36,7 +36,10 @@ function loadModules() {
         modulesPromise = (async () => {
             const lexerUrl = readLangModule('hamster-lexer.js');
             const parserUrl = readLangModule('hamster-parser.js', [['./hamster-lexer.js', lexerUrl]]);
-            const runnerUrl = readLangModule('hamster-runner.js', [['./hamster-parser.js', parserUrl]]);
+            const charUrl = readLangModule('hamster-char.js');
+            const runnerUrl = readLangModule('hamster-runner.js', [
+                ['./hamster-parser.js', parserUrl], ['./hamster-char.js', charUrl],
+            ]);
             const schedulerUrl = readLangModule('hamster-scheduler.js', [['./hamster-runner.js', runnerUrl]]);
             return {
                 parser: await import(parserUrl),

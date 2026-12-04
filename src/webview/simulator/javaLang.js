@@ -1,12 +1,13 @@
 /**
  * The `java.lang` subset the simulator provides: `String` methods and
- * `String.valueOf`, `Math`, `Integer` (boxed `Integer`s are plain numbers, as
- * autoboxing makes them in Java), `StringBuilder`/`StringBuffer`,
+ * `String.valueOf`, `Math`, `Integer`, `Character` (boxed `Integer`s are plain
+ * numbers, as autoboxing makes them in Java), `StringBuilder`/`StringBuffer`,
  * `System.out`/`System.err`, and `Scanner(System.in)` on the terminal input.
  *
- * Numbers carry no static type: a `char` is a one-character string and Math
- * functions return plain numbers, so `Math.sqrt(16)` prints as `4`, not `4.0`.
+ * Numbers carry no static type: Math functions return plain numbers, so
+ * `Math.sqrt(16)` prints as `4`, not `4.0`. A `char` is a `lang/hamster-char.js` value.
  */
+import { isJavaChar, javaChar, javaCharAt } from '../../../lang/hamster-char.js';
 
 /** Returned by the dispatchers below when a method is not part of this subset. */
 export const JAVA_LANG_NOT_HANDLED = Symbol('javaLangNotHandled');
@@ -38,9 +39,39 @@ function expectArgs(methodName, args, min, max = min) {
     }
 }
 
-/** A `char` argument is a one-character string; an `int` one is a character code, as in `indexOf(int ch)`. */
+/** A `char` argument prints as its character; an `int` one is a character code, as in `indexOf(int ch)`. */
 function asSearchText(value) {
     return typeof value === 'number' ? String.fromCharCode(value) : String(value);
+}
+
+function compileSplitPattern(regex) {
+    try {
+        return new RegExp(String(regex), 'g');
+    } catch (error) {
+        throw javaException('PatternSyntaxException', error.message);
+    }
+}
+
+/**
+ * Java's `String.split(regex, limit)`: a zero-width match at the start makes no
+ * leading empty string, a positive limit caps the number of parts, and limit 0
+ * drops trailing empty strings.
+ */
+function splitString(text, regex, limit) {
+    const parts = [];
+    let start = 0;
+    for (const match of text.matchAll(compileSplitPattern(regex))) {
+        if (limit > 0 && parts.length === limit - 1) break;
+        if (match[0].length === 0 && match.index === 0) continue;
+        parts.push(text.slice(start, match.index));
+        start = match.index + match[0].length;
+    }
+    if (parts.length === 0) return [text];
+    parts.push(text.slice(start));
+    if (limit === 0) {
+        while (parts.length > 0 && parts[parts.length - 1] === '') parts.pop();
+    }
+    return parts;
 }
 
 function checkStringIndex(text, index, limit) {
@@ -71,7 +102,13 @@ export function callStringMethod(text, methodName, args) {
         case 'charAt':
             expectArgs(methodName, args, 1);
             checkStringIndex(text, Number(first), text.length - 1);
-            return text.charAt(Number(first));
+            return javaCharAt(text, Number(first));
+        case 'toCharArray':
+            expectArgs(methodName, args, 0);
+            return Array.from(text, (_, index) => javaCharAt(text, index));
+        case 'split':
+            expectArgs(methodName, args, 1, 2);
+            return splitString(text, first, args.length > 1 ? Number(second) : 0);
         case 'substring': {
             expectArgs(methodName, args, 1, 2);
             const begin = Number(first);
@@ -161,11 +198,32 @@ function callMathStatic(methodName, args) {
     }
 }
 
-/** Static `Math.*`, `Integer.*` and `String.valueOf` calls; `receiverName` is the simple class name. */
+/** `Character.isDigit(c)`, …; also accept an int code point, as Java's `int` overloads do. */
+function callCharacterStatic(methodName, args) {
+    expectArgs('Character.' + methodName, args, 1);
+    const text = String.fromCharCode(Number(args[0]));
+    switch (methodName) {
+        case 'isDigit': return /^\d$/u.test(text);
+        case 'isLetter': return /^\p{L}$/u.test(text);
+        case 'isLetterOrDigit': return /^[\p{L}\d]$/u.test(text);
+        case 'isUpperCase': return /^\p{Lu}$/u.test(text);
+        case 'isLowerCase': return /^\p{Ll}$/u.test(text);
+        case 'isWhitespace': return /^[ \t\n\v\f\r\u001C-\u001F]$/.test(text);
+        case 'toUpperCase': return javaChar(text.toUpperCase().charCodeAt(0));
+        case 'toLowerCase': return javaChar(text.toLowerCase().charCodeAt(0));
+        case 'getNumericValue': return /^\d$/.test(text) ? Number(text) : -1;
+        case 'valueOf': return isJavaChar(args[0]) ? args[0] : javaChar(Number(args[0]));
+        case 'toString': return text;
+        default: return JAVA_LANG_NOT_HANDLED;
+    }
+}
+
+/** Static `Math.*`, `Integer.*`, `Character.*` and `String.valueOf` calls; `receiverName` is the simple class name. */
 export function callJavaLangStatic(receiverName, methodName, args) {
     switch (receiverName) {
         case 'Math': return callMathStatic(methodName, args);
         case 'Integer': return callIntegerStatic(methodName, args);
+        case 'Character': return callCharacterStatic(methodName, args);
         case 'String':
             if (methodName !== 'valueOf') return JAVA_LANG_NOT_HANDLED;
             expectArgs('String.valueOf', args, 1);
@@ -253,7 +311,7 @@ function callStringBuilderMethod(builder, methodName, args) {
         case 'charAt':
             expectArgs(methodName, args, 1);
             checkStringIndex(builder.text, Number(args[0]), builder.text.length - 1);
-            return builder.text.charAt(Number(args[0]));
+            return javaCharAt(builder.text, Number(args[0]));
         case 'toString': expectArgs(methodName, args, 0); return builder.text;
         default: return JAVA_LANG_NOT_HANDLED;
     }
