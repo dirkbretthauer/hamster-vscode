@@ -3099,6 +3099,12 @@ function* invokeInstanceMethodGen(receiver, methodName, args, state, callDepth, 
     const collectionResult = yield* tryCollectionMethodGen(receiver, methodName, args, state, callDepth, loc);
     if (collectionResult !== COLLECTION_METHOD_NOT_HANDLED) return collectionResult;
 
+    // `super.getMessage()` in a user exception class lands here.
+    if (receiver?.__kind === 'exception' ||
+        (receiver?.__className && exceptionMatchesType(receiver, 'Throwable', state))) {
+        return invokeExceptionMethod(receiver, methodName, args);
+    }
+
     if (isHamsterInstruction(methodName)) {
         yield { kind: 'instruction', name: methodName, loc: loc || null };
     }
