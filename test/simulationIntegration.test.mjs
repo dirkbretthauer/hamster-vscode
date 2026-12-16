@@ -969,6 +969,29 @@ test('calls and field access on null throw a catchable NullPointerException', as
     assert.match(run.errors[0], /^NullPointerException: Cannot invoke vor\(\) on null\n {4}at main \(line 9\)$/);
 });
 
+test('null monitors, null for-each, Enum.valueOf and runaway recursion throw catchable Java exceptions', async () => {
+    const run = await runSimulation({
+        program: `enum Farbe { ROT, GRUEN }
+        class Box { int value; }
+        int down(int n) { return down(n + 1); }
+        Box make(int n) { if (n == 0) return new Box(); return make(n - 1); }
+        void main() {
+            Object lock = null;
+            try { synchronized (lock) { schreib("entered"); } } catch (NullPointerException e) { schreib("monitor"); }
+            int[] values = null;
+            try { for (int v : values) { schreib("item"); } } catch (NullPointerException e) { schreib("loop"); }
+            try { Farbe.valueOf("BLAU"); } catch (IllegalArgumentException e) { schreib(e.getMessage()); }
+            try {
+                try { down(0); } catch (Exception e) { schreib("wrong handler"); }
+            } catch (StackOverflowError e) { schreib("overflow"); }
+            try { down(0); } catch (Error e) { schreib("error"); }
+            schreib("" + make(10).value);
+        }`,
+    });
+    assert.deepEqual(run.errors, []);
+    assert.deepEqual(run.output, ['monitor', 'loop', 'No enum constant Farbe.BLAU', 'overflow', 'error', '0']);
+});
+
 test('String methods and String.valueOf follow Java, including out-of-range substrings', async () => {
     const run = await runSimulation({
         program: `void main() {

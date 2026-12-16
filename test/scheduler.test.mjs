@@ -904,6 +904,21 @@ test('a priority outside 1..10 is rejected', async () => {
     assert.match(errors[0], /priority must be between 1 and 10/);
 });
 
+test('thread state and priority misuse throws catchable Java exceptions', async () => {
+    const { errors, log } = await runProgram(`
+        class W extends Hamster { W() { super(0,0,1,0); } public void run() { } }
+        void main() {
+            W a = new W();
+            try { a.setPriority(42); } catch (IllegalArgumentException e) { schreib("priority"); }
+            a.start();
+            try { a.start(); } catch (IllegalThreadStateException e) { schreib("restart"); }
+            try { a.setDaemon(true); } catch (IllegalArgumentException e) { schreib("daemon"); }
+        }
+    `);
+    assert.deepEqual(errors, []);
+    assert.deepEqual(log, ['priority', 'restart', 'daemon']);
+});
+
 test('stop releases every monitor the terminated hamster held', async () => {
     const { result, log } = await runProgram(`
         class Lock { int unused = 0; }

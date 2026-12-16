@@ -55,6 +55,7 @@ const BUILTIN_EXCEPTION_SUPERTYPES = new Map([
     ['ArithmeticException', 'RuntimeException'],
     ['NumberFormatException', 'IllegalArgumentException'],
     ['PatternSyntaxException', 'IllegalArgumentException'],
+    ['IllegalThreadStateException', 'IllegalArgumentException'],
     ['IllegalArgumentException', 'RuntimeException'],
     ['IllegalStateException', 'RuntimeException'],
     ['IllegalMonitorStateException', 'RuntimeException'],
@@ -68,6 +69,9 @@ const BUILTIN_EXCEPTION_SUPERTYPES = new Map([
     ['InterruptedException', 'Exception'],
     ['RuntimeException', 'Exception'],
     ['Exception', 'Throwable'],
+    ['StackOverflowError', 'VirtualMachineError'],
+    ['VirtualMachineError', 'Error'],
+    ['Error', 'Throwable'],
     ['Throwable', 'Object'],
 ]);
 
@@ -785,7 +789,7 @@ function* executeStatementGen(node, state, callDepth) {
         case ASTNodeType.SynchronizedStatement: {
             const lock = yield* evalExpressionGen(node.lock, state, callDepth);
             if (lock == null) {
-                throw new Error('Cannot synchronize on null');
+                throw javaException('NullPointerException', 'Cannot enter synchronized block on null');
             }
             if (!state.scheduler) {
                 // No scheduler attached (debugger evaluation): nothing to exclude.
@@ -1199,7 +1203,7 @@ function* evalCallExpressionGen(node, state, callDepth) {
 // ---------------------------------------------------------------------------
 function* invokeUserFunctionGen(fn, args, state, callDepth, receiver = null, className = null) {
     if (callDepth > 256) {
-        throw new Error('Maximum function call depth exceeded');
+        throw javaException('StackOverflowError', 'Maximum function call depth exceeded');
     }
     if (!acceptsArgumentCount(fn, args.length)) {
         throw new Error('Function ' + fn.name + ' expects ' + fn.parameters.length + ' arguments but got ' + args.length);
@@ -1336,8 +1340,13 @@ function javaArithmeticException() {
     return new HamsterLanguageException(createExceptionValue('ArithmeticException', ['/ by zero']));
 }
 
+/** A Java exception the program can catch, unlike a plain `Error`. */
+function javaException(typeName, message) {
+    return new HamsterLanguageException(createExceptionValue(typeName, [message]));
+}
+
 function nullPointerException(action) {
-    return new HamsterLanguageException(createExceptionValue('NullPointerException', [action + ' on null']));
+    return javaException('NullPointerException', action + ' on null');
 }
 
 // ---------------------------------------------------------------------------
@@ -1551,7 +1560,13 @@ function invokeEnumMethod(constant, methodName, args) {
 function invokeEnumStaticMethod(state, enumName, methodName, args) {
     switch (methodName) {
         case 'values': return [...state.enumConstants.get(enumName)];
-        case 'valueOf': return enumConstantNamed(state, enumName, String(args[0]));
+        case 'valueOf': {
+            const name = String(args[0]);
+            if (!state.enumConstants.get(enumName).some(constant => constant.name === name)) {
+                throw javaException('IllegalArgumentException', 'No enum constant ' + enumName + '.' + name);
+            }
+            return enumConstantNamed(state, enumName, name);
+        }
         default: throw new Error('Unknown method ' + enumName + '.' + methodName);
     }
 }
@@ -1679,7 +1694,7 @@ function* javaValuesEqualGen(wanted, existing, isHashBased, { state, callDepth, 
 
 function forEachElements(value) {
     if (value == null) {
-        throw new Error('Cannot iterate over null');
+        throw javaException('NullPointerException', 'Cannot iterate over null');
     }
     if (Array.isArray(value)) return value;
     if (value.__kind === 'collection' && value.collectionType !== 'map') {
@@ -1814,7 +1829,7 @@ function* instantiateClassGen(className, args, state, callDepth, loc) {
 
 function* invokeConstructorGen(declaration, constructor, args, receiver, state, callDepth, loc) {
     if (callDepth > 256) {
-        throw new Error('Maximum constructor call depth exceeded');
+        throw javaException('StackOverflowError', 'Maximum constructor call depth exceeded');
     }
     const constructorScope = new Map([['this', receiver]]);
     if (constructor) {
@@ -2515,7 +2530,7 @@ const MONITOR_OPERATIONS = new Set(['wait', 'notify', 'notifyAll']);
 function requireThreadPriority(value) {
     const priority = Number(value);
     if (!Number.isInteger(priority) || priority < 1 || priority > 10) {
-        throw new Error('Thread priority must be between 1 and 10');
+        throw javaException('IllegalArgumentException', 'Thread priority must be between 1 and 10');
     }
     return priority;
 }
@@ -2555,7 +2570,7 @@ function* tryThreadOperationGen(receiver, methodName, args, state, loc) {
         switch (methodName) {
             case 'start': {
                 if (thread) {
-                    throw new Error('Hamster ' + thread.name + ' has already been started');
+                    throw javaException('IllegalThreadStateException', 'Hamster ' + thread.name + ' has already been started');
                 }
                 const runMethod = className
                     ? findMethod(state, className, 'run', 0, false)
@@ -2586,7 +2601,7 @@ function* tryThreadOperationGen(receiver, methodName, args, state, loc) {
                 scheduler.stopThread(thread);
                 return undefined;
             case 'setDaemon': {
-                if (thread) throw new Error('setDaemon must be called before start()');
+                if (thread) throw javaException('IllegalThreadStateException', 'setDaemon must be called before start()');
                 scheduler.setPendingDaemon(receiver, truthy(args[0]));
                 return undefined;
             }
