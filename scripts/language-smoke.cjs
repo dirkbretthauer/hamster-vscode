@@ -519,6 +519,15 @@ function runProgram(parser, runner, source, runtime = createRuntime()) {
                 super(message);
             }
         }
+        class WrappedException extends HamsterException {
+            WrappedException(String message) {
+                super(message);
+            }
+            String getMessage() {
+                return "wrapped: " + super.getMessage();
+            }
+        }
+        String wrappedMessage = "";
         int aliasCaught = 0;
         int customCaught = 0;
         int valueCaught = 0;
@@ -549,8 +558,14 @@ function runProgram(parser, runner, source, runtime = createRuntime()) {
             } catch (HamsterException error) {
                 crossCallCaught = 1;
             }
+            try {
+                throw new WrappedException("boom");
+            } catch (WrappedException error) {
+                wrappedMessage = error.getMessage();
+            }
         }
     `);
+    assert.equal(exceptionState.scopes[0].get('wrappedMessage'), 'wrapped: boom');
     assert.equal(exceptionState.scopes[0].get('aliasCaught'), 1);
     assert.equal(exceptionState.scopes[0].get('customCaught'), 1);
     assert.equal(exceptionState.scopes[0].get('valueCaught'), 1);
