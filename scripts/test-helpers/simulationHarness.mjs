@@ -20,62 +20,26 @@ import { fileURLToPath } from 'node:url';
 export const DIR_NORTH = 0, DIR_EAST = 1, DIR_SOUTH = 2, DIR_WEST = 3;
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 
-function moduleUrl(source) {
-    return 'data:text/javascript;base64,' + Buffer.from(source).toString('base64');
-}
-
-function readModule(relativePath, replacements = {}) {
-    let source = fs.readFileSync(path.join(root, relativePath), 'utf8');
-    for (const [specifier, url] of Object.entries(replacements)) {
-        source = source.replaceAll(`'${specifier}'`, JSON.stringify(url));
-    }
-    return moduleUrl(source);
-}
-
 let stackPromise = null;
 
 /** Load the whole simulator stack once: language modules plus webview runtime. */
 function loadSimulatorStack() {
     if (stackPromise) return stackPromise;
     stackPromise = (async () => {
-        const lexerUrl = readModule('lang/hamster-lexer.js');
-        const parserUrl = readModule('lang/hamster-parser.js', { './hamster-lexer.js': lexerUrl });
-        const terrainUrl = readModule('lang/hamster-terrain.js');
-        const charUrl = readModule('lang/hamster-char.js');
-        const runnerUrl = readModule('lang/hamster-runner.js', {
-            './hamster-parser.js': parserUrl,
-            './hamster-char.js': charUrl,
-        });
-        const schedulerUrl = readModule('lang/hamster-scheduler.js', { './hamster-runner.js': runnerUrl });
-        const sharedStateUrl = readModule('src/webview/shared/terrainEngineState.js');
-        const javaTimeUrl = readModule('src/webview/simulator/javaTime.js');
-        const javaLangUrl = readModule('src/webview/simulator/javaLang.js', {
-            '../../../lang/hamster-char.js': charUrl,
-        });
-
         // `engine.js` reaches `parseTerrainFile` as a webview global, published by
         // `src/webview/langBundleEntry.js` (`Object.assign(window, …)`). Headlessly
         // there is no bundle, so the same globals are installed by hand.
-        const terrainModule = await import(terrainUrl);
+        const terrainModule = await import('../../lang/hamster-terrain.js');
         globalThis.parseTerrainFile = terrainModule.parseTerrainFile;
         globalThis.serializeTerrainFile = terrainModule.serializeTerrainFile;
 
-        const engineUrl = readModule('src/webview/simulator/engine.js', {
-            '../shared/terrainEngineState.js': sharedStateUrl,
-        });
-        const runtimeUrl = readModule('src/webview/simulator/runtime.js', {
-            '../shared/terrainEngineState.js': sharedStateUrl,
-            './engine.js': engineUrl,
-            './javaTime.js': javaTimeUrl,
-            './javaLang.js': javaLangUrl,
-        });
         return {
-            parser: await import(parserUrl),
-            runner: await import(runnerUrl),
-            scheduler: await import(schedulerUrl),
+            parser: await import('../../lang/hamster-parser.js'),
+            runner: await import('../../lang/hamster-runner.js'),
+            scheduler: await import('../../lang/hamster-scheduler.js'),
             terrain: terrainModule,
-            engine: await import(engineUrl),
-            runtime: await import(runtimeUrl),
+            engine: await import('../../src/webview/simulator/engine.js'),
+            runtime: await import('../../src/webview/simulator/runtime.js'),
         };
     })();
     return stackPromise;

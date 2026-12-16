@@ -1,29 +1,9 @@
 const assert = require('node:assert/strict');
-const fs = require('node:fs');
-const path = require('node:path');
-
-function moduleUrl(source) {
-    return 'data:text/javascript;base64,' + Buffer.from(source).toString('base64');
-}
 
 async function loadLanguageModules() {
-    const root = path.resolve(__dirname, '..');
-    const lexerSource = fs.readFileSync(path.join(root, 'lang', 'hamster-lexer.js'), 'utf8');
-    const lexerUrl = moduleUrl(lexerSource);
-    const parserSource = fs.readFileSync(
-        path.join(root, 'lang', 'hamster-parser.js'),
-        'utf8'
-    ).replace("'./hamster-lexer.js'", JSON.stringify(lexerUrl));
-    const parserUrl = moduleUrl(parserSource);
-    const charUrl = moduleUrl(fs.readFileSync(path.join(root, 'lang', 'hamster-char.js'), 'utf8'));
-    const runnerSource = fs.readFileSync(
-        path.join(root, 'lang', 'hamster-runner.js'),
-        'utf8'
-    ).replace("'./hamster-parser.js'", JSON.stringify(parserUrl))
-        .replace("'./hamster-char.js'", JSON.stringify(charUrl));
     return {
-        parser: await import(parserUrl),
-        runner: await import(moduleUrl(runnerSource)),
+        parser: await import('../lang/hamster-parser.js'),
+        runner: await import('../lang/hamster-runner.js'),
     };
 }
 

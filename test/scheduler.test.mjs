@@ -1,10 +1,6 @@
 /**
  * Cooperative scheduler: thread lifecycle, monitors, and selection.
  *
- * Loads `lang/*.js` as base64 data-URL modules so the ES sources can be
- * exercised directly from a CommonJS-flavoured package, matching the pattern in
- * `test/simulatorRuntime.test.mjs`.
- *
  * Scheduling is deliberately varied (FR-010), so every assertion here is about
  * an invariant that must hold under *any* interleaving — never one exact
  * sequence of actions. The injected `random` keeps the suite reliable; it is a
@@ -12,41 +8,15 @@
  */
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import fs from 'node:fs';
-import path from 'node:path';
-import { fileURLToPath } from 'node:url';
-
-const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-
-function moduleUrl(source) {
-    return 'data:text/javascript;base64,' + Buffer.from(source).toString('base64');
-}
-
-function readLangModule(name, replacements = []) {
-    let source = fs.readFileSync(path.join(root, 'lang', name), 'utf8');
-    for (const [specifier, url] of replacements) {
-        source = source.replace(JSON.stringify(specifier).replace(/"/g, "'"), JSON.stringify(url));
-    }
-    return moduleUrl(source);
-}
 
 let modulesPromise = null;
 function loadModules() {
     if (!modulesPromise) {
-        modulesPromise = (async () => {
-            const lexerUrl = readLangModule('hamster-lexer.js');
-            const parserUrl = readLangModule('hamster-parser.js', [['./hamster-lexer.js', lexerUrl]]);
-            const charUrl = readLangModule('hamster-char.js');
-            const runnerUrl = readLangModule('hamster-runner.js', [
-                ['./hamster-parser.js', parserUrl], ['./hamster-char.js', charUrl],
-            ]);
-            const schedulerUrl = readLangModule('hamster-scheduler.js', [['./hamster-runner.js', runnerUrl]]);
-            return {
-                parser: await import(parserUrl),
-                runner: await import(runnerUrl),
-                scheduler: await import(schedulerUrl),
-            };
-        })();
+        modulesPromise = (async () => ({
+            parser: await import('../lang/hamster-parser.js'),
+            runner: await import('../lang/hamster-runner.js'),
+            scheduler: await import('../lang/hamster-scheduler.js'),
+        }))();
     }
     return modulesPromise;
 }
