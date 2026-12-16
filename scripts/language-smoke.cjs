@@ -1197,7 +1197,7 @@ function runProgram(parser, runner, source, runtime = createRuntime()) {
     assert.equal(synchronizedGlobals.get('methodCalls'), 1);
     assert.throws(
         () => runProgram(parser, runner, 'void main() { synchronized (null) {} }'),
-        /Cannot synchronize on null/
+        error => error instanceof runner.HamsterLanguageException && error.name === 'NullPointerException'
     );
 
     // ── long literals (002, T003) ──
