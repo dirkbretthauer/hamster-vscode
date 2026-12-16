@@ -229,16 +229,7 @@ test('the simulator compile command reports diagnostics without rejecting valid 
     globalThis.acquireVsCodeApi = () => ({ postMessage: message => messages.push(message) });
 
     try {
-        let languageEntry = readFileSync(
-            new URL('../src/webview/langBundleEntry.js', import.meta.url), 'utf8');
-        for (const name of [
-            'hamster-lexer.js', 'hamster-parser.js', 'hamster-semantics.js',
-            'hamster-runner.js', 'hamster-terrain.js', 'hamster-scheduler.js',
-        ]) {
-            languageEntry = languageEntry.replace(
-                `'../../lang/${name}'`, JSON.stringify(new URL(`../lang/${name}`, import.meta.url).href));
-        }
-        await import(moduleUrl(languageEntry));
+        await import('../src/webview/langBundleEntry.js');
         let runnerSetups = 0;
         const createRunnerState = window.createRunnerState;
         window.createRunnerState = (...args) => {

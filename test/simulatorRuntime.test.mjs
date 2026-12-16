@@ -1,42 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import fs from 'node:fs';
-import path from 'node:path';
-import { fileURLToPath } from 'node:url';
-
-const webviewDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', 'src', 'webview');
-
-// The webview modules are ES modules inside a CommonJS package, so they are
-// loaded as data: URLs with their relative imports rewritten to point at the
-// already-loaded dependencies (the technique scripts/language-smoke.cjs uses).
-function moduleUrl(source) {
-    return 'data:text/javascript;base64,' + Buffer.from(source).toString('base64');
-}
-
-function readWebviewModule(relativePath, replacements = {}) {
-    let source = fs.readFileSync(path.join(webviewDir, relativePath), 'utf8');
-    for (const [specifier, url] of Object.entries(replacements)) {
-        source = source.replaceAll(`'${specifier}'`, JSON.stringify(url));
-    }
-    return moduleUrl(source);
-}
-
 async function loadSimulatorRuntime(options = {}) {
-    const sharedStateUrl = readWebviewModule('shared/terrainEngineState.js');
-    const javaTimeUrl = readWebviewModule('simulator/javaTime.js');
-    const charUrl = moduleUrl(fs.readFileSync(path.join(webviewDir, '..', '..', 'lang', 'hamster-char.js'), 'utf8'));
-    const javaLangUrl = readWebviewModule('simulator/javaLang.js', { '../../../lang/hamster-char.js': charUrl });
-    const engineUrl = readWebviewModule('simulator/engine.js', {
-        '../shared/terrainEngineState.js': sharedStateUrl,
-    });
-    const runtimeUrl = readWebviewModule('simulator/runtime.js', {
-        '../shared/terrainEngineState.js': sharedStateUrl,
-        './engine.js': engineUrl,
-        './javaTime.js': javaTimeUrl,
-        './javaLang.js': javaLangUrl,
-    });
-    const { createSimulatorEngine } = await import(engineUrl);
-    const { createHamsterRuntime } = await import(runtimeUrl);
+    const { createSimulatorEngine } = await import('../src/webview/simulator/engine.js');
+    const { createHamsterRuntime } = await import('../src/webview/simulator/runtime.js');
     const { engine, initEngine, getEngineState } = createSimulatorEngine();
     initEngine(5, 5);
     return createHamsterRuntime({
@@ -49,18 +15,9 @@ async function loadSimulatorRuntime(options = {}) {
 }
 
 async function loadLanguageRunner() {
-    const langDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', 'lang');
-    const lexerUrl = moduleUrl(fs.readFileSync(path.join(langDir, 'hamster-lexer.js'), 'utf8'));
-    const parserSource = fs.readFileSync(path.join(langDir, 'hamster-parser.js'), 'utf8')
-        .replace("'./hamster-lexer.js'", JSON.stringify(lexerUrl));
-    const parserUrl = moduleUrl(parserSource);
-    const charUrl = moduleUrl(fs.readFileSync(path.join(langDir, 'hamster-char.js'), 'utf8'));
-    const runnerSource = fs.readFileSync(path.join(langDir, 'hamster-runner.js'), 'utf8')
-        .replace("'./hamster-parser.js'", JSON.stringify(parserUrl))
-        .replace("'./hamster-char.js'", JSON.stringify(charUrl));
     return {
-        parser: await import(parserUrl),
-        runner: await import(moduleUrl(runnerSource)),
+        parser: await import('../lang/hamster-parser.js'),
+        runner: await import('../lang/hamster-runner.js'),
     };
 }
 
@@ -692,9 +649,7 @@ test('Hamster.toString, bare rechtsUm and standard-hamster-last ordering match t
 });
 
 test('Reset restores the territory saved at the run start once, and grain is never put on a wall', async () => {
-    const { createSimulatorEngine } = await import(readWebviewModule('simulator/engine.js', {
-        '../shared/terrainEngineState.js': readWebviewModule('shared/terrainEngineState.js'),
-    }));
+    const { createSimulatorEngine } = await import('../src/webview/simulator/engine.js');
     const { engine, initEngine, getEngineState } = createSimulatorEngine();
     initEngine(4, 2);
     const terrain = () => getEngineState().terrain;
@@ -722,10 +677,7 @@ test('Reset restores the territory saved at the run start once, and grain is nev
 });
 
 test('hamster colours follow the reference: auto colour is id + 1, clamped to the last colour; log lines are darker except blue', async () => {
-    const { hamsterColorIndex, hamsterLogColor } = await import(readWebviewModule('simulator/renderer.js', {
-        '../shared/terrainCanvasRenderer.js': readWebviewModule('shared/terrainCanvasRenderer.js'),
-        '../shared/terrainEngineState.js': readWebviewModule('shared/terrainEngineState.js'),
-    }));
+    const { hamsterColorIndex, hamsterLogColor } = await import('../src/webview/simulator/renderer.js');
     assert.equal(hamsterColorIndex({ id: -1, color: -1 }), 0);
     assert.equal(hamsterColorIndex({ id: 0, color: -1 }), 1);
     assert.equal(hamsterColorIndex({ id: 12, color: -1 }), 9);
