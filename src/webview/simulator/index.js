@@ -24,19 +24,19 @@ const STARTUP_TERRAIN_HEIGHT = 10;
 
 export function bootstrap() {
     const vscodeApi = acquireVsCodeApi();
-    const canvas = document.getElementById('terrain');
+    const canvas = /** @type {HTMLCanvasElement} */ (document.getElementById('terrain'));
     const ctx = canvas.getContext('2d');
     const logEl = document.getElementById('log');
     const statusEl = document.getElementById('status');
     const terminalForm = document.getElementById('terminal-input');
     const terminalPrompt = document.getElementById('terminal-prompt');
-    const terminalValue = document.getElementById('terminal-value');
-    const speedInput = document.getElementById('speed');
-    const zoomOutButton = document.getElementById('btn-zoom-out');
+    const terminalValue = /** @type {HTMLInputElement} */ (document.getElementById('terminal-value'));
+    const speedInput = /** @type {HTMLInputElement} */ (document.getElementById('speed'));
+    const zoomOutButton = /** @type {HTMLButtonElement} */ (document.getElementById('btn-zoom-out'));
     const zoomInButton = document.getElementById('btn-zoom-in');
     const zoomValue = document.getElementById('zoom-value');
-    const resetButton = document.getElementById('btn-reset');
-    const mouthInput = document.getElementById('mouth-amount');
+    const resetButton = /** @type {HTMLButtonElement} */ (document.getElementById('btn-reset'));
+    const mouthInput = /** @type {HTMLInputElement} */ (document.getElementById('mouth-amount'));
 
     const initialDataEl = document.getElementById('initial-data');
     const assetsUri = initialDataEl ? initialDataEl.getAttribute('data-assets-uri') : '';
@@ -434,8 +434,8 @@ export function bootstrap() {
     let currentTool = 'wall';
     let isDragging = false;
     let lastPaintCell = null;
-    const toolButtons = document.querySelectorAll('[data-tool]');
-    const cornInput = document.getElementById('corn-amount');
+    const toolButtons = /** @type {NodeListOf<HTMLElement>} */ (document.querySelectorAll('[data-tool]'));
+    const cornInput = /** @type {HTMLInputElement} */ (document.getElementById('corn-amount'));
     const hoverInfo = document.getElementById('hover-info');
 
     toolButtons.forEach(btn => {
@@ -446,8 +446,8 @@ export function bootstrap() {
     });
 
     document.getElementById('btn-new-terrain').addEventListener('click', () => {
-        const w = parseInt(document.getElementById('ter-w').value, 10);
-        const h = parseInt(document.getElementById('ter-h').value, 10);
+        const w = parseInt(/** @type {HTMLInputElement} */ (document.getElementById('ter-w')).value, 10);
+        const h = parseInt(/** @type {HTMLInputElement} */ (document.getElementById('ter-h')).value, 10);
         if (isNaN(w) || isNaN(h) || w < 1 || h < 1) return;
         doStop();
         initEngine(w, h);

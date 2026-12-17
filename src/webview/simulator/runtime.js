@@ -521,6 +521,7 @@ function callCollectionMethod(receiver, methodName, args) {
  * @param {(text: string, isError?: boolean) => void} deps.appendLog writes `System.out`/`System.err`
  *   output to the on-screen log (hamster commands log through the engine)
  * @param {(kind: 'number'|'string', hamsterId: number, prompt: string) => (number|string)} deps.readTerminalValue
+ * @param {() => number} [deps.currentTimeMillis] the simulation clock; wall-clock time when omitted
  */
 export function createHamsterRuntime({ engine, getEngineState, appendLog, readTerminalValue, currentTimeMillis }) {
     const wallClock = typeof currentTimeMillis === 'function' ? currentTimeMillis : () => Date.now();

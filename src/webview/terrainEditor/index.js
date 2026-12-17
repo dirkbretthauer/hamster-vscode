@@ -14,9 +14,9 @@ const NEW_TERRAIN_HEIGHT = 10;
 
 export function bootstrap() {
     const vscodeApi = acquireVsCodeApi();
-    const canvas = document.getElementById('terrain');
+    const canvas = /** @type {HTMLCanvasElement} */ (document.getElementById('terrain'));
     const ctx = canvas.getContext('2d');
-    const mouthInput = document.getElementById('hamster-mouth');
+    const mouthInput = /** @type {HTMLInputElement} */ (document.getElementById('hamster-mouth'));
     const loadErrorEl = document.getElementById('load-error');
     const canvasContainer = document.getElementById('canvas-container');
 
@@ -75,8 +75,8 @@ export function bootstrap() {
     let currentTool = 'wall';
     let isDragging = false;
     let lastPaintCell = null;
-    const toolButtons = document.querySelectorAll('[data-tool]');
-    const cornInput = document.getElementById('corn-amount');
+    const toolButtons = /** @type {NodeListOf<HTMLElement>} */ (document.querySelectorAll('[data-tool]'));
+    const cornInput = /** @type {HTMLInputElement} */ (document.getElementById('corn-amount'));
     const hoverInfo = document.getElementById('hover-info');
 
     toolButtons.forEach(btn => {
@@ -87,8 +87,8 @@ export function bootstrap() {
     });
 
     document.getElementById('btn-new-terrain').addEventListener('click', () => {
-        const w = parseInt(document.getElementById('ter-w').value, 10);
-        const h = parseInt(document.getElementById('ter-h').value, 10);
+        const w = parseInt(/** @type {HTMLInputElement} */ (document.getElementById('ter-w')).value, 10);
+        const h = parseInt(/** @type {HTMLInputElement} */ (document.getElementById('ter-h')).value, 10);
         if (isNaN(w) || isNaN(h) || w < 1 || h < 1) return;
         initEngine(w, h);
         setLoadError(null);
