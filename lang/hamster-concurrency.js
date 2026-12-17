@@ -13,7 +13,8 @@ import {
     javaException,
     normalizeBuiltinFailure,
 } from './hamster-exceptions.js';
-import { findMethod, invokeObjectMethodGen } from './hamster-runner.js';
+import { findMethod } from './hamster-classes.js';
+import { invokeObjectMethodGen } from './hamster-runner.js';
 
 /** Returned by `tryThreadOperationGen` when the call is not a thread/monitor operation. */
 export const THREAD_OPERATION_NOT_HANDLED = Symbol('threadOperationNotHandled');
