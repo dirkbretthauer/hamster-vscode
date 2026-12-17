@@ -23,6 +23,7 @@ import {
 import {
     acceptsArgumentCount,
     bindArguments,
+    classHasLibraryBase,
     classHasNativeHamsterBase,
     classLiteralFor,
     createEnumConstants,
@@ -944,71 +945,7 @@ function* evalCallExpressionGen(node, state, callDepth) {
             }
         }
 
-        if (methodName === 'getClass' && args.length === 0 && runtimeTypeName(receiver)) {
-            return classLiteralFor(state, runtimeTypeName(receiver));
-        }
-
-        if (receiver?.__kind === 'class' && receiver.name === 'Thread') {
-            const staticResult = yield* tryThreadStaticGen(methodName, args, state);
-            if (staticResult !== THREAD_OPERATION_NOT_HANDLED) return staticResult;
-        }
-
-        const memberThreadResult = yield* tryThreadOperationGen(
-            receiver, methodName, args, state, node.loc
-        );
-        if (memberThreadResult !== THREAD_OPERATION_NOT_HANDLED) return memberThreadResult;
-
-        const concurrentResult = yield* tryConcurrentOperationGen(
-            receiver, methodName, args, state
-        );
-        if (concurrentResult !== CONCURRENT_OPERATION_NOT_HANDLED) return concurrentResult;
-
-        const timerResult = tryTimerOperation(receiver, methodName, args, state);
-        if (timerResult !== TIMER_OPERATION_NOT_HANDLED) return timerResult;
-
-        const collectionResult = yield* tryCollectionMethodGen(
-            receiver, methodName, args, { state, callDepth, loc: node.loc, invokeInstanceMethodGen }
-        );
-        if (collectionResult !== COLLECTION_METHOD_NOT_HANDLED) return collectionResult;
-
-        if (receiver?.__kind === 'enum') {
-            return invokeEnumMethod(receiver, methodName, args);
-        }
-        if (receiver?.__kind === 'class' && state.classes.get(receiver.name)?.isEnum) {
-            return invokeEnumStaticMethod(state, receiver.name, methodName, args);
-        }
-
-        if (receiver?.__kind === 'exception' ||
-            (receiver?.__className && exceptionMatchesType(receiver, 'Throwable', state))) {
-            return invokeExceptionMethod(receiver, methodName, args);
-        }
-
-        // Stop before executing a hamster instruction so the debugger can
-        // highlight the line that is *about to* run.
-        if (isHamsterInstruction(methodName)) {
-            yield { kind: 'instruction', name: methodName, loc: node.loc || null };
-        }
-
-        // Runtime method call (retry loop for terminal input)
-        let result;
-        while (true) {
-            try {
-                if (typeof state.runtime.callMethod === 'function') {
-                    result = state.runtime.callMethod(receiver, methodName, args, state.functions);
-                } else {
-                    const fallbackName = stringifyReceiver(receiver) + '.' + methodName;
-                    result = state.runtime.callBuiltin(fallbackName, args, state.functions);
-                }
-                break;
-            } catch (e) {
-                if (e instanceof RunnerPause) {
-                    yield { kind: 'needsInput', message: e.message };
-                    continue;
-                }
-                throw normalizeBuiltinFailure(e);
-            }
-        }
-        return result;
+        return yield* dispatchLibraryMethodGen(receiver, methodName, args, state, callDepth, node.loc);
     }
 
     // ── Non-member call: func(args) ─────────────────────────────────────
@@ -1042,12 +979,18 @@ function* evalCallExpressionGen(node, state, callDepth) {
                 receiver, calleeName, args, state, callDepth, activeClass, node.loc
             );
         }
+        // An inherited library method, such as `availablePermits()` in a Semaphore subclass.
+        // Built-in functions like `schreib` and the program's own top-level functions keep their meaning.
+        if (receiver && !isKnownBuiltinName(calleeName) && !hasTopLevelFunction(state, calleeName) &&
+            classHasLibraryBase(state, activeClass)) {
+            return yield* invokeInstanceMethodGen(
+                receiver, calleeName, args, state, callDepth, activeClass, node.loc
+            );
+        }
     }
 
     // User-defined function takes priority
-    const candidates = (state.functions.get(calleeName) || []).filter(
-        candidate => candidate.body && !candidate.owner
-    );
+    const candidates = topLevelFunctions(state, calleeName);
     const fn = selectByArity(candidates, args.length);
     if (fn) {
         // Stop on the call site so the debugger highlights the
@@ -1071,21 +1014,34 @@ function* evalCallExpressionGen(node, state, callDepth) {
         yield { kind: 'instruction', name: calleeName, loc: node.loc || null };
     }
 
-    // Builtin call (retry loop for terminal input)
-    let result;
+    return yield* callRuntimeWithInputGen(() => state.runtime.callBuiltin(calleeName, args, state.functions));
+}
+
+function topLevelFunctions(state, name) {
+    return (state.functions.get(name) || []).filter(candidate => candidate.body && !candidate.owner);
+}
+
+function hasTopLevelFunction(state, name) {
+    return topLevelFunctions(state, name).length > 0;
+}
+
+/**
+ * Calls the runtime adapter. When it throws `RunnerPause` because the program
+ * needs terminal input, yields `needsInput` and retries once resumed; any other
+ * failure tagged with `hamsterExceptionType` becomes a catchable Java exception.
+ */
+function* callRuntimeWithInputGen(call) {
     while (true) {
         try {
-            result = state.runtime.callBuiltin(calleeName, args, state.functions);
-            break;
-        } catch (e) {
-            if (e instanceof RunnerPause) {
-                yield { kind: 'needsInput', message: e.message };
+            return call();
+        } catch (error) {
+            if (error instanceof RunnerPause) {
+                yield { kind: 'needsInput', message: error.message };
                 continue;
             }
-            throw normalizeBuiltinFailure(e);
+            throw normalizeBuiltinFailure(error);
         }
     }
-    return result;
 }
 
 // ---------------------------------------------------------------------------
@@ -1879,41 +1835,64 @@ function* invokeInstanceMethodGen(receiver, methodName, args, state, callDepth, 
             method, args, state, callDepth + 1, receiver, method.owner
         );
     }
+    return yield* dispatchLibraryMethodGen(receiver, methodName, args, state, callDepth, loc);
+}
+
+/**
+ * Calls a method that no user class declares: library objects (threads,
+ * java.util.concurrent, timers, collections), enums, exceptions, `getClass()`,
+ * and finally the runtime adapter. Both `receiver.method()` and `super.method()`
+ * end here, so they reach the same methods.
+ */
+function* dispatchLibraryMethodGen(receiver, methodName, args, state, callDepth, loc) {
+    if (methodName === 'getClass' && args.length === 0 && runtimeTypeName(receiver)) {
+        return classLiteralFor(state, runtimeTypeName(receiver));
+    }
+
+    if (receiver?.__kind === 'class' && receiver.name === 'Thread') {
+        const staticResult = yield* tryThreadStaticGen(methodName, args, state);
+        if (staticResult !== THREAD_OPERATION_NOT_HANDLED) return staticResult;
+    }
+
     const threadResult = yield* tryThreadOperationGen(receiver, methodName, args, state, loc);
     if (threadResult !== THREAD_OPERATION_NOT_HANDLED) return threadResult;
+
+    const concurrentResult = yield* tryConcurrentOperationGen(receiver, methodName, args, state);
+    if (concurrentResult !== CONCURRENT_OPERATION_NOT_HANDLED) return concurrentResult;
 
     const timerResult = tryTimerOperation(receiver, methodName, args, state);
     if (timerResult !== TIMER_OPERATION_NOT_HANDLED) return timerResult;
 
-    // `super.add(x)` in a user subclass of a library collection lands here.
     const collectionResult = yield* tryCollectionMethodGen(
         receiver, methodName, args, { state, callDepth, loc, invokeInstanceMethodGen }
     );
     if (collectionResult !== COLLECTION_METHOD_NOT_HANDLED) return collectionResult;
 
-    // `super.getMessage()` in a user exception class lands here.
+    if (receiver?.__kind === 'enum') {
+        return invokeEnumMethod(receiver, methodName, args);
+    }
+    if (receiver?.__kind === 'class' && state.classes.get(receiver.name)?.isEnum) {
+        return invokeEnumStaticMethod(state, receiver.name, methodName, args);
+    }
+
     if (receiver?.__kind === 'exception' ||
         (receiver?.__className && exceptionMatchesType(receiver, 'Throwable', state))) {
         return invokeExceptionMethod(receiver, methodName, args);
     }
 
+    // Stop before executing a hamster instruction so the debugger can
+    // highlight the line that is *about to* run.
     if (isHamsterInstruction(methodName)) {
         yield { kind: 'instruction', name: methodName, loc: loc || null };
     }
-    if (typeof state.runtime.callMethod === 'function') {
-        while (true) {
-            try {
-                return state.runtime.callMethod(receiver, methodName, args, state.functions);
-            } catch (error) {
-                if (error instanceof RunnerPause) {
-                    yield { kind: 'needsInput', message: error.message };
-                    continue;
-                }
-                throw normalizeBuiltinFailure(error);
-            }
+
+    return yield* callRuntimeWithInputGen(() => {
+        if (typeof state.runtime.callMethod === 'function') {
+            return state.runtime.callMethod(receiver, methodName, args, state.functions);
         }
-    }
-    throw new Error('Unknown method: ' + methodName);
+        const fallbackName = stringifyReceiver(receiver) + '.' + methodName;
+        return state.runtime.callBuiltin(fallbackName, args, state.functions);
+    });
 }
 
 function stringifyReceiver(receiver) {
