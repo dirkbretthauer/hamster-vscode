@@ -16,6 +16,8 @@ lang/hamster-runner.js  → generator-based interpreter that walks the AST
 lang/hamster-exceptions.js → Java exception model the runner imports (values, hierarchy, catch matching)
 lang/hamster-concurrency.js → thread, monitor, java.util.concurrent and Timer operations the runner intercepts
 lang/hamster-classes.js → class model lookups (methods, overloads, fields, subtypes, enums); no user code runs here
+lang/hamster-collections.js → equals/hashCode-based collection lookups and for-each elements
+lang/hamster-evaluation.js → debugger evaluation: read-only check, state copy, step budget
 ```
 
 To make a runtime failure catchable, throw `javaException('SomeException', message)` from
@@ -175,7 +177,8 @@ code from `UnsupportedConstruct`; `npm run conformance` reports such programs se
 - Java library support includes `java.util.Random`'s no-argument/seeded constructors and
   `nextInt(bound)`, and the sample-used subset of `ArrayList`/`Vector`, `Stack`, `LinkedList`, `HashSet`,
   and `HashMap` (see `spec/vscode-port-status.md`). Equality-sensitive collection operations run in
-  the runner (`tryCollectionMethodGen`) so they can call user `equals`/`hashCode`; runtime failures
+  `lang/hamster-collections.js` (`tryCollectionMethodGen`), called by the runner with its
+  `invokeInstanceMethodGen` in the context, so they can call user `equals`/`hashCode`; runtime failures
   carry `hamsterExceptionType` so they are catchable. `Stack` supports `push`/`pop`/`peek`,
   `empty`/`isEmpty`, `size`, equals-based top-relative `search`, inherited list operations,
   bottom-to-top iteration, and user subclasses; empty `pop`/`peek` throw catchable

@@ -24,9 +24,16 @@ programs (`.ham` files) with an integrated simulator webview, terrain editor, an
     java.util.concurrent calls dispatch through its `CONCURRENT_METHODS` table
   - `hamster-classes.js` – the class model's lookups: `main` selection, method lookup and overload
     choice by argument count, field owners, subtype checks, class literals and enum constants.
-    Running constructors and static initializers stays in the runner. Imports among `lang/`
-    modules go one way: the runner imports `hamster-exceptions.js`, `hamster-concurrency.js` and
-    `hamster-classes.js`, and none of them imports the runner
+    Running constructors and static initializers stays in the runner
+  - `hamster-collections.js` – collection lookups Java decides with user `equals`/`hashCode`
+    (`contains`, `indexOf`, `Set.add`, `Map.get/put/remove`, …) and for-each elements; the runner
+    passes its `invokeInstanceMethodGen` in the lookup context to run those methods
+  - `hamster-evaluation.js` – debugger evaluation support: the read-only check, the copy of the
+    state an evaluation runs against, and its step budget (`evaluateExpression` itself stays in
+    the runner)
+  - Imports among these `lang/` modules go one way: the runner imports `hamster-exceptions.js`,
+    `hamster-concurrency.js`, `hamster-classes.js`, `hamster-collections.js` and
+    `hamster-evaluation.js`, and none of them imports the runner
   - `hamster-terrain.js` – pure `.ter` terrain file parser/serializer, shared by the simulator
     webview (`src/webview/simulator/`) and the terrain editor webview (`src/webview/terrainEditor/`)
   - `hamster-char.js` – Java `char` values (interned `{ __kind: 'char', code }` objects, shared
