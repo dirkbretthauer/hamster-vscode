@@ -145,15 +145,22 @@ export function createScheduler(programState, options = {}) {
 
     // ── thread records ──────────────────────────────────────────────────────
 
-    function makeThread(name, hamster, state) {
-        return {
+    function requireThreadCapacity() {
+        if (liveThreads().length >= maxThreads) {
+            throw schedulerError('Too many hamster threads (limit ' + maxThreads + ')');
+        }
+    }
+
+    /** Creates a NEW thread record for `state`, links the two, and adds it to the thread list. */
+    function addThread(name, hamster, state, { daemon = false, priority = DEFAULT_PRIORITY } = {}) {
+        const thread = {
             id: nextThreadId++,
             name,
             state,
             hamster,
             status: ThreadStatus.NEW,
-            daemon: false,
-            priority: DEFAULT_PRIORITY,
+            daemon,
+            priority,
             interrupted: false,
             blockedOn: null,
             wakeAtStep: null,
@@ -164,6 +171,14 @@ export function createScheduler(programState, options = {}) {
             exitError: null,
             pendingReentryDepth: 0,
         };
+        state.thread = thread;
+        threads.push(thread);
+        return thread;
+    }
+
+    function markStarted(thread) {
+        thread.status = ThreadStatus.RUNNABLE;
+        pendingEvents.push({ kind: 'started', threadId: thread.id, name: thread.name });
     }
 
     function liveThreads() {
@@ -737,34 +752,23 @@ export function createScheduler(programState, options = {}) {
     }
 
     function startTimerWorker(record) {
-        if (liveThreads().length >= maxThreads) {
-            throw schedulerError('Too many hamster threads (limit ' + maxThreads + ')');
-        }
+        requireThreadCapacity();
         const state = createNativeThreadState(programState, threadState => timerWorkerBody(record, threadState));
-        const thread = makeThread(record.name, null, state);
-        thread.daemon = record.isDaemon;
-        state.thread = thread;
-        threads.push(thread);
+        const thread = addThread(record.name, null, state, { daemon: record.isDaemon });
         record.thread = thread;
-        thread.status = ThreadStatus.RUNNABLE;
-        pendingEvents.push({ kind: 'started', threadId: thread.id, name: thread.name });
+        markStarted(thread);
     }
 
     // ── thread pools (ExecutorService) ──────────────────────────────────────
 
     function startPoolWorker(record, firstTask) {
-        if (liveThreads().length >= maxThreads) {
-            throw schedulerError('Too many hamster threads (limit ' + maxThreads + ')');
-        }
+        requireThreadCapacity();
         const name = `pool-${record.poolNumber}-thread-${record.nextWorkerNumber++}`;
         const state = createNativeThreadState(programState,
             threadState => poolWorkerBody(record, firstTask, threadState));
-        const thread = makeThread(name, null, state);
-        state.thread = thread;
-        threads.push(thread);
+        const thread = addThread(name, null, state);
         record.workers.add(thread);
-        thread.status = ThreadStatus.RUNNABLE;
-        pendingEvents.push({ kind: 'started', threadId: thread.id, name: thread.name });
+        markStarted(thread);
     }
 
     /**
@@ -875,12 +879,9 @@ export function createScheduler(programState, options = {}) {
 
         /** Registers the already-built main thread state as thread 1. */
         registerMain(mainState) {
-            const thread = makeThread(MAIN_THREAD_NAME, null, mainState);
-            thread.status = ThreadStatus.RUNNABLE;
-            mainState.thread = thread;
-            threads.push(thread);
+            const thread = addThread(MAIN_THREAD_NAME, null, mainState);
             current = thread;
-            pendingEvents.push({ kind: 'started', threadId: thread.id, name: thread.name });
+            markStarted(thread);
             return thread;
         },
 
@@ -1022,25 +1023,17 @@ export function createScheduler(programState, options = {}) {
         },
 
         spawn(hamster, runMethod, name) {
-            if (liveThreads().length >= maxThreads) {
-                throw schedulerError('Too many hamster threads (limit ' + maxThreads + ')');
-            }
+            requireThreadCapacity();
             const state = createThreadState(programState, runMethod, hamster);
             const settings = settingsFor(hamster);
-            const thread = makeThread(settings.name || name || 'Hamster', hamster, state);
-            thread.daemon = settings.daemon;
-            thread.priority = settings.priority;
-            state.thread = thread;
-            threads.push(thread);
-            return thread;
+            return addThread(settings.name || name || 'Hamster', hamster, state, settings);
         },
 
         start(thread) {
             if (thread.status !== ThreadStatus.NEW) {
                 throw schedulerError('Hamster ' + thread.name + ' has already been started');
             }
-            thread.status = ThreadStatus.RUNNABLE;
-            pendingEvents.push({ kind: 'started', threadId: thread.id, name: thread.name });
+            markStarted(thread);
         },
 
         *yieldNow() {
@@ -1661,17 +1654,10 @@ export function createScheduler(programState, options = {}) {
 
         /** A thread whose body is `makeBody(state)`, for `new Thread(runnable)`. Not started yet. */
         spawnNative(owner, makeBody, name) {
-            if (liveThreads().length >= maxThreads) {
-                throw schedulerError('Too many hamster threads (limit ' + maxThreads + ')');
-            }
+            requireThreadCapacity();
             const state = createNativeThreadState(programState, makeBody);
             const settings = settingsFor(owner);
-            const thread = makeThread(settings.name || name, owner, state);
-            thread.daemon = settings.daemon;
-            thread.priority = settings.priority;
-            state.thread = thread;
-            threads.push(thread);
-            return thread;
+            return addThread(settings.name || name, owner, state, settings);
         },
 
         // ── java.util.Timer / TimerTask, called by the runner ───────────────
