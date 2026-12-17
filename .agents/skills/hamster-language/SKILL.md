@@ -13,7 +13,12 @@ The language pipeline lives in `lang/` as plain JavaScript (no build step for th
 lang/hamster-lexer.js   → tokenizes .ham source into a flat token array
 lang/hamster-parser.js  → recursive-descent parser producing an AST
 lang/hamster-runner.js  → generator-based interpreter that walks the AST
+lang/hamster-exceptions.js → Java exception model the runner imports (values, hierarchy, catch matching)
 ```
+
+To make a runtime failure catchable, throw `javaException('SomeException', message)` from
+`hamster-exceptions.js`, and add the type to `BUILTIN_EXCEPTION_SUPERTYPES` with its Java
+superclass if it is new. A plain `Error` cannot be caught by a `.ham` program.
 
 Additional touchpoints when changing language features:
 

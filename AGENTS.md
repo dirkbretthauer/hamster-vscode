@@ -15,6 +15,10 @@ programs (`.ham` files) with an integrated simulator webview, terrain editor, an
     "flattened" OO programs)
   - `hamster-runner.js` – generator-based (`function*`) interpreter that walks the AST and yields
     `{ kind: 'instruction', ... }` / `{ kind: 'needsInput', ... }` steps for the UI
+  - `hamster-exceptions.js` – the Java exception model used by the runner: exception values and
+    their methods, the built-in exception hierarchy `catch` matches against, `javaException(type,
+    message)` for throwing catchable exceptions, and `normalizeBuiltinFailure`, which turns runtime
+    errors tagged with `hamsterExceptionType` into catchable exceptions
   - `hamster-terrain.js` – pure `.ter` terrain file parser/serializer, shared by the simulator
     webview (`src/webview/simulator/`) and the terrain editor webview (`src/webview/terrainEditor/`)
   - `hamster-char.js` – Java `char` values (interned `{ __kind: 'char', code }` objects, shared
