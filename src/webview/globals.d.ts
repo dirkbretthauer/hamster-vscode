@@ -6,7 +6,7 @@ type Parser = typeof import('../../lang/hamster-parser.js');
 type Semantics = typeof import('../../lang/hamster-semantics.js');
 type Runner = typeof import('../../lang/hamster-runner.js');
 type Scheduler = typeof import('../../lang/hamster-scheduler.js');
-type Terrain = typeof import('../../lang/hamster-terrain.js');
+type Terrain = typeof import('../../lang/hamster-terrain.ts');
 
 interface VsCodeApi {
     postMessage(message: unknown): void;

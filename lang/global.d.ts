@@ -9,6 +9,8 @@ interface Error {
     hamsterTile?: { row: number; col: number };
     /** The Java call stack recorded when the error escaped, innermost frame first. */
     hamsterStack?: { name: string; line: number | null }[];
+    /** The hamster object a failed hamster command belongs to, for `getHamster()`. */
+    hamsterRef?: unknown;
     loc?: { line: number; column: number } | null;
     line?: number;
     column?: number;

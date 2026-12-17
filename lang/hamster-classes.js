@@ -8,7 +8,7 @@
  * stays in the runner, which imports this module.
  */
 import { ASTNodeType } from './hamster-parser.js';
-import { BUILTIN_EXCEPTION_SUPERTYPES, javaException } from './hamster-exceptions.js';
+import { BUILTIN_EXCEPTION_SUPERTYPES, javaException } from './hamster-exceptions.ts';
 
 // ── Declarations ────────────────────────────────────────────────────────────
 

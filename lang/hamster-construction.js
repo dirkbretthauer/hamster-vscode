@@ -10,7 +10,7 @@ import {
     createExceptionValue,
     javaException,
     normalizeBuiltinFailure,
-} from './hamster-exceptions.js';
+} from './hamster-exceptions.ts';
 import {
     bindArguments,
     getConstructorChainingCall,
@@ -19,14 +19,14 @@ import {
     simpleTypeName,
 } from './hamster-classes.js';
 import { isDebuggerEvaluation } from './hamster-evaluation.js';
-import { recordErrorStack, ReturnSignal } from './hamster-signals.js';
+import { recordErrorStack, ReturnSignal } from './hamster-signals.ts';
 import {
     convertForDeclaredType,
     createNestedArray,
     defaultValueForType,
     toArrayLength,
-} from './hamster-values.js';
-import { resolveCalleeName } from './hamster-scopes.js';
+} from './hamster-values.ts';
+import { resolveCalleeName } from './hamster-scopes.ts';
 /**
  * @param {object} interpreter the runner's `{ evalExpressionGen, executeStatementGen }`
  */

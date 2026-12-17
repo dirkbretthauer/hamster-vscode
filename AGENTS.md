@@ -22,12 +22,12 @@ programs (`.ham` files) with an integrated simulator webview, terrain editor, an
     (`dispatchLibraryMethodGen`); `new`, constructors and static initialization; assignment
     targets. Each exports a factory (`createCalls`, …) the runner calls once with its
     `evalExpressionGen`/`executeStatementGen`, so they do not import the runner
-  - `hamster-values.js` – Java value semantics: `int` arithmetic, casts, equality, defaults,
+  - `hamster-values.ts` – Java value semantics: `int` arithmetic, casts, equality, defaults,
     declared-type conversion, array creation and index bounds
-  - `hamster-scopes.js` – variable, field and callee-name lookup
-  - `hamster-signals.js` – `RunnerPause`, the return/break/continue signals and the recorded Java
+  - `hamster-scopes.ts` – variable, field and callee-name lookup
+  - `hamster-signals.ts` – `RunnerPause`, the return/break/continue signals and the recorded Java
     stack of an uncaught error
-  - `hamster-exceptions.js` – the Java exception model used by the runner: exception values and
+  - `hamster-exceptions.ts` – the Java exception model used by the runner: exception values and
     their methods, the built-in exception hierarchy `catch` matches against, `javaException(type,
     message)` for throwing catchable exceptions, and `normalizeBuiltinFailure`, which turns runtime
     errors tagged with `hamsterExceptionType` into catchable exceptions
@@ -52,9 +52,9 @@ programs (`.ham` files) with an integrated simulator webview, terrain editor, an
     `hamster-locks.js` (monitors, `ReentrantLock`, `Condition`, `Semaphore`),
     `hamster-coordinators.js` (latches, barriers, exchangers, blocking queues, `FutureTask`s and
     thread pools) and `hamster-timers.js` (`java.util.Timer`). All four share
-    `hamster-parking.js`: thread states, the one `park()` loop every blocked thread waits in, and
+    `hamster-parking.ts`: thread states, the one `park()` loop every blocked thread waits in, and
     the errors blocking operations throw
-  - `hamster-terrain.js` – pure `.ter` terrain file parser/serializer, shared by the simulator
+  - `hamster-terrain.ts` – pure `.ter` terrain file parser/serializer, shared by the simulator
     webview (`src/webview/simulator/`) and the terrain editor webview (`src/webview/terrainEditor/`)
   - `hamster-char.ts` – Java `char` values (interned `{ __kind: 'char', code }` objects, shared
     across bundles through a `globalThis` registry), used by the runner and `javaLang.js`
@@ -76,7 +76,7 @@ programs (`.ham` files) with an integrated simulator webview, terrain editor, an
   as `lang/`), the actual webview runtime implementations, bundled by webpack into
   `dist/webview/*.js` and loaded via `<script src>` from the HTML each host class emits:
   - `shared/` – terrain rendering/model/hit-test helpers used by *both* webviews (grid+corn+wall
-    drawing, hamster sprite fallback drawing, cell hit-testing) — on top of `lang/hamster-terrain.js`'s
+    drawing, hamster sprite fallback drawing, cell hit-testing) — on top of `lang/hamster-terrain.ts`'s
     `.ter` codec (stage 1), which both bundles also depend on
   - `simulator/` – the simulator webview: `engine.js` (terrain + hamster state machine, built-in
     API), `runtime.js` (bridges `window.parseProgram`/`createRunnerState`/`executeRunnerStep` from

@@ -12,7 +12,7 @@ import {
     javaException,
     normalizeBuiltinFailure,
     nullPointerException,
-} from './hamster-exceptions.js';
+} from './hamster-exceptions.ts';
 import {
     CONCURRENT_OPERATION_NOT_HANDLED,
     THREAD_OPERATION_NOT_HANDLED,
@@ -35,14 +35,14 @@ import {
     selectByArity,
 } from './hamster-classes.js';
 import { COLLECTION_METHOD_NOT_HANDLED, tryCollectionMethodGen } from './hamster-collections.js';
-import { recordErrorStack, ReturnSignal, RunnerPause } from './hamster-signals.js';
-import { convertForDeclaredType, defaultValueForType } from './hamster-values.js';
+import { recordErrorStack, ReturnSignal, RunnerPause } from './hamster-signals.ts';
+import { convertForDeclaredType, defaultValueForType } from './hamster-values.ts';
 import {
     currentClassName,
     getVariable,
     resolveCalleeName,
     tryGetVariable,
-} from './hamster-scopes.js';
+} from './hamster-scopes.ts';
 // ---------------------------------------------------------------------------
 // Hamster instructions that constitute breakpoints (mode A1/B).
 // One step = one hamster instruction.  Everything else executes invisibly.
@@ -235,7 +235,8 @@ export function createCalls(interpreter) {
             throw new Error('Unsupported call expression callee');
         }
 
-        const receiver = tryGetVariable(state, 'this');
+        const receiver = /** @type {import('./hamster-scopes.ts').RuntimeObject | undefined} */ (
+            tryGetVariable(state, 'this'));
         const activeClass = receiver?.__className || currentClassName(state);
         if (activeClass) {
             const method = findMethod(state, activeClass, calleeName, args.length, receiver == null);

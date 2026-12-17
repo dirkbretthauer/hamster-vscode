@@ -16,10 +16,10 @@ lang/hamster-runner.js  → generator-based interpreter: program/thread state, s
 lang/hamster-calls.js → method calls and dispatchLibraryMethodGen (factory: createCalls)
 lang/hamster-construction.js → new, constructors, static initialization (factory: createConstruction)
 lang/hamster-assignment.js → assignment targets for =, compound assignment, ++/-- (factory: createAssignment)
-lang/hamster-values.js → Java value semantics: int arithmetic, casts, equality, defaults, arrays
-lang/hamster-scopes.js → variable, field and callee-name lookup
-lang/hamster-signals.js → RunnerPause, return/break/continue signals, uncaught-error stack
-lang/hamster-exceptions.js → Java exception model the runner imports (values, hierarchy, catch matching)
+lang/hamster-values.ts → Java value semantics: int arithmetic, casts, equality, defaults, arrays
+lang/hamster-scopes.ts → variable, field and callee-name lookup
+lang/hamster-signals.ts → RunnerPause, return/break/continue signals, uncaught-error stack
+lang/hamster-exceptions.ts → Java exception model the runner imports (values, hierarchy, catch matching)
 lang/hamster-concurrency.js → thread, monitor, java.util.concurrent and Timer operations the runner intercepts
 lang/hamster-classes.js → class model lookups (methods, overloads, fields, subtypes, enums); no user code runs here
 lang/hamster-collections.js → equals/hashCode-based collection lookups and for-each elements
@@ -28,11 +28,11 @@ lang/hamster-scheduler.js → cooperative scheduler: threads, life cycle, clock,
 lang/hamster-locks.js → monitors, ReentrantLock, Condition, Semaphore (scheduler module)
 lang/hamster-coordinators.js → latches, barriers, exchangers, queues, FutureTasks, pools (scheduler module)
 lang/hamster-timers.js → java.util.Timer workers on the simulation clock (scheduler module)
-lang/hamster-parking.js → thread states, the park() loop, blocking-operation errors
+lang/hamster-parking.ts → thread states, the park() loop, blocking-operation errors
 ```
 
 To make a runtime failure catchable, throw `javaException('SomeException', message)` from
-`hamster-exceptions.js`, and add the type to `BUILTIN_EXCEPTION_SUPERTYPES` with its Java
+`hamster-exceptions.ts`, and add the type to `BUILTIN_EXCEPTION_SUPERTYPES` with its Java
 superclass if it is new. A plain `Error` cannot be caught by a `.ham` program.
 
 Additional touchpoints when changing language features:
@@ -134,7 +134,7 @@ The parser currently only supports `=`. To add compound assignment:
   `hamster-assignment.js`. They need the interpreter but must not import the runner, so each
   exports a factory that the runner calls once at load time with `evalExpressionGen` and
   `executeStatementGen` (and `initializeClassGen`); a new generator that evaluates code goes into
-  one of them the same way. Leaf helpers go in `hamster-values.js` or `hamster-scopes.js`.
+  one of them the same way. Leaf helpers go in `hamster-values.ts` or `hamster-scopes.ts`.
 - **Library methods** – `receiver.m()` and `super.m()` look for a user method first, then both call `dispatchLibraryMethodGen()`, which tries threads, java.util.concurrent, timers, collections, enums, exceptions and `getClass()` before the runtime adapter. Bare calls such as `availablePermits()` in an instance method of a class that extends an undeclared type (`Semaphore`, `ArrayList`, `Thread`, `Hamster`, an exception) reach it too, unless the name is a known built-in like `schreib` or a top-level function of the program. Add library handling there, not in one caller, so the paths cannot drift apart again. Runtime adapter calls go through `callRuntimeWithInputGen()`, which handles terminal input pauses.
 - **Global variables** – `createRunnerState()` iterates `ast.globals[]` and pre-populates the root scope. Currently only literal initializers are evaluated eagerly; complex initializers would need generator-based evaluation.
 - **`for` loops already work** – `parseForStatement()` always desugars into `BlockStatement`/`WhileStatement` nodes (the update goes in `WhileStatement.update`), so the runner's `case ASTNodeType.ForStatement:` handler (which throws) is unreachable dead code, not an active gap.
@@ -208,7 +208,7 @@ code from `UnsupportedConstruct`; `npm run conformance` reports such programs se
   (`java.util.concurrent.*`, …) still fail with a message naming the class. Note
   `Thread`'s *own* members are supported (see below); it is the library classes around it that are not.
 - for-each iterates arrays, lists, queues, and sets; maps fail with a message naming the type
-- Array and string indexing checks bounds through `checkIndexBounds` in `hamster-values.js`. Array reads
+- Array and string indexing checks bounds through `checkIndexBounds` in `hamster-values.ts`. Array reads
   and assignment references share that check, including compound assignments and prefix/postfix
   updates. Bounds failures are catchable Java exceptions with source locations.
 - Non-constant global initializers (e.g. `int[] a = new int[3];` at top level) keep the type's default value
@@ -222,7 +222,7 @@ A started hamster is its own cooperatively-scheduled thread, matching the refere
   `createLocks`/`createCoordinators`/`createTimers` (`hamster-locks.js`, `hamster-coordinators.js`,
   `hamster-timers.js`), which get a context from the scheduler instead of importing it, and keep
   their own records and `reset()`. Every blocked thread waits in `park()` from
-  `hamster-parking.js`; add new blocking operations through it (or `parkWaiter` for coordinator
+  `hamster-parking.ts`; add new blocking operations through it (or `parkWaiter` for coordinator
   records) rather than another yield loop. Only idle pool workers (`takePoolTask`) keep their own
   loop, because they ignore interrupts and re-park.
 - Runner state is split: `createProgramState` holds the nine shared fields, `createThreadState`

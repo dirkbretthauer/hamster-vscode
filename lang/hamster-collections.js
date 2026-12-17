@@ -8,7 +8,7 @@
  * the lookup context, so this module does not import the runner.
  */
 import { findMethod, runtimeTypeName } from './hamster-classes.js';
-import { javaException } from './hamster-exceptions.js';
+import { javaException } from './hamster-exceptions.ts';
 
 export const COLLECTION_METHOD_NOT_HANDLED = Symbol('collectionMethodNotHandled');
 

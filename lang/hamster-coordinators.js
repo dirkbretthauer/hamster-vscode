@@ -7,7 +7,7 @@ import { createNativeThreadState } from './hamster-runner.js';
 import {
     ThreadStatus, BLOCKED_YIELD, parkWaiter, wakeWaiter, removeWaiter, throwIfInterrupted,
     interruptedError, javaException,
-} from './hamster-parking.js';
+} from './hamster-parking.ts';
 
 /** `Integer.MAX_VALUE`, the capacity Java reports for an unbounded `LinkedBlockingQueue`. */
 const JAVA_INT_MAX = 2147483647;

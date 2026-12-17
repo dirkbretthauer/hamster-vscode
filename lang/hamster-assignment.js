@@ -5,9 +5,9 @@
  * not import the runner.
  */
 import { ASTNodeType } from './hamster-parser.js';
-import { nullPointerException } from './hamster-exceptions.js';
+import { nullPointerException } from './hamster-exceptions.ts';
 import { findInstanceFieldOwner, findStaticFieldOwner } from './hamster-classes.js';
-import { checkIndexBounds, readIndexValue } from './hamster-values.js';
+import { checkIndexBounds, readIndexValue } from './hamster-values.ts';
 import {
     assignVariable,
     currentClassName,
@@ -15,7 +15,7 @@ import {
     hasLocalVariable,
     readMemberValue,
     tryGetVariable,
-} from './hamster-scopes.js';
+} from './hamster-scopes.ts';
 /**
  * @param {object} interpreter the runner's `{ evalExpressionGen, initializeClassGen }`
  */
@@ -32,7 +32,8 @@ export function createAssignment(interpreter) {
 
     function* resolveAssignmentTargetGen(state, targetNode, name, callDepth) {
         if (targetNode && targetNode.type === ASTNodeType.Identifier) {
-            const receiver = tryGetVariable(state, 'this');
+            const receiver = /** @type {import('./hamster-scopes.ts').RuntimeObject | undefined} */ (
+                tryGetVariable(state, 'this'));
             const isLocal = hasLocalVariable(state, targetNode.name);
             const fieldOwner = !isLocal && receiver
                 ? findInstanceFieldOwner(state, currentClassName(state), targetNode.name)

@@ -29,14 +29,45 @@ const DIR_SOUTH = 2;
 const DIR_WEST = 3;
 
 const DIR_CHARS = ['^', '>', 'v', '<'];
-const CHAR_TO_DIR = { '^': DIR_NORTH, '>': DIR_EAST, 'v': DIR_SOUTH, '<': DIR_WEST };
+const CHAR_TO_DIR: Record<string, number> = { '^': DIR_NORTH, '>': DIR_EAST, 'v': DIR_SOUTH, '<': DIR_WEST };
 const FLOOR_CHAR = ' ';
 const WALL_CHAR = '#';
 const CORN_CHAR = '*';
 
+/** A hamster as the file stores it; `dir` is 0 north, 1 east, 2 south, 3 west. */
+export interface TerrainHamster {
+    x: number;
+    y: number;
+    dir: number;
+    mouth: number;
+}
+
+export interface ParsedTerrain {
+    width: number;
+    height: number;
+    /** `height x width`, 1 for a wall. */
+    walls: number[][];
+    /** `height x width` grain counts. */
+    corn: number[][];
+    defaultHamster: TerrainHamster;
+    additionalHamsters: (TerrainHamster & { color: number })[];
+    lineEnding: '\r\n' | '\n';
+}
+
+/** What `serializeTerrainFile` writes; the default hamster has `id === -1`. */
+export interface TerrainToSerialize {
+    width: number;
+    height: number;
+    walls: ArrayLike<number | boolean>[];
+    corn: ArrayLike<number>[];
+    hamsters: (TerrainHamster & { id: number })[];
+}
+
 /** A malformed `.ter` file. `line` is the 1-based line the problem was found on. */
 export class TerrainFormatError extends Error {
-    constructor(message, line) {
+    line: number;
+
+    constructor(message: string, line: number) {
         super('Territory error: ' + message + ' (line ' + line + ')');
         this.name = 'TerrainFormatError';
         this.line = line;
@@ -44,7 +75,7 @@ export class TerrainFormatError extends Error {
 }
 
 /** Reads the non-negative integer on 0-based line `index`, or throws naming `what`. */
-function readCount(lines, index, what, isPositive = false) {
+function readCount(lines: string[], index: number, what: string, isPositive = false): number {
     const text = (lines[index] ?? '').trim();
     const value = /^\d+$/.test(text) ? Number(text) : NaN;
     if (Number.isNaN(value) || (isPositive && value < 1)) {
@@ -54,7 +85,7 @@ function readCount(lines, index, what, isPositive = false) {
     return value;
 }
 
-function normalizeDir(dir) {
+function normalizeDir(dir: number): number {
     return ((dir % 4) + 4) % 4;
 }
 
@@ -70,7 +101,7 @@ function normalizeDir(dir) {
  * tile character, or a missing or non-numeric count, where the reference
  * fails with "Territory error." too.
  */
-export function parseTerrainFile(text) {
+export function parseTerrainFile(text: string): ParsedTerrain {
     const source = String(text);
     const lines = source.split(/\r?\n/);
     // The terminator after the last line does not start another line.
@@ -80,8 +111,8 @@ export function parseTerrainFile(text) {
 
     const walls = Array.from({ length: height }, () => new Array(width).fill(0));
     const corn = Array.from({ length: height }, () => new Array(width).fill(0));
-    const cornCells = [];
-    const hamsterCells = [];
+    const cornCells: [number, number][] = [];
+    const hamsterCells: { x: number; y: number; dir: number }[] = [];
 
     for (let row = 0; row < height; row++) {
         const lineIndex = row + 2;
@@ -121,7 +152,7 @@ export function parseTerrainFile(text) {
     if (defaultIndex < 0) defaultIndex = hamsterCells.length - 1;
 
     let defaultHamster = { x: 0, y: 0, dir: DIR_EAST, mouth };
-    const additionalHamsters = [];
+    const additionalHamsters: ParsedTerrain['additionalHamsters'] = [];
     if (defaultIndex >= 0) {
         const def = hamsterCells[defaultIndex];
         defaultHamster = { x: def.x, y: def.y, dir: def.dir, mouth };
@@ -144,10 +175,13 @@ export function parseTerrainFile(text) {
  * and any additional hamsters, each `{x, y, dir, mouth, id}`. Like the
  * reference, a hamster standing on a wall is written as the hamster.
  */
-export function serializeTerrainFile({ width, height, walls, corn, hamsters }, lineEnding = '\n') {
+export function serializeTerrainFile(
+    { width, height, walls, corn, hamsters }: TerrainToSerialize,
+    lineEnding = '\n',
+): string {
     const defaultHamster = hamsters.find(h => h.id === -1) || { x: 0, y: 0, dir: DIR_EAST, mouth: 0 };
-    const lines = [];
-    const cornPositions = [];
+    const lines: string[] = [];
+    const cornPositions: { x: number; y: number }[] = [];
 
     for (let row = 0; row < height; row++) {
         let line = '';
