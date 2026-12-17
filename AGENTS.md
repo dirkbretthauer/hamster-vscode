@@ -34,6 +34,15 @@ programs (`.ham` files) with an integrated simulator webview, terrain editor, an
   - Imports among these `lang/` modules go one way: the runner imports `hamster-exceptions.js`,
     `hamster-concurrency.js`, `hamster-classes.js`, `hamster-collections.js` and
     `hamster-evaluation.js`, and none of them imports the runner
+  - `hamster-scheduler.js` – the cooperative scheduler: thread records and picking, thread life
+    cycle, the simulation clock, deadlock reporting and `step()`. It imports the runner (the
+    runner reaches it only through `programState.scheduler`) and builds its scheduler object from
+    three modules it passes a shared context (current thread, thread creation, clock):
+    `hamster-locks.js` (monitors, `ReentrantLock`, `Condition`, `Semaphore`),
+    `hamster-coordinators.js` (latches, barriers, exchangers, blocking queues, `FutureTask`s and
+    thread pools) and `hamster-timers.js` (`java.util.Timer`). All four share
+    `hamster-parking.js`: thread states, the one `park()` loop every blocked thread waits in, and
+    the errors blocking operations throw
   - `hamster-terrain.js` – pure `.ter` terrain file parser/serializer, shared by the simulator
     webview (`src/webview/simulator/`) and the terrain editor webview (`src/webview/terrainEditor/`)
   - `hamster-char.js` – Java `char` values (interned `{ __kind: 'char', code }` objects, shared

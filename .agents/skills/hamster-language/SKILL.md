@@ -18,6 +18,11 @@ lang/hamster-concurrency.js → thread, monitor, java.util.concurrent and Timer 
 lang/hamster-classes.js → class model lookups (methods, overloads, fields, subtypes, enums); no user code runs here
 lang/hamster-collections.js → equals/hashCode-based collection lookups and for-each elements
 lang/hamster-evaluation.js → debugger evaluation: read-only check, state copy, step budget
+lang/hamster-scheduler.js → cooperative scheduler: threads, life cycle, clock, deadlocks, step()
+lang/hamster-locks.js → monitors, ReentrantLock, Condition, Semaphore (scheduler module)
+lang/hamster-coordinators.js → latches, barriers, exchangers, queues, FutureTasks, pools (scheduler module)
+lang/hamster-timers.js → java.util.Timer workers on the simulation clock (scheduler module)
+lang/hamster-parking.js → thread states, the park() loop, blocking-operation errors
 ```
 
 To make a runtime failure catchable, throw `javaException('SomeException', message)` from
@@ -200,8 +205,15 @@ code from `UnsupportedConstruct`; `npm run conformance` reports such programs se
 ### Concurrency (supported since `specs/003-cooperative-threads`)
 A started hamster is its own cooperatively-scheduled thread, matching the reference where
 `IHamster extends Thread` and every hamster command is a scheduling point.
-- `lang/hamster-scheduler.js` owns threads, monitors, and the simulation clock. Imports flow one
-  way: the scheduler imports the runner; the runner reaches it at runtime via `programState.scheduler`.
+- `lang/hamster-scheduler.js` owns threads, their life cycle, and the simulation clock. Imports flow
+  one way: the scheduler imports the runner; the runner reaches it at runtime via
+  `programState.scheduler`. Its scheduler object spreads in the `operations` of
+  `createLocks`/`createCoordinators`/`createTimers` (`hamster-locks.js`, `hamster-coordinators.js`,
+  `hamster-timers.js`), which get a context from the scheduler instead of importing it, and keep
+  their own records and `reset()`. Every blocked thread waits in `park()` from
+  `hamster-parking.js`; add new blocking operations through it (or `parkWaiter` for coordinator
+  records) rather than another yield loop. Only idle pool workers (`takePoolTask`) keep their own
+  loop, because they ignore interrupts and re-park.
 - Runner state is split: `createProgramState` holds the nine shared fields, `createThreadState`
   adds the five per-thread registers (`scopes`, `frames`, `generator`, `finished`,
   `lastInstruction`). **`scopes[0]` must be the same Map as `programState.globalScope`** or globals
@@ -223,7 +235,7 @@ A started hamster is its own cooperatively-scheduled thread, matching the refere
 - Scheduling is deliberately varied (so unprotected programs can go wrong); tests must assert
   interleaving-independent invariants and inject `random` rather than pin an exact order.
 - Deviations are tabulated in `spec/vscode-port-status.md` (2026-10-06 update).
-- `java.util.Timer` gets one worker thread per timer (`timerWorkerBody` in the scheduler);
+- `java.util.Timer` gets one worker thread per timer (`timerWorkerBody` in `hamster-timers.js`);
   `Timer`/`TimerTask` calls are intercepted by `tryTimerOperation` in `hamster-concurrency.js`. Timer deadlines,
   `new Date()`, `Calendar.getInstance()`, and `System.currentTimeMillis()` all read the scheduler's
   simulation clock (start wall-clock + 100 ms per step), installed in the runtime via
@@ -232,7 +244,7 @@ A started hamster is its own cooperatively-scheduled thread, matching the refere
   implemented in the same scheduler/runtime boundary. Invalid lock ownership throws a catchable
   `IllegalMonitorStateException`; invalid permit counts throw `IllegalArgumentException`.
 - Latches, barriers, exchangers, and blocking queues are scheduler *coordinator* records keyed by
-  the runtime object (`coordinators` map, `parkWaiter`/`wakeWaiter`). `tryConcurrentOperationGen`
+  the runtime object (`coordinators` map in `hamster-coordinators.js`, `parkWaiter`/`wakeWaiter`). `tryConcurrentOperationGen`
   dispatches every java.util.concurrent call through the `CONCURRENT_METHODS` table (simple class
   name → method → `{ arity, *call }`), which also checks the argument count; add a method there. The barrier action runs via `invokeObjectMethodGen(action, 'run')` after
   the last arriver installs the next generation. Interrupts wake coordinator waiters, which then
