@@ -5,7 +5,7 @@
  * No user code runs here.
  */
 import { ASTNodeType } from './hamster-parser.js';
-import { isJavaChar, javaChar, javaCharAt } from './hamster-char.js';
+import { isJavaChar, javaChar, javaCharAt } from './hamster-char.ts';
 import {
     HamsterLanguageException, createExceptionValue, javaArithmeticException,
 } from './hamster-exceptions.js';
