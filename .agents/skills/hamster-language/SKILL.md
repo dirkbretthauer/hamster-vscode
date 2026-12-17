@@ -12,7 +12,13 @@ The language pipeline lives in `lang/` as plain JavaScript (no build step for th
 ```
 lang/hamster-lexer.js   → tokenizes .ham source into a flat token array
 lang/hamster-parser.js  → recursive-descent parser producing an AST
-lang/hamster-runner.js  → generator-based interpreter that walks the AST
+lang/hamster-runner.js  → generator-based interpreter: program/thread state, step API, statements, expressions
+lang/hamster-calls.js → method calls and dispatchLibraryMethodGen (factory: createCalls)
+lang/hamster-construction.js → new, constructors, static initialization (factory: createConstruction)
+lang/hamster-assignment.js → assignment targets for =, compound assignment, ++/-- (factory: createAssignment)
+lang/hamster-values.js → Java value semantics: int arithmetic, casts, equality, defaults, arrays
+lang/hamster-scopes.js → variable, field and callee-name lookup
+lang/hamster-signals.js → RunnerPause, return/break/continue signals, uncaught-error stack
 lang/hamster-exceptions.js → Java exception model the runner imports (values, hierarchy, catch matching)
 lang/hamster-concurrency.js → thread, monitor, java.util.concurrent and Timer operations the runner intercepts
 lang/hamster-classes.js → class model lookups (methods, overloads, fields, subtypes, enums); no user code runs here
@@ -124,6 +130,11 @@ The parser currently only supports `=`. To add compound assignment:
 
 - **Statements** – Add a `case ASTNodeType.XxxStatement:` in `executeStatementGen()`. Follow the generator pattern: use `yield*` to delegate to sub-expressions and `yield` to emit hamster instructions.
 - **Expressions** – Add a `case ASTNodeType.XxxExpression:` in `evalExpressionGen()`.
+- **Calls, construction and assignment** live in `hamster-calls.js`, `hamster-construction.js` and
+  `hamster-assignment.js`. They need the interpreter but must not import the runner, so each
+  exports a factory that the runner calls once at load time with `evalExpressionGen` and
+  `executeStatementGen` (and `initializeClassGen`); a new generator that evaluates code goes into
+  one of them the same way. Leaf helpers go in `hamster-values.js` or `hamster-scopes.js`.
 - **Library methods** – `receiver.m()` and `super.m()` look for a user method first, then both call `dispatchLibraryMethodGen()`, which tries threads, java.util.concurrent, timers, collections, enums, exceptions and `getClass()` before the runtime adapter. Bare calls such as `availablePermits()` in an instance method of a class that extends an undeclared type (`Semaphore`, `ArrayList`, `Thread`, `Hamster`, an exception) reach it too, unless the name is a known built-in like `schreib` or a top-level function of the program. Add library handling there, not in one caller, so the paths cannot drift apart again. Runtime adapter calls go through `callRuntimeWithInputGen()`, which handles terminal input pauses.
 - **Global variables** – `createRunnerState()` iterates `ast.globals[]` and pre-populates the root scope. Currently only literal initializers are evaluated eagerly; complex initializers would need generator-based evaluation.
 - **`for` loops already work** – `parseForStatement()` always desugars into `BlockStatement`/`WhileStatement` nodes (the update goes in `WhileStatement.update`), so the runner's `case ASTNodeType.ForStatement:` handler (which throws) is unreachable dead code, not an active gap.
@@ -197,7 +208,7 @@ code from `UnsupportedConstruct`; `npm run conformance` reports such programs se
   (`java.util.concurrent.*`, …) still fail with a message naming the class. Note
   `Thread`'s *own* members are supported (see below); it is the library classes around it that are not.
 - for-each iterates arrays, lists, queues, and sets; maps fail with a message naming the type
-- Array and string indexing checks bounds through `checkIndexBounds` in the runner. Array reads
+- Array and string indexing checks bounds through `checkIndexBounds` in `hamster-values.js`. Array reads
   and assignment references share that check, including compound assignments and prefix/postfix
   updates. Bounds failures are catchable Java exceptions with source locations.
 - Non-constant global initializers (e.g. `int[] a = new int[3];` at top level) keep the type's default value

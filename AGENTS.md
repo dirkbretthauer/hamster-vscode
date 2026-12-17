@@ -14,7 +14,18 @@ programs (`.ham` files) with an integrated simulator webview, terrain editor, an
     normal `parseProgram` for imperative Band-1 programs, and `parseCompatibilityProgram` for
     "flattened" OO programs)
   - `hamster-runner.js` – generator-based (`function*`) interpreter that walks the AST and yields
-    `{ kind: 'instruction', ... }` / `{ kind: 'needsInput', ... }` steps for the UI
+    `{ kind: 'instruction', ... }` / `{ kind: 'needsInput', ... }` steps for the UI. It keeps
+    program and thread state, the public step API, and statement and expression evaluation
+  - `hamster-calls.js`, `hamster-construction.js`, `hamster-assignment.js` – the interpreter parts
+    that evaluate code themselves: method calls and the one library dispatch path
+    (`dispatchLibraryMethodGen`); `new`, constructors and static initialization; assignment
+    targets. Each exports a factory (`createCalls`, …) the runner calls once with its
+    `evalExpressionGen`/`executeStatementGen`, so they do not import the runner
+  - `hamster-values.js` – Java value semantics: `int` arithmetic, casts, equality, defaults,
+    declared-type conversion, array creation and index bounds
+  - `hamster-scopes.js` – variable, field and callee-name lookup
+  - `hamster-signals.js` – `RunnerPause`, the return/break/continue signals and the recorded Java
+    stack of an uncaught error
   - `hamster-exceptions.js` – the Java exception model used by the runner: exception values and
     their methods, the built-in exception hierarchy `catch` matches against, `javaException(type,
     message)` for throwing catchable exceptions, and `normalizeBuiltinFailure`, which turns runtime
@@ -24,16 +35,15 @@ programs (`.ham` files) with an integrated simulator webview, terrain editor, an
     java.util.concurrent calls dispatch through its `CONCURRENT_METHODS` table
   - `hamster-classes.js` – the class model's lookups: `main` selection, method lookup and overload
     choice by argument count, field owners, subtype checks, class literals and enum constants.
-    Running constructors and static initializers stays in the runner
+    Running constructors and static initializers is in `hamster-construction.js`
   - `hamster-collections.js` – collection lookups Java decides with user `equals`/`hashCode`
     (`contains`, `indexOf`, `Set.add`, `Map.get/put/remove`, …) and for-each elements; the runner
     passes its `invokeInstanceMethodGen` in the lookup context to run those methods
   - `hamster-evaluation.js` – debugger evaluation support: the read-only check, the copy of the
     state an evaluation runs against, and its step budget (`evaluateExpression` itself stays in
     the runner)
-  - Imports among these `lang/` modules go one way: the runner imports `hamster-exceptions.js`,
-    `hamster-concurrency.js`, `hamster-classes.js`, `hamster-collections.js` and
-    `hamster-evaluation.js`, and none of them imports the runner
+  - Imports among these `lang/` modules go one way: the runner imports the modules above, and
+    none of them imports the runner
   - `hamster-scheduler.js` – the cooperative scheduler: thread records and picking, thread life
     cycle, the simulation clock, deadlock reporting and `step()`. It imports the runner (the
     runner reaches it only through `programState.scheduler`) and builds its scheduler object from
