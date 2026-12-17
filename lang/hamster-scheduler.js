@@ -401,6 +401,24 @@ export function createScheduler(programState, options = {}) {
     }
 
     /**
+     * Yields until `isParked()` turns false. With `onInterrupt`, the wait is
+     * interruptible: a set flag is cleared, `onInterrupt` unlinks the thread,
+     * and `operation` throws InterruptedException.
+     */
+    function* park(thread, isParked, operation, onInterrupt) {
+        while (isParked()) {
+            if (onInterrupt && thread.interrupted) {
+                thread.interrupted = false;
+                onInterrupt();
+                thread.blockedOn = null;
+                thread.status = ThreadStatus.RUNNABLE;
+                throw interruptedError(operation);
+            }
+            yield BLOCKED_YIELD;
+        }
+    }
+
+    /**
      * Parks the waiter's thread on `record` until another thread marks the
      * waiter done. An interrupt first unlinks it via `cancel`, then throws.
      */
@@ -408,16 +426,7 @@ export function createScheduler(programState, options = {}) {
         const thread = waiter.thread;
         thread.status = ThreadStatus.WAITING;
         thread.blockedOn = record;
-        while (!waiter.done) {
-            if (thread.interrupted) {
-                thread.interrupted = false;
-                cancel();
-                thread.blockedOn = null;
-                thread.status = ThreadStatus.RUNNABLE;
-                throw interruptedError(operation);
-            }
-            yield BLOCKED_YIELD;
-        }
+        yield* park(thread, () => !waiter.done, operation, cancel);
     }
 
     /** Java's interruptible blocking calls throw at once when the flag is already set. */
@@ -699,9 +708,7 @@ export function createScheduler(programState, options = {}) {
         thread.status = ThreadStatus.TIMED_WAITING;
         thread.blockedOn = null;
         thread.wakeAtStep = wakeAtStep;
-        while (thread.status === ThreadStatus.TIMED_WAITING) {
-            yield BLOCKED_YIELD;
-        }
+        yield* park(thread, () => thread.status === ThreadStatus.TIMED_WAITING);
     }
 
     /** Cancelled tasks stay queued until they fall due or are purged, as in Java's TimerThread. */
@@ -1050,15 +1057,8 @@ export function createScheduler(programState, options = {}) {
             thread.status = ThreadStatus.TIMED_WAITING;
             thread.blockedOn = null;
             thread.wakeAtStep = stepCount + steps;
-            while (thread.status === ThreadStatus.TIMED_WAITING) {
-                if (thread.interrupted) {
-                    thread.interrupted = false;
-                    thread.wakeAtStep = null;
-                    thread.status = ThreadStatus.RUNNABLE;
-                    throw interruptedError('sleep');
-                }
-                yield BLOCKED_YIELD;
-            }
+            yield* park(thread, () => thread.status === ThreadStatus.TIMED_WAITING, 'sleep',
+                () => { thread.wakeAtStep = null; });
             if (thread.interrupted) {
                 thread.interrupted = false;
                 throw interruptedError('sleep');
@@ -1072,16 +1072,8 @@ export function createScheduler(programState, options = {}) {
             thread.status = ThreadStatus.JOINING;
             thread.blockedOn = target;
             thread.wakeAtStep = milliseconds ? stepCount + durationToSteps(milliseconds) : null;
-            while (thread.status === ThreadStatus.JOINING) {
-                if (thread.interrupted) {
-                    thread.interrupted = false;
-                    thread.blockedOn = null;
-                    thread.wakeAtStep = null;
-                    thread.status = ThreadStatus.RUNNABLE;
-                    throw interruptedError('join');
-                }
-                yield BLOCKED_YIELD;
-            }
+            yield* park(thread, () => thread.status === ThreadStatus.JOINING, 'join',
+                () => { thread.wakeAtStep = null; });
             if (thread.interrupted) {
                 thread.interrupted = false;
                 throw interruptedError('join');
@@ -1166,9 +1158,7 @@ export function createScheduler(programState, options = {}) {
             thread.status = ThreadStatus.BLOCKED;
             thread.blockedOn = monitor;
             monitor.entryQueue.push(thread);
-            while (thread.status === ThreadStatus.BLOCKED) {
-                yield BLOCKED_YIELD;
-            }
+            yield* park(thread, () => thread.status === ThreadStatus.BLOCKED);
             // `admitNextOwner` already handed the monitor to this thread.
         },
 
@@ -1202,19 +1192,14 @@ export function createScheduler(programState, options = {}) {
                 thread.wakeAtStep = stepCount + durationToSteps(milliseconds);
             }
 
-            while (thread.status === ThreadStatus.WAITING || thread.status === ThreadStatus.TIMED_WAITING) {
-                // Interrupted before waiting; an interrupt during the wait requeues the thread itself.
-                if (thread.interrupted) {
-                    requeueMonitorWaiter(thread);
-                    break;
-                }
-                yield BLOCKED_YIELD;
-            }
+            const isWaiting = () =>
+                thread.status === ThreadStatus.WAITING || thread.status === ThreadStatus.TIMED_WAITING;
+            yield* park(thread, () => isWaiting() && !thread.interrupted);
+            // Interrupted before waiting; an interrupt during the wait requeues the thread itself.
+            if (isWaiting()) requeueMonitorWaiter(thread);
 
             // Signalled, timed out or interrupted: re-acquire before continuing (FR-022).
-            while (thread.status === ThreadStatus.BLOCKED) {
-                yield BLOCKED_YIELD;
-            }
+            yield* park(thread, () => thread.status === ThreadStatus.BLOCKED);
             thread.blockedOn = null;
             if (thread.interrupted) {
                 thread.interrupted = false;
@@ -1257,18 +1242,11 @@ export function createScheduler(programState, options = {}) {
             record.waiters.push(waiter);
             thread.status = ThreadStatus.BLOCKED;
             thread.blockedOn = record;
-            while (!waiter.granted) {
-                if (interruptible && thread.interrupted) {
-                    const index = record.waiters.indexOf(waiter);
-                    if (index >= 0) record.waiters.splice(index, 1);
-                    thread.interrupted = false;
-                    thread.blockedOn = null;
-                    thread.status = ThreadStatus.RUNNABLE;
-                    grantSemaphoreWaiters(record);
-                    throw interruptedError('Semaphore.acquire');
-                }
-                yield BLOCKED_YIELD;
-            }
+            yield* park(thread, () => !waiter.granted, 'Semaphore.acquire', interruptible ? () => {
+                const index = record.waiters.indexOf(waiter);
+                if (index >= 0) record.waiters.splice(index, 1);
+                grantSemaphoreWaiters(record);
+            } : undefined);
         },
 
         semaphoreRelease(semaphore, permits = 1) {
@@ -1300,9 +1278,7 @@ export function createScheduler(programState, options = {}) {
             thread.status = ThreadStatus.BLOCKED;
             thread.blockedOn = record;
             record.entryQueue.push(thread);
-            while (thread.status === ThreadStatus.BLOCKED) {
-                yield BLOCKED_YIELD;
-            }
+            yield* park(thread, () => thread.status === ThreadStatus.BLOCKED);
         },
 
         tryLock(lock) {
@@ -1371,9 +1347,8 @@ export function createScheduler(programState, options = {}) {
             thread.status = ThreadStatus.WAITING;
             thread.blockedOn = conditionRecord;
             admitNextLockOwner(lock);
-            while (thread.status === ThreadStatus.WAITING || thread.status === ThreadStatus.BLOCKED) {
-                yield BLOCKED_YIELD;
-            }
+            yield* park(thread, () =>
+                thread.status === ThreadStatus.WAITING || thread.status === ThreadStatus.BLOCKED);
             thread.blockedOn = null;
             if (thread.interrupted) {
                 thread.interrupted = false;
