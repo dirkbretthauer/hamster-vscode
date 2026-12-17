@@ -22,6 +22,11 @@ programs (`.ham` files) with an integrated simulator webview, terrain editor, an
   - `hamster-concurrency.js` – thread, monitor, `java.util.concurrent` and `Timer` operations the
     runner intercepts before the runtime adapter, because they block by yielding to the scheduler;
     java.util.concurrent calls dispatch through its `CONCURRENT_METHODS` table
+  - `hamster-classes.js` – the class model's lookups: `main` selection, method lookup and overload
+    choice by argument count, field owners, subtype checks, class literals and enum constants.
+    Running constructors and static initializers stays in the runner. Imports among `lang/`
+    modules go one way: the runner imports `hamster-exceptions.js`, `hamster-concurrency.js` and
+    `hamster-classes.js`, and none of them imports the runner
   - `hamster-terrain.js` – pure `.ter` terrain file parser/serializer, shared by the simulator
     webview (`src/webview/simulator/`) and the terrain editor webview (`src/webview/terrainEditor/`)
   - `hamster-char.js` – Java `char` values (interned `{ __kind: 'char', code }` objects, shared

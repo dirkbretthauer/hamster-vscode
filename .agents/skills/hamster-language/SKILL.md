@@ -15,6 +15,7 @@ lang/hamster-parser.js  → recursive-descent parser producing an AST
 lang/hamster-runner.js  → generator-based interpreter that walks the AST
 lang/hamster-exceptions.js → Java exception model the runner imports (values, hierarchy, catch matching)
 lang/hamster-concurrency.js → thread, monitor, java.util.concurrent and Timer operations the runner intercepts
+lang/hamster-classes.js → class model lookups (methods, overloads, fields, subtypes, enums); no user code runs here
 ```
 
 To make a runtime failure catchable, throw `javaException('SomeException', message)` from
@@ -204,8 +205,8 @@ A started hamster is its own cooperatively-scheduled thread, matching the refere
 - Thread and monitor operations are intercepted before the runtime adapter by
   `lang/hamster-concurrency.js` (`tryThreadOperationGen` / `tryThreadStaticGen`), which the runner
   calls, because they must block, which means yielding — the adapter is synchronous and cannot.
-  That module imports `findMethod` and `invokeObjectMethodGen` back from the runner; keep both
-  modules free of top-level code that uses the other's bindings, or the import cycle breaks.
+  That module must not import the runner: it calls user `run()`/`call()` methods through
+  `state.invokeObjectMethodGen`, which the runner puts on the program state.
 - `Semaphore.acquire/acquireUninterruptibly/release`, `ReentrantLock.lock/unlock/tryLock`, and
   `Condition.await/signal/signalAll` are also intercepted there and cooperatively block in
   the scheduler. A

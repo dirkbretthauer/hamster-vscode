@@ -3,9 +3,9 @@
  * library objects. They run in the runner, not the synchronous runtime adapter,
  * because they must block, which means yielding to the scheduler.
  *
- * The runner imports these adapters, and they call back into the runner to
- * look up and run user methods such as `run()` and `call()`. The cycle is safe
- * because neither module uses the other's bindings while it is being loaded.
+ * The runner imports this module, never the other way round. User methods such
+ * as `run()` and `call()` run through `state.invokeObjectMethodGen`, which the
+ * runner puts on the program state.
  */
 import {
     HamsterLanguageException,
@@ -14,7 +14,6 @@ import {
     normalizeBuiltinFailure,
 } from './hamster-exceptions.js';
 import { findMethod } from './hamster-classes.js';
-import { invokeObjectMethodGen } from './hamster-runner.js';
 
 /** Returned by `tryThreadOperationGen` when the call is not a thread/monitor operation. */
 export const THREAD_OPERATION_NOT_HANDLED = Symbol('threadOperationNotHandled');
@@ -292,7 +291,7 @@ const CONCURRENT_METHODS = new Map([
             *call(barrier, args, { scheduler, state }) {
                 const action = barrier.barrierAction;
                 const runBarrierAction = action
-                    ? () => invokeObjectMethodGen(action, 'run', [], state)
+                    ? () => state.invokeObjectMethodGen(action, 'run', [], state)
                     : null;
                 return yield* scheduler.barrierAwait(barrier, runBarrierAction);
             },
@@ -411,7 +410,7 @@ function requireQueueHead(head, className) {
 function* runRunnableGen(target, state) {
     if (target === null || target === undefined) return undefined;
     if (isConcurrentLibraryInstance(target, 'FutureTask')) return yield* runFutureTaskGen(target, state);
-    return yield* invokeObjectMethodGen(target, 'run', [], state);
+    return yield* state.invokeObjectMethodGen(target, 'run', [], state);
 }
 
 /**
@@ -425,9 +424,9 @@ function* runFutureTaskGen(future, state) {
     let outcome;
     try {
         if (future.usesCall) {
-            outcome = { value: yield* invokeObjectMethodGen(future.task, 'call', [], state) };
+            outcome = { value: yield* state.invokeObjectMethodGen(future.task, 'call', [], state) };
         } else {
-            yield* invokeObjectMethodGen(future.task, 'run', [], state);
+            yield* state.invokeObjectMethodGen(future.task, 'run', [], state);
             outcome = { value: future.result };
         }
     } catch (error) {
