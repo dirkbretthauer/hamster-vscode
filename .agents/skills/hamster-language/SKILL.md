@@ -14,6 +14,7 @@ lang/hamster-lexer.js   → tokenizes .ham source into a flat token array
 lang/hamster-parser.js  → recursive-descent parser producing an AST
 lang/hamster-runner.js  → generator-based interpreter that walks the AST
 lang/hamster-exceptions.js → Java exception model the runner imports (values, hierarchy, catch matching)
+lang/hamster-concurrency.js → thread, monitor, java.util.concurrent and Timer operations the runner intercepts
 ```
 
 To make a runtime failure catchable, throw `javaException('SomeException', message)` from
@@ -200,11 +201,13 @@ A started hamster is its own cooperatively-scheduled thread, matching the refere
   adds the five per-thread registers (`scopes`, `frames`, `generator`, `finished`,
   `lastInstruction`). **`scopes[0]` must be the same Map as `programState.globalScope`** or globals
   fork silently. `createRunnerState` stays as the backward-compatible wrapper.
-- Thread and monitor operations are intercepted *in the runner* (`tryThreadOperationGen` /
-  `tryThreadStaticGen`) before reaching the runtime adapter, because they must block, which means
-  yielding — the adapter is synchronous and cannot.
+- Thread and monitor operations are intercepted before the runtime adapter by
+  `lang/hamster-concurrency.js` (`tryThreadOperationGen` / `tryThreadStaticGen`), which the runner
+  calls, because they must block, which means yielding — the adapter is synchronous and cannot.
+  That module imports `findMethod` and `invokeObjectMethodGen` back from the runner; keep both
+  modules free of top-level code that uses the other's bindings, or the import cycle breaks.
 - `Semaphore.acquire/acquireUninterruptibly/release`, `ReentrantLock.lock/unlock/tryLock`, and
-  `Condition.await/signal/signalAll` are also intercepted by the runner and cooperatively block in
+  `Condition.await/signal/signalAll` are also intercepted there and cooperatively block in
   the scheduler. A
   condition wait releases the full re-entrant lock depth and reacquires it before returning.
   `AtomicBoolean` (`get`, `set`, `compareAndSet`, `getAndSet`) is synchronous and atomic with
@@ -216,7 +219,7 @@ A started hamster is its own cooperatively-scheduled thread, matching the refere
   interleaving-independent invariants and inject `random` rather than pin an exact order.
 - Deviations are tabulated in `spec/vscode-port-status.md` (2026-10-06 update).
 - `java.util.Timer` gets one worker thread per timer (`timerWorkerBody` in the scheduler);
-  `Timer`/`TimerTask` calls are intercepted by `tryTimerOperation` in the runner. Timer deadlines,
+  `Timer`/`TimerTask` calls are intercepted by `tryTimerOperation` in `hamster-concurrency.js`. Timer deadlines,
   `new Date()`, `Calendar.getInstance()`, and `System.currentTimeMillis()` all read the scheduler's
   simulation clock (start wall-clock + 100 ms per step), installed in the runtime via
   `runtime.setClock` on every `createRunnerState`. Tests inject `now` for determinism.
@@ -224,13 +227,12 @@ A started hamster is its own cooperatively-scheduled thread, matching the refere
   implemented in the same scheduler/runtime boundary. Invalid lock ownership throws a catchable
   `IllegalMonitorStateException`; invalid permit counts throw `IllegalArgumentException`.
 - Latches, barriers, exchangers, and blocking queues are scheduler *coordinator* records keyed by
-  the runtime object (`coordinators` map, `parkWaiter`/`wakeWaiter`); the runner dispatches them in
-  `tryConcurrentOperationGen` (`callCountDownLatchGen`, `callCyclicBarrierGen`,
-  `callBlockingQueueGen`). The barrier action runs via `invokeObjectMethodGen(action, 'run')` after
+  the runtime object (`coordinators` map, `parkWaiter`/`wakeWaiter`). `tryConcurrentOperationGen`
+  dispatches every java.util.concurrent call through the `CONCURRENT_METHODS` table (simple class
+  name → method → `{ arity, *call }`), which also checks the argument count; add a method there. The barrier action runs via `invokeObjectMethodGen(action, 'run')` after
   the last arriver installs the next generation. Interrupts wake coordinator waiters, which then
   throw `InterruptedException`; terminating a barrier waiter breaks the barrier.
-- `FutureTask`s and executors are coordinator records too (`callFutureTaskGen`,
-  `callExecutorServiceGen`). `runRunnableGen` runs any `Runnable` target, a FutureTask included,
+- `FutureTask`s and executors are coordinator records too, with `CONCURRENT_METHODS` entries. `runRunnableGen` runs any `Runnable` target, a FutureTask included,
   for `new Thread(target)` (started through `scheduler.spawnNative`) and for pool threads
   (`poolWorkerBody`). Idle pool threads are daemons, so a program without `shutdown()` can finish.
 
