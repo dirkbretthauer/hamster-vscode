@@ -992,6 +992,29 @@ test('null monitors, null for-each, Enum.valueOf and runaway recursion throw cat
     assert.deepEqual(run.output, ['monitor', 'loop', 'No enum constant Farbe.BLAU', 'overflow', 'error', '0']);
 });
 
+test('super calls reach the same library methods as receiver calls', async () => {
+    const run = await runSimulation({
+        program: `import java.util.concurrent.*;
+        import java.util.concurrent.locks.*;
+        class Base { int unused; }
+        class Box extends Base { String name() { return "" + super.getClass(); } }
+        class Gate extends Semaphore {
+            Gate() { super(1); }
+            void enter() { super.acquire(); schreib("permits " + this.availablePermits()); }
+        }
+        class MyLock extends ReentrantLock {
+            void grab() { super.lock(); schreib("held " + this.getHoldCount()); super.unlock(); }
+        }
+        void main() {
+            schreib(new Box().name());
+            new Gate().enter();
+            new MyLock().grab();
+        }`,
+    });
+    assert.deepEqual(run.errors, []);
+    assert.deepEqual(run.output, ['class Box', 'permits 0', 'held 1']);
+});
+
 test('String methods and String.valueOf follow Java, including out-of-range substrings', async () => {
     const run = await runSimulation({
         program: `void main() {
