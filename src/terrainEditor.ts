@@ -1,11 +1,15 @@
 import * as vscode from 'vscode';
 import { getNonce, getWebviewLangScriptUri, getWebviewTerrainEditorScriptUri } from './utils';
-import { HostToTerrainEditorMessage, isTerrainEditorToHostMessage } from './webviewProtocol';
+import { type HostToTerrainEditorMessage, isTerrainEditorToHostMessage } from './webviewProtocol';
 
 export class TerrainEditorProvider implements vscode.CustomTextEditorProvider {
     public static readonly viewType = 'hamster.terrainEditor';
 
-    constructor(private readonly context: vscode.ExtensionContext) {}
+    private readonly context: vscode.ExtensionContext;
+
+    constructor(context: vscode.ExtensionContext) {
+        this.context = context;
+    }
 
     public async resolveCustomTextEditor(
         document: vscode.TextDocument,

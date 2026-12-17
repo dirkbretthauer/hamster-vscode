@@ -8,6 +8,25 @@
 
 const path = require('path');
 
+/**
+ * `.ts` sources import each other with the `.ts` extension, which Node's type
+ * stripping requires. `rewriteRelativeImportExtensions` (tsconfig.json) turns
+ * those into `.js` when ts-loader emits, and `extensionAlias` resolves the
+ * `.js` back to the `.ts` file. Plain `.js` modules keep resolving as before.
+ * @type {import('webpack').ResolveOptions}
+ */
+const resolveTypeScript = {
+	extensions: ['.ts', '.js'],
+	extensionAlias: { '.js': ['.ts', '.js'] }
+};
+
+/** @type {import('webpack').RuleSetRule} */
+const typeScriptRule = {
+	test: /\.ts$/,
+	exclude: /node_modules/,
+	use: [{ loader: 'ts-loader' }]
+};
+
 /**@type {import('webpack').Configuration}*/
 const webExtensionConfig = {
 	mode: 'none',
@@ -21,26 +40,14 @@ const webExtensionConfig = {
 	externals: {
 		vscode: 'commonjs vscode'
 	},
-	resolve: {
-		extensions: ['.ts', '.js']
-	},
+	resolve: resolveTypeScript,
 	module: {
 		parser: {
 			javascript: {
 				exportsPresence: 'error'
 			}
 		},
-		rules: [
-			{
-				test: /\.ts$/,
-				exclude: /node_modules/,
-				use: [
-					{
-						loader: 'ts-loader'
-					}
-				]
-			}
-		]
+		rules: [typeScriptRule]
 	},
 	devtool: 'nosources-source-map'
 };
@@ -69,8 +76,9 @@ const webviewLangConfig = {
 		path: path.resolve(__dirname, 'dist', 'webview'),
 		filename: 'hamster-lang.js'
 	},
-	resolve: {
-		extensions: ['.js']
+	resolve: resolveTypeScript,
+	module: {
+		rules: [typeScriptRule]
 	},
 	devtool: 'nosources-source-map'
 };
@@ -90,8 +98,9 @@ const webviewSimulatorConfig = {
 		path: path.resolve(__dirname, 'dist', 'webview'),
 		filename: 'hamster-simulator.js'
 	},
-	resolve: {
-		extensions: ['.js']
+	resolve: resolveTypeScript,
+	module: {
+		rules: [typeScriptRule]
 	},
 	devtool: 'nosources-source-map'
 };
@@ -111,8 +120,9 @@ const webviewTerrainEditorConfig = {
 		path: path.resolve(__dirname, 'dist', 'webview'),
 		filename: 'hamster-terrain-editor.js'
 	},
-	resolve: {
-		extensions: ['.js']
+	resolve: resolveTypeScript,
+	module: {
+		rules: [typeScriptRule]
 	},
 	devtool: 'nosources-source-map'
 };

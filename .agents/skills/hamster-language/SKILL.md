@@ -7,7 +7,7 @@ description: "Guides lexer, parser, runner, and syntax-highlighting changes for 
 
 ## Architecture Overview
 
-The language pipeline lives in `lang/` as plain JavaScript (no build step for these files):
+The language pipeline lives in `lang/` as JavaScript and TypeScript ES modules with no build step of their own (see AGENTS.md for the TypeScript rules: erasable syntax only, imports with their `.ts` extension):
 
 ```
 lang/hamster-lexer.js   → tokenizes .ham source into a flat token array
