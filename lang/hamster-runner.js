@@ -23,6 +23,7 @@ import {
 import {
     acceptsArgumentCount,
     bindArguments,
+    classHasLibraryBase,
     classHasNativeHamsterBase,
     classLiteralFor,
     createEnumConstants,
@@ -978,12 +979,18 @@ function* evalCallExpressionGen(node, state, callDepth) {
                 receiver, calleeName, args, state, callDepth, activeClass, node.loc
             );
         }
+        // An inherited library method, such as `availablePermits()` in a Semaphore subclass.
+        // Built-in functions like `schreib` and the program's own top-level functions keep their meaning.
+        if (receiver && !isKnownBuiltinName(calleeName) && !hasTopLevelFunction(state, calleeName) &&
+            classHasLibraryBase(state, activeClass)) {
+            return yield* invokeInstanceMethodGen(
+                receiver, calleeName, args, state, callDepth, activeClass, node.loc
+            );
+        }
     }
 
     // User-defined function takes priority
-    const candidates = (state.functions.get(calleeName) || []).filter(
-        candidate => candidate.body && !candidate.owner
-    );
+    const candidates = topLevelFunctions(state, calleeName);
     const fn = selectByArity(candidates, args.length);
     if (fn) {
         // Stop on the call site so the debugger highlights the
@@ -1008,6 +1015,14 @@ function* evalCallExpressionGen(node, state, callDepth) {
     }
 
     return yield* callRuntimeWithInputGen(() => state.runtime.callBuiltin(calleeName, args, state.functions));
+}
+
+function topLevelFunctions(state, name) {
+    return (state.functions.get(name) || []).filter(candidate => candidate.body && !candidate.owner);
+}
+
+function hasTopLevelFunction(state, name) {
+    return topLevelFunctions(state, name).length > 0;
 }
 
 /**

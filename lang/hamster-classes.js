@@ -142,6 +142,23 @@ export function findInstanceFieldOwner(state, className, fieldName) {
     return null;
 }
 
+/**
+ * Whether the class inherits from a type the program does not declare, such as
+ * `Semaphore`, `ArrayList`, `Thread`, `Hamster` or an exception, so it may have
+ * methods no user class declares.
+ */
+export function classHasLibraryBase(state, className) {
+    let current = className;
+    const visited = new Set();
+    while (current && !visited.has(current)) {
+        visited.add(current);
+        const superClass = state.classes.get(current)?.superClass;
+        if (superClass && superClass !== 'Object' && !state.classes.has(superClass)) return true;
+        current = superClass;
+    }
+    return false;
+}
+
 export function classHasNativeHamsterBase(state, className) {
     let current = className;
     const visited = new Set();

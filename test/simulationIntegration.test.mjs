@@ -1015,6 +1015,38 @@ test('super calls reach the same library methods as receiver calls', async () =>
     assert.deepEqual(run.output, ['class Box', 'permits 0', 'held 1']);
 });
 
+test('bare calls in a library subclass reach inherited methods; built-ins and top-level functions keep their meaning', async () => {
+    const run = await runSimulation({
+        program: `import java.util.*;
+        import java.util.concurrent.*;
+        int size() { return 99; }
+        class Gate extends Semaphore {
+            Gate() { super(2); }
+            void enter() { acquire(); schreib("permits " + availablePermits()); }
+        }
+        class Bag extends ArrayList<Integer> {
+            void fill() { add(3); schreib("has " + contains(3) + " size " + size()); }
+        }
+        class MyEx extends RuntimeException {
+            MyEx(String m) { super(m); }
+            String twice() { return getMessage() + getMessage(); }
+        }
+        class Runner extends Hamster {
+            Runner() { super(0, 0, 1, 0); }
+            public void run() { schreib("ran"); }
+            void go() { start(); join(); schreib("joined " + isAlive()); }
+        }
+        void main() {
+            new Gate().enter();
+            new Bag().fill();
+            schreib(new MyEx("ab").twice());
+            new Runner().go();
+        }`,
+    });
+    assert.deepEqual(run.errors, []);
+    assert.deepEqual(run.output, ['permits 1', 'has true size 99', 'abab', 'ran', 'joined false']);
+});
+
 test('String methods and String.valueOf follow Java, including out-of-range substrings', async () => {
     const run = await runSimulation({
         program: `void main() {
