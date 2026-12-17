@@ -7,7 +7,7 @@ description: "Guides lexer, parser, runner, and syntax-highlighting changes for 
 
 ## Architecture Overview
 
-The language pipeline lives in `lang/` as plain JavaScript (no build step for these files):
+The language pipeline lives in `lang/` as JavaScript and TypeScript ES modules with no build step of their own (see AGENTS.md for the TypeScript rules: erasable syntax only, imports with their `.ts` extension):
 
 ```
 lang/hamster-lexer.js   → tokenizes .ham source into a flat token array
@@ -169,7 +169,7 @@ These features exist in the spec but are **not yet implemented**. Use this as a 
   first: the runner decides `int` arithmetic from the operand values, see `javaArithmetic`); `long`
   literals (`0L`) are accepted but are plain JavaScript numbers (no 64-bit semantics)
 - `char` literals are supported: a char is an interned `{ __kind: 'char', code }` value from
-  `lang/hamster-char.js` (shared across bundles via a `globalThis` registry so `===` holds), numeric
+  `lang/hamster-char.ts` (shared across bundles via a `globalThis` registry so `===` holds), numeric
   in arithmetic/comparison but printed as a character. `char` is not a keyword, so `(char) -1` does
   not parse as a cast.
 

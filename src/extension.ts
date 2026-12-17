@@ -1,5 +1,5 @@
 import * as vscode from 'vscode';
-import { HamsterPanel, HamsterPanelOptions, stepHighlightDecorationType } from './hamsterPanel';
+import { HamsterPanel, type HamsterPanelOptions, stepHighlightDecorationType } from './hamsterPanel';
 import { HamsterDiagnostics } from './diagnostics';
 import { TerrainEditorProvider } from './terrainEditor';
 import { HamsterDebugSession, HamsterDebugConfigurationProvider } from './hamsterDebugSession';

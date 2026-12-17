@@ -1,14 +1,14 @@
 import * as vscode from 'vscode';
 import { buildSimulatorHtml } from './simulatorHtml';
-import { HamsterDiagnostics } from './diagnostics';
+import type { HamsterDiagnostics } from './diagnostics';
 import { getNonce, getWebviewLangScriptUri, getWebviewSimulatorScriptUri } from './utils';
 import { resolveTerrain } from './terrainResolver';
 import { resolveHamsterClassSources } from './hamsterClassResolver';
 import {
-    DebugHostToPanelMessage,
-    DebugPanelToHostMessage,
-    HostToPanelMessage,
-    SimulatorCommand,
+    type DebugHostToPanelMessage,
+    type DebugPanelToHostMessage,
+    type HostToPanelMessage,
+    type SimulatorCommand,
     isDebugMessage,
     isPanelToHostMessage,
 } from './webviewProtocol';
@@ -37,12 +37,20 @@ export class HamsterPanel {
     private _loadedTerrainKey: string | undefined;
     /** Editors that currently carry the step highlight decoration, so it can be cleared from all of them. */
     private _decoratedEditors = new Set<vscode.TextEditor>();
+    private context: vscode.ExtensionContext;
+    private diagnostics: HamsterDiagnostics;
+    private panel: vscode.WebviewPanel;
+    private options: HamsterPanelOptions;
     private constructor(
-        private context: vscode.ExtensionContext,
-        private diagnostics: HamsterDiagnostics,
-        private panel: vscode.WebviewPanel,
-        private options: HamsterPanelOptions = {},
+        context: vscode.ExtensionContext,
+        diagnostics: HamsterDiagnostics,
+        panel: vscode.WebviewPanel,
+        options: HamsterPanelOptions = {},
     ) {
+        this.context = context;
+        this.diagnostics = diagnostics;
+        this.panel = panel;
+        this.options = options;
         this._programUri = options.initialProgramUri;
         if (options.initialProgramUri) {
             this._loadedTerrainKey = terrainKey(options.initialProgramUri, options.initialTerrain);

@@ -4,10 +4,10 @@ import {
     findExecutableLineAtOrAfter,
     parseProgram,
 } from '../lang/hamster-parser.js';
-import { HamsterPanel } from './hamsterPanel';
+import type { HamsterPanel } from './hamsterPanel';
 import { resolveTerrain } from './terrainResolver';
 import { resolveHamsterClassSources } from './hamsterClassResolver';
-import { DebugHostToPanelMessage, DebugPanelToHostMessage, DebugThreadInfo } from './webviewProtocol';
+import type { DebugHostToPanelMessage, DebugPanelToHostMessage, DebugThreadInfo } from './webviewProtocol';
 
 /** The DAP thread a request targets; thread 1 (main) when the client omits it. */
 function threadIdOf(request: { arguments?: { threadId?: number } }): number {
@@ -59,7 +59,11 @@ export class HamsterDebugSession implements vscode.DebugAdapter {
     private _programPath: string | undefined;
     private _programSource: string | undefined;
 
-    constructor(private readonly deps: DebugSessionDeps) {}
+    private readonly deps: DebugSessionDeps;
+
+    constructor(deps: DebugSessionDeps) {
+        this.deps = deps;
+    }
 
     // ── vscode.DebugAdapter ─────────────────────────────────────────────────
     handleMessage(message: vscode.DebugProtocolMessage): void {

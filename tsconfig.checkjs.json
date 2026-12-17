@@ -5,8 +5,7 @@
     "checkJs": true,
     "noEmit": true,
     "rootDir": ".",
-    "strict": false,
-    "lib": ["ES2022", "DOM"]
+    "strict": false
   },
   "include": ["lang/**/*.js", "lang/**/*.d.ts", "src/webview/**/*.js", "src/webview/**/*.d.ts"],
   "exclude": ["node_modules", "dist"]

@@ -5,9 +5,9 @@
  * `System.out`/`System.err`, and `Scanner(System.in)` on the terminal input.
  *
  * Numbers carry no static type: Math functions return plain numbers, so
- * `Math.sqrt(16)` prints as `4`, not `4.0`. A `char` is a `lang/hamster-char.js` value.
+ * `Math.sqrt(16)` prints as `4`, not `4.0`. A `char` is a `lang/hamster-char.ts` value.
  */
-import { isJavaChar, javaChar, javaCharAt } from '../../../lang/hamster-char.js';
+import { isJavaChar, javaChar, javaCharAt } from '../../../lang/hamster-char.ts';
 
 /** Returned by the dispatchers below when a method is not part of this subset. */
 export const JAVA_LANG_NOT_HANDLED = Symbol('javaLangNotHandled');

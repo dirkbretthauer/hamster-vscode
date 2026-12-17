@@ -1,5 +1,5 @@
 import { ASTNodeType } from './hamster-parser.js';
-import { isJavaChar } from './hamster-char.js';
+import { isJavaChar } from './hamster-char.ts';
 import { HamsterLanguageException, exceptionMatchesType, javaException } from './hamster-exceptions.js';
 import {
     classLiteralFor,

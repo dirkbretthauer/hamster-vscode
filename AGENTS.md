@@ -5,7 +5,8 @@ programs (`.ham` files) with an integrated simulator webview, terrain editor, an
 
 ## Architecture
 
-- **`lang/`** – Plain JavaScript (ES modules), no build step, loaded by webpack both for the
+- **`lang/`** – JavaScript and TypeScript ES modules (moving to TypeScript, #119), no build step
+  of their own, loaded by webpack both for the
   extension host (`src/diagnostics.ts` statically imports `hamster-parser.js`) and for the
   webviews, which load a bundled `dist/webview/hamster-lang.js` (built from
   `src/webview/langBundleEntry.js`) via `<script src>` instead of inlined copies:
@@ -55,7 +56,7 @@ programs (`.ham` files) with an integrated simulator webview, terrain editor, an
     the errors blocking operations throw
   - `hamster-terrain.js` – pure `.ter` terrain file parser/serializer, shared by the simulator
     webview (`src/webview/simulator/`) and the terrain editor webview (`src/webview/terrainEditor/`)
-  - `hamster-char.js` – Java `char` values (interned `{ __kind: 'char', code }` objects, shared
+  - `hamster-char.ts` – Java `char` values (interned `{ __kind: 'char', code }` objects, shared
     across bundles through a `globalThis` registry), used by the runner and `javaLang.js`
 - **`src/`** – TypeScript, the VS Code extension host:
   - `extension.ts` – activation, commands (`hamster.openSimulator/compile/run/step/stop/reset`)
@@ -140,8 +141,14 @@ resolution, host/webview message guards, and executable-line collection). After 
 
 ## Conventions
 
-- `lang/*.js` files use ES module syntax (`export`/`import`) despite having no build step of
-  their own — don't convert them to CommonJS.
+- `lang/` and `src/webview/` files use ES module syntax (`export`/`import`) despite having no
+  build step of their own — don't convert them to CommonJS.
+- TypeScript there runs unbuilt in Node (tests and scripts import it directly, using Node's type
+  stripping), so it may only use erasable syntax: no `enum`, `namespace` or constructor parameter
+  properties (keep `Object.freeze({...})` constants), and type-only imports must say `type`.
+  Import other modules with their real extension (`./hamster-char.ts`); webpack and `tsc` accept it
+  through `rewriteRelativeImportExtensions`. `tsconfig.json` enforces both rules
+  (`erasableSyntaxOnly`, `verbatimModuleSyntax`) for the extension host too.
 - Keep `src/diagnostics.ts` in sync if parser error shapes change (`HamsterParserError` /
   `HamsterLexerError` must carry `line`/`column` for diagnostics to work).
 - `.ham` programs pair with optional `.ter` terrain files of the same base name in the same folder.

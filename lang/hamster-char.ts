@@ -13,13 +13,18 @@ const CHAR_KIND = 'char';
 const CHAR_CODE_MASK = 0xFFFF;
 const REGISTRY_KEY = Symbol.for('hamster.javaChars');
 
-function registry() {
-    if (!globalThis[REGISTRY_KEY]) globalThis[REGISTRY_KEY] = new Map();
-    return globalThis[REGISTRY_KEY];
+function registry(): Map<number, JavaChar> {
+    const realm = globalThis as unknown as Record<symbol, Map<number, JavaChar> | undefined>;
+    return (realm[REGISTRY_KEY] ??= new Map());
+}
+
+export interface JavaChar {
+    readonly __kind: typeof CHAR_KIND;
+    readonly code: number;
 }
 
 /** The char with the given code, wrapped to 16 bits like Java's `(char)` cast. */
-export function javaChar(code) {
+export function javaChar(code: number): JavaChar {
     const wrapped = Number(code) & CHAR_CODE_MASK;
     const chars = registry();
     let value = chars.get(wrapped);
@@ -37,10 +42,10 @@ export function javaChar(code) {
 }
 
 /** The char at `index` of `text`; the caller checks the bounds. */
-export function javaCharAt(text, index) {
+export function javaCharAt(text: string, index: number): JavaChar {
     return javaChar(text.charCodeAt(index));
 }
 
-export function isJavaChar(value) {
-    return value !== null && typeof value === 'object' && value.__kind === CHAR_KIND;
+export function isJavaChar(value: unknown): value is JavaChar {
+    return value !== null && typeof value === 'object' && (value as { __kind?: unknown }).__kind === CHAR_KIND;
 }
