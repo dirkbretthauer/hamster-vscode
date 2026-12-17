@@ -20,6 +20,29 @@ import {
     tryThreadStaticGen,
     tryTimerOperation,
 } from './hamster-concurrency.js';
+import {
+    acceptsArgumentCount,
+    bindArguments,
+    classHasNativeHamsterBase,
+    classLiteralFor,
+    createEnumConstants,
+    enumConstantNamed,
+    findInstanceFieldOwner,
+    findMethod,
+    findStaticFieldOwner,
+    flattenClassDeclarations,
+    getConstructorChainingCall,
+    invokeEnumMethod,
+    invokeEnumStaticMethod,
+    isAssignableToType,
+    isHamsterCreation,
+    isInstanceOf,
+    isKnownReferenceType,
+    runtimeTypeName,
+    selectByArity,
+    selectMainFunction,
+    simpleTypeName,
+} from './hamster-classes.js';
 
 /** Types a `char` widens to: its code, not its character. */
 const CHAR_WIDENING_TYPES = new Set(['int', 'long', 'short', 'byte', 'float', 'double']);
@@ -92,8 +115,6 @@ function markThreadProgress(state) {
 
 const JAVA_INT_MIN = -2147483648;
 const JAVA_INT_MAX = 2147483647;
-const NATIVE_HAMSTER_CLASS = 'Hamster';
-
 function isHamsterInstruction(name) {
     return HAMSTER_INSTRUCTIONS.has(name);
 }
@@ -230,6 +251,9 @@ export function createProgramState(ast, runtime, classModules = []) {
         // deadlock reporter can enumerate who holds what.
         monitors: new Map(),
         scheduler: null,
+        // Library adapters (hamster-concurrency.js) call user `run()`/`call()` methods through this
+        // instead of importing the runner, so imports between the two only go one way.
+        invokeObjectMethodGen,
     };
 
     // Initialize global variables into the shared root scope before main runs.
@@ -248,7 +272,7 @@ export function createProgramState(ast, runtime, classModules = []) {
 const SHARED_STATE_FIELDS = [
     'ast', 'functions', 'classes', 'staticFields', 'staticInitializers',
     'staticInitializersByClass', 'classInitialization', 'runtime',
-    'classLiterals', 'enumConstants', 'globalScope', 'monitors', 'scheduler',
+    'classLiterals', 'enumConstants', 'globalScope', 'monitors', 'scheduler', 'invokeObjectMethodGen',
 ];
 
 /**
@@ -1483,51 +1507,6 @@ function constantInitializerValue(initializer) {
     return { isConstant: true, value: values };
 }
 
-/** Frozen singleton per constant; `toString` makes string concatenation print the name, as in Java. */
-function createEnumConstants(declaration) {
-    return declaration.enumConstants.map((name, ordinal) => Object.freeze({
-        __kind: 'enum',
-        __className: declaration.name,
-        name,
-        ordinal,
-        toString: () => name,
-    }));
-}
-
-function enumConstantNamed(state, enumName, constantName) {
-    const constant = state.enumConstants.get(enumName).find(candidate => candidate.name === constantName);
-    if (!constant) {
-        throw new Error('No enum constant ' + enumName + '.' + constantName);
-    }
-    return constant;
-}
-
-function invokeEnumMethod(constant, methodName, args) {
-    switch (methodName) {
-        case 'name':
-        case 'toString': return constant.name;
-        case 'ordinal':
-        case 'hashCode': return constant.ordinal;
-        case 'equals': return args[0] === constant;
-        case 'compareTo': return constant.ordinal - args[0].ordinal;
-        default: throw new Error('Unknown method ' + constant.__className + '.' + methodName);
-    }
-}
-
-function invokeEnumStaticMethod(state, enumName, methodName, args) {
-    switch (methodName) {
-        case 'values': return [...state.enumConstants.get(enumName)];
-        case 'valueOf': {
-            const name = String(args[0]);
-            if (!state.enumConstants.get(enumName).some(constant => constant.name === name)) {
-                throw javaException('IllegalArgumentException', 'No enum constant ' + enumName + '.' + name);
-            }
-            return enumConstantNamed(state, enumName, name);
-        }
-        default: throw new Error('Unknown method ' + enumName + '.' + methodName);
-    }
-}
-
 /**
  * Collection operations that compare elements or keys run here rather than in
  * the runtime adapter, because Java compares them with user-defined
@@ -1661,25 +1640,6 @@ function forEachElements(value) {
     throw new Error(`for-each over ${typeName} is not supported (arrays and collections only)`);
 }
 
-function classLiteralFor(state, name) {
-    let literal = state.classLiterals.get(name);
-    if (!literal) {
-        literal = Object.freeze({ __kind: 'classLiteral', name, toString: () => 'class ' + name });
-        state.classLiterals.set(name, literal);
-    }
-    return literal;
-}
-
-function isInstanceOf(value, node, state) {
-    if (value == null) return false;
-    if (node.arrayDimensions > 0) return Array.isArray(value);
-    const targetType = simpleTypeName(node.targetType);
-    if (targetType === 'Object') return true;
-    if (typeof value === 'string') return targetType === 'String';
-    const valueType = runtimeTypeName(value);
-    return valueType !== null && isAssignableToType(state, valueType, targetType);
-}
-
 function castValue(value, node, state) {
     if (node.arrayDimensions > 0 || value == null) return value;
     if (node.targetType === 'int') return toJavaInt(value);
@@ -1703,60 +1663,6 @@ function toJavaInt(value) {
     const number = Number(value);
     if (Number.isNaN(number)) return 0;
     return Math.trunc(Math.min(JAVA_INT_MAX, Math.max(JAVA_INT_MIN, number)));
-}
-
-function simpleTypeName(typeName) {
-    return typeName.slice(typeName.lastIndexOf('.') + 1);
-}
-
-/** Type name of a runner/runtime object value, or null for primitives, arrays, and class references. */
-function runtimeTypeName(value) {
-    if (typeof value !== 'object' || Array.isArray(value)) return null;
-    if (typeof value.__className === 'string') return value.__className;
-    if (value.__kind === 'hamster') return value.className || 'Hamster';
-    return null;
-}
-
-/**
- * Only types whose hierarchy the runner fully knows are checked; casts to
- * anything else (e.g. `Integer`, library types) pass through unchanged
- * rather than failing on a hierarchy we can't see.
- */
-function isKnownReferenceType(state, typeName) {
-    return state.classes.has(typeName) ||
-        BUILTIN_EXCEPTION_SUPERTYPES.has(typeName) ||
-        typeName === NATIVE_HAMSTER_CLASS;
-}
-
-function isAssignableToType(state, typeName, targetType) {
-    const pending = [typeName];
-    const visited = new Set();
-    while (pending.length > 0) {
-        const current = pending.pop();
-        if (current === targetType || targetType === 'Object') return true;
-        if (visited.has(current)) continue;
-        visited.add(current);
-        pending.push(...directSupertypes(state, current));
-    }
-    return false;
-}
-
-function directSupertypes(state, typeName) {
-    const declaration = state.classes.get(typeName);
-    if (declaration) {
-        const interfaces = (declaration.interfaces || []).map(simpleTypeName);
-        return declaration.superClass
-            ? [simpleTypeName(declaration.superClass), ...interfaces]
-            : interfaces;
-    }
-    if (BUILTIN_EXCEPTION_SUPERTYPES.has(typeName)) {
-        return [BUILTIN_EXCEPTION_SUPERTYPES.get(typeName)];
-    }
-    // The runtime creates native objects for any `*Hamster` class name it doesn't know.
-    if (typeName !== NATIVE_HAMSTER_CLASS && typeName.endsWith(NATIVE_HAMSTER_CLASS)) {
-        return [NATIVE_HAMSTER_CLASS];
-    }
-    return [];
 }
 
 function* instantiateClassGen(className, args, state, callDepth, loc) {
@@ -1923,25 +1829,6 @@ function* initializeSuperclassGen(declaration, args, receiver, state, callDepth,
         __className: receiver.__className,
         fields: receiver.fields,
     });
-}
-
-function isHamsterCreation(className, args) {
-    return className.endsWith('Hamster') && (args.length >= 4 ||
-        (args.length === 1 && args[0]?.__kind === 'hamster' && args[0].id !== null));
-}
-
-function getConstructorChainingCall(statement) {
-    const call = statement?.type === ASTNodeType.ExpressionStmt ? statement.expression : null;
-    if (call?.type !== ASTNodeType.CallExpression) {
-        return null;
-    }
-    if (call.callee?.type === ASTNodeType.SuperExpression) {
-        return { kind: 'super', arguments: call.arguments || [], loc: call.loc };
-    }
-    if (call.callee?.type === ASTNodeType.ThisExpression) {
-        return { kind: 'this', arguments: call.arguments || [], loc: call.loc };
-    }
-    return null;
 }
 
 // ---------------------------------------------------------------------------
@@ -2218,143 +2105,6 @@ function resolveIdentifierValue(state, name) {
 
 function currentClassName(state) {
     return state.frames[state.frames.length - 1]?.className || null;
-}
-
-function flattenClassDeclarations(declarations) {
-    const result = [];
-    for (const declaration of declarations) {
-        result.push(declaration);
-        result.push(...flattenClassDeclarations(declaration.nestedClasses || []));
-    }
-    return result;
-}
-
-function selectMainFunction(candidates) {
-    const runnable = candidates.filter(candidate =>
-        candidate.body &&
-        candidate.returnType === 'void' &&
-        (candidate.parameters || []).length === 0
-    );
-    const topLevel = runnable.filter(candidate => !candidate.owner);
-    if (topLevel.length > 1) {
-        throw new Error('Program defines multiple top-level void main() functions');
-    }
-    if (topLevel.length === 1) {
-        return topLevel[0];
-    }
-    const staticMethods = runnable.filter(candidate =>
-        (candidate.modifiers || []).includes('static')
-    );
-    if (staticMethods.length > 1) {
-        throw new Error('Program defines multiple static void main() methods');
-    }
-    if (staticMethods.length === 1) {
-        return staticMethods[0];
-    }
-    const instanceMethods = runnable.filter(candidate => candidate.owner);
-    if (instanceMethods.length > 1) {
-        throw new Error('Program defines multiple instance void main() methods');
-    }
-    if (instanceMethods.length === 1) {
-        return instanceMethods[0];
-    }
-    throw new Error('Program must define void main()');
-}
-
-function isVarargsCallable(callable) {
-    const parameters = callable.parameters || [];
-    return parameters.length > 0 && parameters[parameters.length - 1].isVarargs === true;
-}
-
-function acceptsArgumentCount(callable, count) {
-    const parameterCount = (callable.parameters || []).length;
-    return isVarargsCallable(callable) ? count >= parameterCount - 1 : count === parameterCount;
-}
-
-/** Like Java, an exact-arity candidate wins over one that needs varargs packing. */
-function selectByArity(candidates, count) {
-    return candidates.find(candidate =>
-        !isVarargsCallable(candidate) && (candidate.parameters || []).length === count
-    ) ?? candidates.find(candidate =>
-        isVarargsCallable(candidate) && acceptsArgumentCount(candidate, count)
-    ) ?? null;
-}
-
-/**
- * Packs trailing arguments into the varargs array. An array (or null) passed
- * directly in the varargs position is used as the array itself, as in Java.
- */
-function bindArguments(parameters, args) {
-    if (!parameters[parameters.length - 1]?.isVarargs) return args;
-    const fixedCount = parameters.length - 1;
-    const varargsValue = args[fixedCount];
-    const passesArrayDirectly = args.length === parameters.length &&
-        (Array.isArray(varargsValue) || varargsValue === null);
-    return passesArrayDirectly ? args : [...args.slice(0, fixedCount), args.slice(fixedCount)];
-}
-
-export function findMethod(state, className, methodName, argumentCount, requireStatic) {
-    let current = className;
-    const visited = new Set();
-    while (current && !visited.has(current)) {
-        visited.add(current);
-        const declaration = state.classes.get(current);
-        if (!declaration) {
-            return null;
-        }
-
-        const namedMethods = (declaration.methods || []).filter(candidate =>
-            candidate.name === methodName &&
-            (!requireStatic || (candidate.modifiers || []).includes('static'))
-        );
-        const method = selectByArity(namedMethods, argumentCount);
-        if (method) {
-            return method;
-        }
-        current = declaration.superClass;
-    }
-    return null;
-}
-
-function findStaticFieldOwner(state, className, fieldName) {
-    let current = className;
-    const visited = new Set();
-    while (current && !visited.has(current)) {
-        visited.add(current);
-        if (state.staticFields.get(current)?.has(fieldName)) {
-            return current;
-        }
-        current = state.classes.get(current)?.superClass;
-    }
-    return null;
-}
-
-function findInstanceFieldOwner(state, className, fieldName) {
-    let current = className;
-    const visited = new Set();
-    while (current && !visited.has(current)) {
-        visited.add(current);
-        const declaration = state.classes.get(current);
-        if ((declaration?.fields || []).some(field =>
-            field.name === fieldName && !(field.modifiers || []).includes('static'))) {
-            return current;
-        }
-        current = declaration?.superClass;
-    }
-    return null;
-}
-
-function classHasNativeHamsterBase(state, className) {
-    let current = className;
-    const visited = new Set();
-    while (current && !visited.has(current)) {
-        visited.add(current);
-        if (current.endsWith('Hamster') && !state.classes.has(current)) {
-            return true;
-        }
-        current = state.classes.get(current)?.superClass;
-    }
-    return false;
 }
 
 function* invokeInstanceMethodGen(receiver, methodName, args, state, callDepth, startClass, loc) {
