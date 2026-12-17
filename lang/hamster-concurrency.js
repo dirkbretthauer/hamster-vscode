@@ -12,7 +12,7 @@ import {
     createExceptionValue,
     javaException,
     normalizeBuiltinFailure,
-} from './hamster-exceptions.js';
+} from './hamster-exceptions.ts';
 import { findMethod } from './hamster-classes.js';
 
 /** Returned by `tryThreadOperationGen` when the call is not a thread/monitor operation. */

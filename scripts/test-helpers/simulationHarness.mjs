@@ -16,7 +16,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-/** Direction constants, matching `lang/hamster-terrain.js`. */
+/** Direction constants, matching `lang/hamster-terrain.ts`. */
 export const DIR_NORTH = 0, DIR_EAST = 1, DIR_SOUTH = 2, DIR_WEST = 3;
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 
@@ -29,7 +29,7 @@ function loadSimulatorStack() {
         // `engine.js` reaches `parseTerrainFile` as a webview global, published by
         // `src/webview/langBundleEntry.js` (`Object.assign(window, …)`). Headlessly
         // there is no bundle, so the same globals are installed by hand.
-        const terrainModule = await import('../../lang/hamster-terrain.js');
+        const terrainModule = await import('../../lang/hamster-terrain.ts');
         globalThis.parseTerrainFile = terrainModule.parseTerrainFile;
         globalThis.serializeTerrainFile = terrainModule.serializeTerrainFile;
 

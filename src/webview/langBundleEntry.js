@@ -13,7 +13,7 @@ import * as lexer from '../../lang/hamster-lexer.js';
 import * as parser from '../../lang/hamster-parser.js';
 import * as semantics from '../../lang/hamster-semantics.js';
 import * as runner from '../../lang/hamster-runner.js';
-import * as terrain from '../../lang/hamster-terrain.js';
+import * as terrain from '../../lang/hamster-terrain.ts';
 import * as scheduler from '../../lang/hamster-scheduler.js';
 
 Object.assign(window, lexer, parser, semantics, runner, terrain, scheduler);

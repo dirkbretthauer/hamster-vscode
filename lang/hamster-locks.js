@@ -3,7 +3,7 @@
  * `Semaphore` for the cooperative scheduler, which spreads `operations` into
  * its scheduler object and calls the other hooks from its thread life cycle.
  */
-import { ThreadStatus, park, interruptedError, schedulerError, javaException } from './hamster-parking.js';
+import { ThreadStatus, park, interruptedError, schedulerError, javaException } from './hamster-parking.ts';
 
 /**
  * @param {object} context `{ programState, currentThread, wakeStepAfter }` from the scheduler

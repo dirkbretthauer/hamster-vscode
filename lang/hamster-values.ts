@@ -8,10 +8,25 @@ import { ASTNodeType } from './hamster-parser.js';
 import { isJavaChar, javaChar, javaCharAt } from './hamster-char.ts';
 import {
     HamsterLanguageException, createExceptionValue, javaArithmeticException,
-} from './hamster-exceptions.js';
+} from './hamster-exceptions.ts';
 import {
     isAssignableToType, isKnownReferenceType, runtimeTypeName, simpleTypeName,
 } from './hamster-classes.js';
+
+type SourceLocation = { line: number; column: number };
+
+/** The parts of AST nodes this module reads; the AST gets precise types with the parser (#119). */
+interface CastNode {
+    targetType: string;
+    arrayDimensions?: number;
+}
+
+interface InitializerNode {
+    type: string;
+    literalType?: string;
+    value?: unknown;
+    elements?: InitializerNode[];
+}
 
 /** Types a `char` widens to: its code, not its character. */
 const CHAR_WIDENING_TYPES = new Set(['int', 'long', 'short', 'byte', 'float', 'double']);
@@ -20,7 +35,7 @@ const JAVA_INT_MIN = -2147483648;
 
 const JAVA_INT_MAX = 2147483647;
 
-function isJavaInt(value) {
+function isJavaInt(value: number): boolean {
     return Number.isInteger(value) && value >= JAVA_INT_MIN && value <= JAVA_INT_MAX;
 }
 
@@ -32,7 +47,7 @@ function isJavaInt(value) {
  * floating-point arithmetic, which covers `double` and the large `long`
  * values the samples use.
  */
-export function javaArithmetic(op, left, right) {
+export function javaArithmetic(op: string, left: number, right: number): number {
     if (!isJavaInt(left) || !isJavaInt(right)) {
         switch (op) {
             case '+': return left + right;
@@ -58,14 +73,14 @@ export function javaArithmetic(op, left, right) {
 }
 
 /** Java's narrowing double→int conversion: truncate toward zero, NaN→0, saturate at the int range. */
-function toJavaInt(value) {
+function toJavaInt(value: unknown): number {
     const number = Number(value);
     if (Number.isNaN(number)) return 0;
     return Math.trunc(Math.min(JAVA_INT_MAX, Math.max(JAVA_INT_MIN, number)));
 }
 
-export function castValue(value, node, state) {
-    if (node.arrayDimensions > 0 || value == null) return value;
+export function castValue(value: unknown, node: CastNode, state: object): unknown {
+    if ((node.arrayDimensions ?? 0) > 0 || value == null) return value;
     if (node.targetType === 'int') return toJavaInt(value);
     if (node.targetType === 'char') return javaChar(toJavaInt(value));
     if (node.targetType === 'boolean') return value;
@@ -83,7 +98,7 @@ export function castValue(value, node, state) {
 }
 
 /** Java `==`: a char compares by its code with another char or a number. */
-export function javaEquals(left, right) {
+export function javaEquals(left: unknown, right: unknown): boolean {
     const isCharComparison = (isJavaChar(left) || isJavaChar(right)) &&
         (isJavaChar(left) || typeof left === 'number') &&
         (isJavaChar(right) || typeof right === 'number');
@@ -93,15 +108,15 @@ export function javaEquals(left, right) {
 // ---------------------------------------------------------------------------
 // Helpers (unchanged)
 // ---------------------------------------------------------------------------
-export function truthy(value) {
+export function truthy(value: unknown): boolean {
     return !!value;
 }
 
-export function literalValue(node) {
-    return node.literalType === 'char' ? javaCharAt(node.value, 0) : node.value;
+export function literalValue(node: InitializerNode): unknown {
+    return node.literalType === 'char' ? javaCharAt(node.value as string, 0) : node.value;
 }
 
-export function defaultValueForType(typeName) {
+export function defaultValueForType(typeName: string | null | undefined): unknown {
     if (typeName === 'boolean') return false;
     if (typeName === 'int') return 0;
     if (typeName === 'char') return javaChar(0);
@@ -109,9 +124,9 @@ export function defaultValueForType(typeName) {
 }
 
 /** Assigning to a declared `char` narrows an int to a char; numeric types widen a char to its code. */
-export function convertForDeclaredType(typeName, value) {
+export function convertForDeclaredType(typeName: string | null | undefined, value: unknown): unknown {
     if (typeName === 'char' && typeof value === 'number') return javaChar(value);
-    if (isJavaChar(value) && CHAR_WIDENING_TYPES.has(typeName)) return value.code;
+    if (isJavaChar(value) && CHAR_WIDENING_TYPES.has(typeName!)) return value.code;
     return value;
 }
 
@@ -119,15 +134,17 @@ export function convertForDeclaredType(typeName, value) {
  * Literal globals and array initializers built only from literals, which can be
  * evaluated before `main` runs without executing any program code.
  */
-export function constantInitializerValue(initializer) {
+export function constantInitializerValue(
+    initializer: InitializerNode | null | undefined,
+): { isConstant: true; value: unknown } | { isConstant: false } {
     if (initializer?.type === ASTNodeType.Literal) {
         return { isConstant: true, value: literalValue(initializer) };
     }
     if (initializer?.type !== ASTNodeType.ArrayInitializer) {
         return { isConstant: false };
     }
-    const values = [];
-    for (const element of initializer.elements) {
+    const values: unknown[] = [];
+    for (const element of initializer.elements!) {
         const constant = constantInitializerValue(element);
         if (!constant.isConstant) return { isConstant: false };
         values.push(constant.value);
@@ -136,15 +153,15 @@ export function constantInitializerValue(initializer) {
 }
 
 /** `c += 1` and `c++` on a char stay chars: Java casts compound results back to the variable's type. */
-function keepCharType(current, result) {
+function keepCharType(current: unknown, result: number): unknown {
     return isJavaChar(current) ? javaChar(result) : result;
 }
 
-export function incrementValue(current, delta) {
+export function incrementValue(current: unknown, delta: number): unknown {
     return keepCharType(current, javaArithmetic('+', Number(current), delta));
 }
 
-export function applyAssignmentOperator(operator, current, right) {
+export function applyAssignmentOperator(operator: string, current: unknown, right: unknown): unknown {
     if (operator === '=') return right;
     if (operator === '+=') {
         if (typeof current === 'string' || typeof right === 'string') {
@@ -158,12 +175,12 @@ export function applyAssignmentOperator(operator, current, right) {
 
 // ── Arrays ──────────────────────────────────────────────────────────────────
 
-export function toArrayLength(value) {
+export function toArrayLength(value: unknown): number {
     const length = Number(value);
     return Number.isFinite(length) && length > 0 ? Math.trunc(length) : 0;
 }
 
-export function createNestedArray(lengths, leafValue) {
+export function createNestedArray(lengths: number[], leafValue: unknown): unknown[] {
     const [length, ...innerLengths] = lengths;
     if (innerLengths.length === 0) {
         return new Array(length).fill(leafValue);
@@ -171,7 +188,7 @@ export function createNestedArray(lengths, leafValue) {
     return Array.from({ length }, () => createNestedArray(innerLengths, leafValue));
 }
 
-export function checkIndexBounds(target, index, loc) {
+export function checkIndexBounds(target: string | unknown[], index: number, loc?: SourceLocation | null): void {
     if (Number.isInteger(index) && index >= 0 && index < target.length) return;
     const typeName = typeof target === 'string'
         ? 'StringIndexOutOfBoundsException'
@@ -185,7 +202,7 @@ export function checkIndexBounds(target, index, loc) {
     throw error;
 }
 
-export function readIndexValue(target, index, loc) {
+export function readIndexValue(target: unknown, index: number, loc?: SourceLocation | null): unknown {
     if (Array.isArray(target)) {
         checkIndexBounds(target, index, loc);
         return target[index];

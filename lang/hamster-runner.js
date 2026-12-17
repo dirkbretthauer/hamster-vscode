@@ -1,6 +1,6 @@
 import { ASTNodeType } from './hamster-parser.js';
 import { isJavaChar } from './hamster-char.ts';
-import { HamsterLanguageException, exceptionMatchesType, javaException } from './hamster-exceptions.js';
+import { HamsterLanguageException, exceptionMatchesType, javaException } from './hamster-exceptions.ts';
 import {
     classLiteralFor,
     createEnumConstants,
@@ -24,7 +24,7 @@ import {
     getVariable,
     readMemberValue,
     resolveIdentifierValue,
-} from './hamster-scopes.js';
+} from './hamster-scopes.ts';
 import {
     applyAssignmentOperator,
     castValue,
@@ -37,7 +37,7 @@ import {
     literalValue,
     readIndexValue,
     truthy,
-} from './hamster-values.js';
+} from './hamster-values.ts';
 import {
     BreakSignal,
     ContinueSignal,
@@ -45,7 +45,7 @@ import {
     RunnerPause,
     isControlSignal,
     recordErrorStack,
-} from './hamster-signals.js';
+} from './hamster-signals.ts';
 import { createConstruction } from './hamster-construction.js';
 import { createCalls } from './hamster-calls.js';
 import { createAssignment } from './hamster-assignment.js';

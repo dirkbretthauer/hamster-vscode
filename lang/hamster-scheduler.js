@@ -15,7 +15,7 @@ import {
 } from './hamster-runner.js';
 import {
     ThreadStatus, BLOCKED_YIELD, park, interruptedError, schedulerError,
-} from './hamster-parking.js';
+} from './hamster-parking.ts';
 import { createLocks } from './hamster-locks.js';
 import { createCoordinators, isCoordinatorRecord } from './hamster-coordinators.js';
 import { createTimers } from './hamster-timers.js';

@@ -5,17 +5,38 @@
  * exceptions.
  */
 
+/**
+ * An exception object a `.ham` program sees: a built-in exception created here,
+ * or a user exception instance, which also carries `fields`.
+ */
+export interface ExceptionValue {
+    __kind?: string;
+    __className: string;
+    message?: string | null;
+    cause?: unknown;
+    hamster?: unknown;
+    tile?: { row: number; col: number } | null;
+    /** The engine's text for a failed hamster command, which is its toString. */
+    referenceText?: string;
+    fields?: Record<string, unknown>;
+    toString(): string;
+}
+
+/** Thrown to unwind a Java `throw`; `value` is whatever the program threw. */
 export class HamsterLanguageException extends Error {
-    constructor(value) {
+    value: unknown;
+
+    constructor(value: unknown) {
         const typeName = exceptionTypeName(value);
-        const detail = value?.message ? ': ' + value.message : '';
-        super(value?.referenceText ?? typeName + detail);
+        const thrown = value as Partial<ExceptionValue> | null | undefined;
+        const detail = thrown?.message ? ': ' + thrown.message : '';
+        super(thrown?.referenceText ?? typeName + detail);
         this.name = typeName;
         this.value = value;
     }
 }
 
-export const BUILTIN_EXCEPTION_SUPERTYPES = new Map([
+export const BUILTIN_EXCEPTION_SUPERTYPES = new Map<string, string>([
     ['WallInFrontException', 'MauerDaException'],
     ['MauerDaException', 'HamsterException'],
     ['TileEmptyException', 'KachelLeerException'],
@@ -57,20 +78,20 @@ export const BUILTIN_EXCEPTION_SUPERTYPES = new Map([
 /** Failed hamster commands, whose engine text is the reference toString rather than a message. */
 const HAMSTER_FAILURE_TYPES = new Set(['WallInFrontException', 'TileEmptyException', 'MouthEmptyException']);
 
-export function javaArithmeticException() {
+export function javaArithmeticException(): HamsterLanguageException {
     return new HamsterLanguageException(createExceptionValue('ArithmeticException', ['/ by zero']));
 }
 
 /** A Java exception the program can catch, unlike a plain `Error`. */
-export function javaException(typeName, message) {
+export function javaException(typeName: string, message: string): HamsterLanguageException {
     return new HamsterLanguageException(createExceptionValue(typeName, [message]));
 }
 
-export function nullPointerException(action) {
+export function nullPointerException(action: string): HamsterLanguageException {
     return javaException('NullPointerException', action + ' on null');
 }
 
-export function createExceptionValue(typeName, args = [], cause = null) {
+export function createExceptionValue(typeName: string, args: unknown[] = [], cause: unknown = null): ExceptionValue {
     const message = args.length > 0 ? String(args[0]) : '';
     return {
         __kind: 'exception',
@@ -88,7 +109,12 @@ export function createExceptionValue(typeName, args = [], cause = null) {
  * toString is the engine's text (`WallInFrontException (3, 5)`), and wall and
  * tile failures report their tile through `getReihe`/`getSpalte`.
  */
-function createHamsterFailureValue(typeName, text, tile, hamster) {
+function createHamsterFailureValue(
+    typeName: string,
+    text: string,
+    tile: { row: number; col: number } | null,
+    hamster: unknown,
+): ExceptionValue {
     return {
         __kind: 'exception',
         __className: typeName,
@@ -103,7 +129,7 @@ function createHamsterFailureValue(typeName, text, tile, hamster) {
     };
 }
 
-function invokeHamsterFailureMethod(exception, methodName) {
+function invokeHamsterFailureMethod(exception: ExceptionValue, methodName: string): unknown {
     switch (methodName) {
         case 'getMessage':
         case 'getNachricht': return null;
@@ -116,7 +142,7 @@ function invokeHamsterFailureMethod(exception, methodName) {
     throw new Error('Unknown exception method: ' + methodName);
 }
 
-export function invokeExceptionMethod(exception, methodName, args) {
+export function invokeExceptionMethod(exception: ExceptionValue, methodName: string, args: unknown[]): unknown {
     if (args.length > 0) {
         throw new Error(methodName + ' expects 0 arguments but got ' + args.length);
     }
@@ -143,9 +169,10 @@ export function invokeExceptionMethod(exception, methodName, args) {
     throw new Error('Unknown exception method: ' + methodName);
 }
 
-function exceptionTypeName(value) {
-    if (value && typeof value === 'object' && value.__className) {
-        return value.__className;
+function exceptionTypeName(value: unknown): string {
+    const className = value && typeof value === 'object' ? (value as { __className?: string }).__className : undefined;
+    if (className) {
+        return className;
     }
     if (value === null) return 'null';
     if (typeof value === 'number') return 'int';
@@ -154,10 +181,14 @@ function exceptionTypeName(value) {
     return 'Throwable';
 }
 
-export function exceptionMatchesType(value, catchType, state) {
-    let currentType = exceptionTypeName(value);
+export function exceptionMatchesType(
+    value: unknown,
+    catchType: string,
+    state: { classes: Map<string, { superClass?: string | null }> },
+): boolean {
+    let currentType: string | null = exceptionTypeName(value);
     if (catchType === 'Object') return true;
-    const visited = new Set();
+    const visited = new Set<string>();
     while (currentType && !visited.has(currentType)) {
         if (currentType === catchType) return true;
         visited.add(currentType);
@@ -168,18 +199,20 @@ export function exceptionMatchesType(value, catchType, state) {
     return false;
 }
 
-export function normalizeBuiltinFailure(error) {
+/** Returns a catchable exception for a tagged failure, and any other thrown value unchanged. */
+export function normalizeBuiltinFailure(error: unknown): unknown {
     if (error instanceof HamsterLanguageException) return error;
     const message = error instanceof Error ? error.message : String(error);
-    const typeName = error?.hamsterExceptionType;
+    const tagged = error as Error | null | undefined;
+    const typeName = tagged?.hamsterExceptionType;
     // Untagged errors, including the runner's input pause, pass through unchanged.
     if (!typeName) return error;
     if (HAMSTER_FAILURE_TYPES.has(typeName)) {
         return new HamsterLanguageException(
-            createHamsterFailureValue(typeName, message, error.hamsterTile || null, error.hamsterRef)
+            createHamsterFailureValue(typeName, message, tagged!.hamsterTile || null, tagged!.hamsterRef)
         );
     }
     const value = createExceptionValue(typeName, [message], error);
-    if (error.hamsterRef) value.hamster = error.hamsterRef;
+    if (tagged!.hamsterRef) value.hamster = tagged!.hamsterRef;
     return new HamsterLanguageException(value);
 }

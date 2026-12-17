@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { parseTerrainFile, serializeTerrainFile, TerrainFormatError } from '../lang/hamster-terrain.js';
+import { parseTerrainFile, serializeTerrainFile, TerrainFormatError } from '../lang/hamster-terrain.ts';
 
 /** Builds the `hamsters` array shape `serializeTerrainFile` expects from a parsed terrain. */
 function hamstersFromParsed(parsed) {

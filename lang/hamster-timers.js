@@ -3,7 +3,7 @@
  * simulation clock.
  */
 import { createNativeThreadState, invokeObjectMethodGen } from './hamster-runner.js';
-import { ThreadStatus, park, javaException } from './hamster-parking.js';
+import { ThreadStatus, park, javaException } from './hamster-parking.ts';
 
 /**
  * @param {object} context `{ programState, requireThreadCapacity, addThread, markStarted,
