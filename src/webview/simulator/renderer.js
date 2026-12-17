@@ -49,6 +49,7 @@ export function hamsterLogColor(hamster) {
  * @param {CanvasRenderingContext2D} deps.ctx
  * @param {string} deps.assetsUri webview URI of the `assets/` folder, for sprite images
  * @param {() => object} deps.getEngineState
+ * @param {() => number | null} [deps.getActiveHamsterId] the hamster whose thread runs now
  * @param {HTMLElement} deps.zoomValueEl
  * @param {HTMLButtonElement} deps.zoomOutButton
  * @param {HTMLInputElement} deps.mouthInput mirrors the default hamster's mouth content

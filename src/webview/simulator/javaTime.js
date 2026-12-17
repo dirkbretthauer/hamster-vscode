@@ -106,7 +106,7 @@ export function callJavaDateMethod(receiver, methodName, args) {
 function dayOfYear(date) {
     const startOfYear = new Date(date.getFullYear(), 0, 1);
     const startOfDay = new Date(date.getFullYear(), date.getMonth(), date.getDate());
-    return Math.round((startOfDay - startOfYear) / MILLIS_PER_DAY) + 1;
+    return Math.round((startOfDay.getTime() - startOfYear.getTime()) / MILLIS_PER_DAY) + 1;
 }
 
 function unsupportedField(methodName, field) {

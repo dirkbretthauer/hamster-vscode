@@ -119,8 +119,9 @@ Key conventions:
 ## Build & test
 
 ```bash
-npm install
+npm install            # Node 24 (.nvmrc); tests import lang/ and src/webview/ directly
 npm run compile       # webpack build
+npm run typecheck      # tsc checkJs over lang/ and src/webview/ (tsconfig.checkjs.json)
 npm run watch          # webpack --watch
 npm run package         # production build + vsce package (.vsix)
 ```
@@ -130,7 +131,9 @@ VS-Code-independent regression coverage: `scripts/language-smoke.cjs` (lexer/par
 `node --test` (unit suites under `test/` for terrain parse/serialize round trips, terrain-file
 resolution, host/webview message guards, and executable-line collection). After a change:
 1. `npm test`
-2. `npm run compile`
+2. `npm run compile` and `npm run typecheck` (CI runs both). The JavaScript is type-checked
+   non-strict: describe shapes with JSDoc, webview globals in `src/webview/globals.d.ts`, and
+   fields added to `Error` in `lang/global.d.ts`
 3. Press F5 in VS Code to launch the Extension Development Host
 4. Open a `.ham` file and verify syntax highlighting, parser diagnostics (Problems panel), and
    correct simulator behavior for the changed feature

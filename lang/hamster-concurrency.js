@@ -223,11 +223,17 @@ const BLOCKING_QUEUE_METHODS = {
 };
 
 /**
+ * @typedef {object} ConcurrentMethod
+ * @property {number | number[]} arity the allowed argument counts
+ * @property {(receiver: any, args: any[], context: any) => Generator<any, any, any>} call
+ */
+
+/**
  * The java.util.concurrent methods the scheduler implements, by simple class
  * name, each with its allowed argument count. A handler receives the receiver,
  * the arguments, and `{ scheduler, state, className }`.
  */
-const CONCURRENT_METHODS = new Map([
+const CONCURRENT_METHODS = new Map(/** @type {[string, Record<string, ConcurrentMethod>][]} */ ([
     ['AtomicBoolean', {
         compareAndSet: {
             arity: 2,
@@ -373,7 +379,7 @@ const CONCURRENT_METHODS = new Map([
     ['ArrayBlockingQueue', BLOCKING_QUEUE_METHODS],
     ['LinkedBlockingQueue', BLOCKING_QUEUE_METHODS],
     ['SynchronousQueue', BLOCKING_QUEUE_METHODS],
-]);
+]));
 
 /** The simple class name of a library object, such as `Semaphore` for `java.util.concurrent.Semaphore`. */
 function concurrentClassName(receiver) {

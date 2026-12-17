@@ -10,6 +10,7 @@
   "url": "https://github.com/DirkBretthauer/hamster-vscode"
   },
   "engines": {
+    "node": ">=24",
     "vscode": "^1.85.0"
   },
   "categories": [
@@ -154,6 +155,7 @@
     "conformance": "node scripts/conformance.cjs",
     "concurrency-corpus": "node scripts/concurrency-corpus.cjs",
     "test:unit": "node --test",
+    "typecheck": "tsc -p tsconfig.checkjs.json",
     "preview": "node scripts/preview-server.mjs",
     "test": "npm run smoke:language && npm run test:unit",
     "watch": "webpack --watch",

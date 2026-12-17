@@ -80,17 +80,21 @@ function dbgFormatValue(v) {
 
 /**
  * @param {object} deps
- * @param {Window['acquireVsCodeApi'] extends () => infer T ? T : never} deps.vscodeApi
+ * @param {import('../globals').VsCodeApi} deps.vscodeApi
  * @param {object} deps.engine simulator built-in API (start/reset)
  * @param {() => void} deps.render re-renders the canvas from current engine state
  * @param {() => object} deps.getEngineState live engine state (for log flushing)
  * @param {() => object | null} deps.getRunnerState
  * @param {(state: object | null) => void} deps.setRunnerState
  * @param {() => boolean} deps.compileProgram compiles `currentSource`; returns success
- * @param {(text: string) => void} deps.appendLog
+ * @param {(text: string, isError?: boolean) => void} deps.appendLog
  * @param {(status: string) => void} deps.setStatus
  * @param {(prompt: string, resume: () => void) => void} deps.requestTerminalInput
  * @param {() => void} deps.cancelTerminalInput
+ * @param {() => void} deps.stopRunLoop stops the simulator's own run loop
+ * @param {() => void} deps.clearLog
+ * @param {(source: string) => void} deps.setCurrentSource
+ * @param {() => number} deps.getSpeedMs delay between hamster commands, in milliseconds
  */
 export function createDebuggerController({
     vscodeApi, engine, render, getEngineState, getRunnerState, setRunnerState,
