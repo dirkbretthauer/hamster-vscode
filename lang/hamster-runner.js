@@ -989,26 +989,13 @@ function* evalCallExpressionGen(node, state, callDepth) {
             yield { kind: 'instruction', name: methodName, loc: node.loc || null };
         }
 
-        // Runtime method call (retry loop for terminal input)
-        let result;
-        while (true) {
-            try {
-                if (typeof state.runtime.callMethod === 'function') {
-                    result = state.runtime.callMethod(receiver, methodName, args, state.functions);
-                } else {
-                    const fallbackName = stringifyReceiver(receiver) + '.' + methodName;
-                    result = state.runtime.callBuiltin(fallbackName, args, state.functions);
-                }
-                break;
-            } catch (e) {
-                if (e instanceof RunnerPause) {
-                    yield { kind: 'needsInput', message: e.message };
-                    continue;
-                }
-                throw normalizeBuiltinFailure(e);
+        return yield* callRuntimeWithInputGen(() => {
+            if (typeof state.runtime.callMethod === 'function') {
+                return state.runtime.callMethod(receiver, methodName, args, state.functions);
             }
-        }
-        return result;
+            const fallbackName = stringifyReceiver(receiver) + '.' + methodName;
+            return state.runtime.callBuiltin(fallbackName, args, state.functions);
+        });
     }
 
     // ── Non-member call: func(args) ─────────────────────────────────────
@@ -1071,21 +1058,26 @@ function* evalCallExpressionGen(node, state, callDepth) {
         yield { kind: 'instruction', name: calleeName, loc: node.loc || null };
     }
 
-    // Builtin call (retry loop for terminal input)
-    let result;
+    return yield* callRuntimeWithInputGen(() => state.runtime.callBuiltin(calleeName, args, state.functions));
+}
+
+/**
+ * Calls the runtime adapter. When it throws `RunnerPause` because the program
+ * needs terminal input, yields `needsInput` and retries once resumed; any other
+ * failure tagged with `hamsterExceptionType` becomes a catchable Java exception.
+ */
+function* callRuntimeWithInputGen(call) {
     while (true) {
         try {
-            result = state.runtime.callBuiltin(calleeName, args, state.functions);
-            break;
-        } catch (e) {
-            if (e instanceof RunnerPause) {
-                yield { kind: 'needsInput', message: e.message };
+            return call();
+        } catch (error) {
+            if (error instanceof RunnerPause) {
+                yield { kind: 'needsInput', message: error.message };
                 continue;
             }
-            throw normalizeBuiltinFailure(e);
+            throw normalizeBuiltinFailure(error);
         }
     }
-    return result;
 }
 
 // ---------------------------------------------------------------------------
@@ -1901,17 +1893,9 @@ function* invokeInstanceMethodGen(receiver, methodName, args, state, callDepth, 
         yield { kind: 'instruction', name: methodName, loc: loc || null };
     }
     if (typeof state.runtime.callMethod === 'function') {
-        while (true) {
-            try {
-                return state.runtime.callMethod(receiver, methodName, args, state.functions);
-            } catch (error) {
-                if (error instanceof RunnerPause) {
-                    yield { kind: 'needsInput', message: error.message };
-                    continue;
-                }
-                throw normalizeBuiltinFailure(error);
-            }
-        }
+        return yield* callRuntimeWithInputGen(
+            () => state.runtime.callMethod(receiver, methodName, args, state.functions)
+        );
     }
     throw new Error('Unknown method: ' + methodName);
 }
