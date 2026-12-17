@@ -165,179 +165,243 @@ function isConcurrentLibraryInstance(value, className) {
         value.className?.slice(value.className.lastIndexOf('.') + 1) === className;
 }
 
-function requireConcurrentArity(className, methodName, args, expectedCount) {
-    if (args.length !== expectedCount) {
-        const error = new Error(
-            `${className}.${methodName} expects ${expectedCount} argument${expectedCount === 1 ? '' : 's'}`
-        );
-        error.hamsterExceptionType = 'IllegalArgumentException';
-        throw error;
-    }
+/**
+ * Throws IllegalArgumentException unless `args` has an allowed length.
+ * `arity` is one count or a list of counts; the message names the first.
+ */
+function requireConcurrentArity(className, methodName, args, arity) {
+    const allowedCounts = Array.isArray(arity) ? arity : [arity];
+    if (allowedCounts.includes(args.length)) return;
+    const expectedCount = allowedCounts[0];
+    const error = new Error(
+        `${className}.${methodName} expects ${expectedCount} argument${expectedCount === 1 ? '' : 's'}`
+    );
+    error.hamsterExceptionType = 'IllegalArgumentException';
+    throw error;
+}
+
+/** `acquire`, `acquireUninterruptibly` and `release` take an optional permit count. */
+const OPTIONAL_PERMIT_COUNT = [0, 1];
+
+function permitCount(args) {
+    return args.length ? args[0] : 1;
+}
+
+/** Shared by every blocking queue class; `className` names the receiver's class in messages. */
+const BLOCKING_QUEUE_METHODS = {
+    put: { arity: 1, *call(queue, args, { scheduler }) { yield* scheduler.queuePut(queue, args[0]); } },
+    take: { arity: 0, *call(queue, args, { scheduler }) { return yield* scheduler.queueTake(queue); } },
+    offer: { arity: 1, *call(queue, args, { scheduler }) { return scheduler.queueOffer(queue, args[0]); } },
+    add: {
+        arity: 1,
+        *call(queue, args, { scheduler }) {
+            if (!scheduler.queueOffer(queue, args[0])) throw queueException('IllegalStateException', 'Queue full');
+            return true;
+        },
+    },
+    poll: { arity: 0, *call(queue, args, { scheduler }) { return scheduler.queuePoll(queue); } },
+    remove: {
+        arity: 0,
+        *call(queue, args, { scheduler, className }) {
+            return requireQueueHead(scheduler.queuePoll(queue), className);
+        },
+    },
+    peek: { arity: 0, *call(queue, args, { scheduler }) { return scheduler.queuePeek(queue); } },
+    element: {
+        arity: 0,
+        *call(queue, args, { scheduler, className }) {
+            return requireQueueHead(scheduler.queuePeek(queue), className);
+        },
+    },
+    size: { arity: 0, *call(queue, args, { scheduler }) { return scheduler.queueSize(queue); } },
+    isEmpty: { arity: 0, *call(queue, args, { scheduler }) { return scheduler.queueSize(queue) === 0; } },
+    remainingCapacity: {
+        arity: 0,
+        *call(queue, args, { scheduler }) { return scheduler.queueRemainingCapacity(queue); },
+    },
+    clear: { arity: 0, *call(queue, args, { scheduler }) { scheduler.queueClear(queue); } },
+};
+
+/**
+ * The java.util.concurrent methods the scheduler implements, by simple class
+ * name, each with its allowed argument count. A handler receives the receiver,
+ * the arguments, and `{ scheduler, state, className }`.
+ */
+const CONCURRENT_METHODS = new Map([
+    ['AtomicBoolean', {
+        compareAndSet: {
+            arity: 2,
+            *call(flag, args, { scheduler, state }) {
+                const changed = state.runtime.callMethod(flag, 'compareAndSet', args);
+                if (!changed) yield* scheduler.yieldNow();
+                return changed;
+            },
+        },
+    }],
+    ['Semaphore', {
+        acquire: {
+            arity: OPTIONAL_PERMIT_COUNT,
+            *call(semaphore, args, { scheduler }) {
+                yield* scheduler.semaphoreAcquire(semaphore, permitCount(args));
+            },
+        },
+        acquireUninterruptibly: {
+            arity: OPTIONAL_PERMIT_COUNT,
+            *call(semaphore, args, { scheduler }) {
+                yield* scheduler.semaphoreAcquire(semaphore, permitCount(args), false);
+            },
+        },
+        release: {
+            arity: OPTIONAL_PERMIT_COUNT,
+            *call(semaphore, args, { scheduler }) { scheduler.semaphoreRelease(semaphore, permitCount(args)); },
+        },
+        availablePermits: {
+            arity: 0,
+            *call(semaphore, args, { scheduler }) { return scheduler.semaphoreAvailablePermits(semaphore); },
+        },
+    }],
+    ['ReentrantLock', {
+        lock: { arity: 0, *call(lock, args, { scheduler }) { yield* scheduler.lock(lock); } },
+        unlock: { arity: 0, *call(lock, args, { scheduler }) { scheduler.unlock(lock); } },
+        tryLock: { arity: 0, *call(lock, args, { scheduler }) { return scheduler.tryLock(lock); } },
+        isLocked: { arity: 0, *call(lock, args, { scheduler }) { return scheduler.lockIsLocked(lock); } },
+        isHeldByCurrentThread: {
+            arity: 0,
+            *call(lock, args, { scheduler }) { return scheduler.lockIsHeldByCurrentThread(lock); },
+        },
+        getHoldCount: { arity: 0, *call(lock, args, { scheduler }) { return scheduler.lockHoldCount(lock); } },
+        newCondition: { arity: 0, *call(lock, args, { scheduler }) { return scheduler.newCondition(lock); } },
+    }],
+    ['Condition', {
+        await: { arity: 0, *call(condition, args, { scheduler }) { yield* scheduler.conditionAwait(condition); } },
+        signal: { arity: 0, *call(condition, args, { scheduler }) { scheduler.conditionSignal(condition); } },
+        signalAll: {
+            arity: 0,
+            *call(condition, args, { scheduler }) { scheduler.conditionSignal(condition, true); },
+        },
+    }],
+    ['CountDownLatch', {
+        await: { arity: 0, *call(latch, args, { scheduler }) { yield* scheduler.latchAwait(latch); } },
+        countDown: { arity: 0, *call(latch, args, { scheduler }) { scheduler.latchCountDown(latch); } },
+        getCount: { arity: 0, *call(latch, args, { scheduler }) { return scheduler.latchCount(latch); } },
+    }],
+    ['CyclicBarrier', {
+        await: {
+            arity: 0,
+            *call(barrier, args, { scheduler, state }) {
+                const action = barrier.barrierAction;
+                const runBarrierAction = action
+                    ? () => invokeObjectMethodGen(action, 'run', [], state)
+                    : null;
+                return yield* scheduler.barrierAwait(barrier, runBarrierAction);
+            },
+        },
+        reset: { arity: 0, *call(barrier, args, { scheduler }) { scheduler.barrierReset(barrier); } },
+        getParties: {
+            arity: 0,
+            *call(barrier, args, { scheduler }) { return scheduler.barrierParties(barrier); },
+        },
+        getNumberWaiting: {
+            arity: 0,
+            *call(barrier, args, { scheduler }) { return scheduler.barrierNumberWaiting(barrier); },
+        },
+        isBroken: { arity: 0, *call(barrier, args, { scheduler }) { return scheduler.barrierIsBroken(barrier); } },
+    }],
+    ['Exchanger', {
+        exchange: {
+            arity: 1,
+            *call(exchanger, args, { scheduler }) { return yield* scheduler.exchange(exchanger, args[0]); },
+        },
+    }],
+    ['FutureTask', {
+        run: { arity: 0, *call(future, args, { state }) { return yield* runFutureTaskGen(future, state); } },
+        get: {
+            arity: 0,
+            *call(future, args, { scheduler }) { return yield* futureTaskGetGen(scheduler, future); },
+        },
+        isDone: {
+            arity: 0,
+            *call(future, args, { scheduler }) { return scheduler.futureTaskStatus(future).isDone; },
+        },
+        isCancelled: {
+            arity: 0,
+            *call(future, args, { scheduler }) { return scheduler.futureTaskStatus(future).isCancelled; },
+        },
+        cancel: {
+            arity: 1,
+            *call(future, args, { scheduler }) { return scheduler.futureTaskCancel(future, Boolean(args[0])); },
+        },
+    }],
+    ['ExecutorService', {
+        execute: {
+            arity: 1,
+            *call(executor, args, { scheduler }) {
+                scheduler.executorExecute(executor, requireExecutorTask(args[0]), runRunnableGen);
+            },
+        },
+        submit: {
+            arity: [1, 2],
+            *call(executor, args, { scheduler, state }) {
+                const task = requireExecutorTask(args[0]);
+                // submit(Callable) keeps call()'s result; submit(Runnable[, result]) runs run().
+                const isCallable = args.length === 1 && task.__className &&
+                    findMethod(state, task.__className, 'call', 0, false);
+                const future = state.runtime.createObject('FutureTask',
+                    isCallable ? [task] : [task, args.length > 1 ? args[1] : null]);
+                scheduler.executorExecute(executor, future, runRunnableGen);
+                return future;
+            },
+        },
+        shutdown: { arity: 0, *call(executor, args, { scheduler }) { scheduler.executorShutdown(executor); } },
+        shutdownNow: {
+            arity: 0,
+            *call(executor, args, { scheduler, state }) {
+                const pending = state.runtime.createObject('ArrayList', []);
+                pending.values.push(...scheduler.executorShutdownNow(executor));
+                return pending;
+            },
+        },
+        isShutdown: {
+            arity: 0,
+            *call(executor, args, { scheduler }) { return scheduler.executorIsShutdown(executor); },
+        },
+        isTerminated: {
+            arity: 0,
+            *call(executor, args, { scheduler }) { return scheduler.executorIsTerminated(executor); },
+        },
+    }],
+    ['ArrayBlockingQueue', BLOCKING_QUEUE_METHODS],
+    ['LinkedBlockingQueue', BLOCKING_QUEUE_METHODS],
+    ['SynchronousQueue', BLOCKING_QUEUE_METHODS],
+]);
+
+/** The simple class name of a library object, such as `Semaphore` for `java.util.concurrent.Semaphore`. */
+function concurrentClassName(receiver) {
+    if (!receiver || typeof receiver !== 'object') return null;
+    if (receiver.__kind !== 'object' && receiver.__kind !== 'condition') return null;
+    const name = String(receiver.className ?? '');
+    return name.slice(name.lastIndexOf('.') + 1);
 }
 
 export function* tryConcurrentOperationGen(receiver, methodName, args, state) {
     const scheduler = state.scheduler;
     if (!scheduler) return CONCURRENT_OPERATION_NOT_HANDLED;
+    const className = concurrentClassName(receiver);
+    const methods = CONCURRENT_METHODS.get(className);
+    if (!methods || !Object.hasOwn(methods, methodName)) return CONCURRENT_OPERATION_NOT_HANDLED;
 
+    const method = methods[methodName];
     try {
-        if (isConcurrentLibraryInstance(receiver, 'AtomicBoolean') &&
-            methodName === 'compareAndSet') {
-            requireConcurrentArity('AtomicBoolean', methodName, args, 2);
-            const changed = state.runtime.callMethod(receiver, methodName, args);
-            if (!changed) yield* scheduler.yieldNow();
-            return changed;
-        }
-
-        if (isConcurrentLibraryInstance(receiver, 'Semaphore')) {
-            switch (methodName) {
-                case 'acquire':
-                    if (args.length > 1) requireConcurrentArity('Semaphore', methodName, args, 0);
-                    yield* scheduler.semaphoreAcquire(receiver, args.length ? args[0] : 1);
-                    return undefined;
-                case 'acquireUninterruptibly':
-                    if (args.length > 1) requireConcurrentArity('Semaphore', methodName, args, 0);
-                    yield* scheduler.semaphoreAcquire(receiver, args.length ? args[0] : 1, false);
-                    return undefined;
-                case 'release':
-                    if (args.length > 1) requireConcurrentArity('Semaphore', methodName, args, 0);
-                    scheduler.semaphoreRelease(receiver, args.length ? args[0] : 1);
-                    return undefined;
-                case 'availablePermits':
-                    requireConcurrentArity('Semaphore', methodName, args, 0);
-                    return scheduler.semaphoreAvailablePermits(receiver);
-                default:
-                    return CONCURRENT_OPERATION_NOT_HANDLED;
-            }
-        }
-
-        if (isConcurrentLibraryInstance(receiver, 'ReentrantLock')) {
-            switch (methodName) {
-                case 'lock':
-                    requireConcurrentArity('ReentrantLock', methodName, args, 0);
-                    yield* scheduler.lock(receiver);
-                    return undefined;
-                case 'unlock':
-                    requireConcurrentArity('ReentrantLock', methodName, args, 0);
-                    scheduler.unlock(receiver);
-                    return undefined;
-                case 'tryLock':
-                    requireConcurrentArity('ReentrantLock', methodName, args, 0);
-                    return scheduler.tryLock(receiver);
-                case 'isLocked':
-                    requireConcurrentArity('ReentrantLock', methodName, args, 0);
-                    return scheduler.lockIsLocked(receiver);
-                case 'isHeldByCurrentThread':
-                    requireConcurrentArity('ReentrantLock', methodName, args, 0);
-                    return scheduler.lockIsHeldByCurrentThread(receiver);
-                case 'getHoldCount':
-                    requireConcurrentArity('ReentrantLock', methodName, args, 0);
-                    return scheduler.lockHoldCount(receiver);
-                case 'newCondition':
-                    requireConcurrentArity('ReentrantLock', methodName, args, 0);
-                    return scheduler.newCondition(receiver);
-                default:
-                    return CONCURRENT_OPERATION_NOT_HANDLED;
-            }
-        }
-
-        if (isConcurrentLibraryInstance(receiver, 'Condition')) {
-            switch (methodName) {
-                case 'await':
-                    requireConcurrentArity('Condition', methodName, args, 0);
-                    yield* scheduler.conditionAwait(receiver);
-                    return undefined;
-                case 'signal':
-                    requireConcurrentArity('Condition', methodName, args, 0);
-                    scheduler.conditionSignal(receiver);
-                    return undefined;
-                case 'signalAll':
-                    requireConcurrentArity('Condition', methodName, args, 0);
-                    scheduler.conditionSignal(receiver, true);
-                    return undefined;
-                default:
-                    return CONCURRENT_OPERATION_NOT_HANDLED;
-            }
-        }
-
-        if (isConcurrentLibraryInstance(receiver, 'CountDownLatch')) {
-            return yield* callCountDownLatchGen(scheduler, receiver, methodName, args);
-        }
-        if (isConcurrentLibraryInstance(receiver, 'CyclicBarrier')) {
-            return yield* callCyclicBarrierGen(scheduler, receiver, methodName, args, state);
-        }
-        if (isConcurrentLibraryInstance(receiver, 'Exchanger') && methodName === 'exchange') {
-            requireConcurrentArity('Exchanger', methodName, args, 1);
-            return yield* scheduler.exchange(receiver, args[0]);
-        }
-        if (isConcurrentLibraryInstance(receiver, 'FutureTask')) {
-            return yield* callFutureTaskGen(scheduler, receiver, methodName, args, state);
-        }
-        if (isConcurrentLibraryInstance(receiver, 'ExecutorService')) {
-            return yield* callExecutorServiceGen(scheduler, receiver, methodName, args, state);
-        }
-        const queueClassName = blockingQueueClassName(receiver);
-        if (queueClassName) {
-            return yield* callBlockingQueueGen(scheduler, receiver, queueClassName, methodName, args);
-        }
+        requireConcurrentArity(className, methodName, args, method.arity);
+        return yield* method.call(receiver, args, { scheduler, state, className });
     } catch (error) {
         throw normalizeBuiltinFailure(error);
     }
-    return CONCURRENT_OPERATION_NOT_HANDLED;
 }
 
-const BLOCKING_QUEUE_CLASS_NAMES = new Set(['ArrayBlockingQueue', 'LinkedBlockingQueue', 'SynchronousQueue']);
-
-function blockingQueueClassName(receiver) {
-    if (!receiver || typeof receiver !== 'object' || receiver.__kind !== 'object') return null;
-    const name = String(receiver.className ?? '');
-    const simpleName = name.slice(name.lastIndexOf('.') + 1);
-    return BLOCKING_QUEUE_CLASS_NAMES.has(simpleName) ? simpleName : null;
-}
-
-function* callCountDownLatchGen(scheduler, latch, methodName, args) {
-    switch (methodName) {
-        case 'await':
-            requireConcurrentArity('CountDownLatch', methodName, args, 0);
-            yield* scheduler.latchAwait(latch);
-            return undefined;
-        case 'countDown':
-            requireConcurrentArity('CountDownLatch', methodName, args, 0);
-            scheduler.latchCountDown(latch);
-            return undefined;
-        case 'getCount':
-            requireConcurrentArity('CountDownLatch', methodName, args, 0);
-            return scheduler.latchCount(latch);
-        default:
-            return CONCURRENT_OPERATION_NOT_HANDLED;
-    }
-}
-
-function* callCyclicBarrierGen(scheduler, barrier, methodName, args, state) {
-    switch (methodName) {
-        case 'await': {
-            requireConcurrentArity('CyclicBarrier', methodName, args, 0);
-            const action = barrier.barrierAction;
-            const runBarrierAction = action
-                ? () => invokeObjectMethodGen(action, 'run', [], state)
-                : null;
-            return yield* scheduler.barrierAwait(barrier, runBarrierAction);
-        }
-        case 'reset':
-            requireConcurrentArity('CyclicBarrier', methodName, args, 0);
-            scheduler.barrierReset(barrier);
-            return undefined;
-        case 'getParties':
-            requireConcurrentArity('CyclicBarrier', methodName, args, 0);
-            return scheduler.barrierParties(barrier);
-        case 'getNumberWaiting':
-            requireConcurrentArity('CyclicBarrier', methodName, args, 0);
-            return scheduler.barrierNumberWaiting(barrier);
-        case 'isBroken':
-            requireConcurrentArity('CyclicBarrier', methodName, args, 0);
-            return scheduler.barrierIsBroken(barrier);
-        default:
-            return CONCURRENT_OPERATION_NOT_HANDLED;
-    }
+function requireQueueHead(head, className) {
+    if (head === null) throw queueException('NoSuchElementException', className + ' is empty');
+    return head;
 }
 
 // ── FutureTask, ExecutorService and Thread targets ──────────────────────────
@@ -386,28 +450,6 @@ function* futureTaskGetGen(scheduler, future) {
         'ExecutionException', [outcome.error.message], outcome.error.value));
 }
 
-function* callFutureTaskGen(scheduler, future, methodName, args, state) {
-    switch (methodName) {
-        case 'run':
-            requireConcurrentArity('FutureTask', methodName, args, 0);
-            return yield* runFutureTaskGen(future, state);
-        case 'get':
-            requireConcurrentArity('FutureTask', methodName, args, 0);
-            return yield* futureTaskGetGen(scheduler, future);
-        case 'isDone':
-            requireConcurrentArity('FutureTask', methodName, args, 0);
-            return scheduler.futureTaskStatus(future).isDone;
-        case 'isCancelled':
-            requireConcurrentArity('FutureTask', methodName, args, 0);
-            return scheduler.futureTaskStatus(future).isCancelled;
-        case 'cancel':
-            requireConcurrentArity('FutureTask', methodName, args, 1);
-            return scheduler.futureTaskCancel(future, Boolean(args[0]));
-        default:
-            return CONCURRENT_OPERATION_NOT_HANDLED;
-    }
-}
-
 function requireExecutorTask(task) {
     if (task === null || task === undefined) {
         throw queueException('NullPointerException', 'An executor cannot run a null task');
@@ -415,102 +457,10 @@ function requireExecutorTask(task) {
     return task;
 }
 
-function* callExecutorServiceGen(scheduler, executor, methodName, args, state) {
-    switch (methodName) {
-        case 'execute':
-            requireConcurrentArity('ExecutorService', methodName, args, 1);
-            scheduler.executorExecute(executor, requireExecutorTask(args[0]), runRunnableGen);
-            return undefined;
-        case 'submit': {
-            if (args.length !== 2) requireConcurrentArity('ExecutorService', methodName, args, 1);
-            const task = requireExecutorTask(args[0]);
-            // submit(Callable) keeps call()'s result; submit(Runnable[, result]) runs run().
-            const isCallable = args.length === 1 && task.__className &&
-                findMethod(state, task.__className, 'call', 0, false);
-            const future = state.runtime.createObject('FutureTask',
-                isCallable ? [task] : [task, args.length > 1 ? args[1] : null]);
-            scheduler.executorExecute(executor, future, runRunnableGen);
-            return future;
-        }
-        case 'shutdown':
-            requireConcurrentArity('ExecutorService', methodName, args, 0);
-            scheduler.executorShutdown(executor);
-            return undefined;
-        case 'shutdownNow': {
-            requireConcurrentArity('ExecutorService', methodName, args, 0);
-            const pending = state.runtime.createObject('ArrayList', []);
-            pending.values.push(...scheduler.executorShutdownNow(executor));
-            return pending;
-        }
-        case 'isShutdown':
-            requireConcurrentArity('ExecutorService', methodName, args, 0);
-            return scheduler.executorIsShutdown(executor);
-        case 'isTerminated':
-            requireConcurrentArity('ExecutorService', methodName, args, 0);
-            return scheduler.executorIsTerminated(executor);
-        default:
-            return CONCURRENT_OPERATION_NOT_HANDLED;
-    }
-}
-
 function queueException(typeName, message) {
     const error = new Error(message);
     error.hamsterExceptionType = typeName;
     return error;
-}
-
-function* callBlockingQueueGen(scheduler, queue, className, methodName, args) {
-    switch (methodName) {
-        case 'put':
-            requireConcurrentArity(className, methodName, args, 1);
-            yield* scheduler.queuePut(queue, args[0]);
-            return undefined;
-        case 'take':
-            requireConcurrentArity(className, methodName, args, 0);
-            return yield* scheduler.queueTake(queue);
-        case 'offer':
-            requireConcurrentArity(className, methodName, args, 1);
-            return scheduler.queueOffer(queue, args[0]);
-        case 'add':
-            requireConcurrentArity(className, methodName, args, 1);
-            if (!scheduler.queueOffer(queue, args[0])) {
-                throw queueException('IllegalStateException', 'Queue full');
-            }
-            return true;
-        case 'poll':
-            requireConcurrentArity(className, methodName, args, 0);
-            return scheduler.queuePoll(queue);
-        case 'remove': {
-            requireConcurrentArity(className, methodName, args, 0);
-            const head = scheduler.queuePoll(queue);
-            if (head === null) throw queueException('NoSuchElementException', className + ' is empty');
-            return head;
-        }
-        case 'peek':
-            requireConcurrentArity(className, methodName, args, 0);
-            return scheduler.queuePeek(queue);
-        case 'element': {
-            requireConcurrentArity(className, methodName, args, 0);
-            const head = scheduler.queuePeek(queue);
-            if (head === null) throw queueException('NoSuchElementException', className + ' is empty');
-            return head;
-        }
-        case 'size':
-            requireConcurrentArity(className, methodName, args, 0);
-            return scheduler.queueSize(queue);
-        case 'isEmpty':
-            requireConcurrentArity(className, methodName, args, 0);
-            return scheduler.queueSize(queue) === 0;
-        case 'remainingCapacity':
-            requireConcurrentArity(className, methodName, args, 0);
-            return scheduler.queueRemainingCapacity(queue);
-        case 'clear':
-            requireConcurrentArity(className, methodName, args, 0);
-            scheduler.queueClear(queue);
-            return undefined;
-        default:
-            return CONCURRENT_OPERATION_NOT_HANDLED;
-    }
 }
 
 function timerArgumentError(message) {
