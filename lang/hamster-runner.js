@@ -1,4 +1,4 @@
-import { ASTNodeType } from './hamster-parser.js';
+import { ASTNodeType } from './hamster-parser.ts';
 import { isJavaChar } from './hamster-char.ts';
 import { HamsterLanguageException, exceptionMatchesType, javaException } from './hamster-exceptions.ts';
 import {

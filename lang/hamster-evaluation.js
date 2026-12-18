@@ -4,7 +4,7 @@
  * runaway evaluations. The runner's `evaluateExpression` runs the expression
  * itself, because that needs the interpreter.
  */
-import { ASTNodeType } from './hamster-parser.js';
+import { ASTNodeType } from './hamster-parser.ts';
 
 const DEBUG_EVALUATION_STEP_LIMIT = 10000;
 

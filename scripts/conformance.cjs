@@ -97,7 +97,7 @@ async function main() {
         return;
     }
 
-    const parserPath = path.resolve(__dirname, '..', 'lang', 'hamster-parser.js');
+    const parserPath = path.resolve(__dirname, '..', 'lang', 'hamster-parser.ts');
     const parser = await import(pathToFileURL(parserPath).href);
 
     const countsByType = new Map();

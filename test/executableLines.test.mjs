@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { parseProgram, collectExecutableLines, findExecutableLineAtOrAfter } from '../lang/hamster-parser.js';
+import { parseProgram, collectExecutableLines, findExecutableLineAtOrAfter } from '../lang/hamster-parser.ts';
 
 function programLines(ast) {
     return collectExecutableLines(ast);

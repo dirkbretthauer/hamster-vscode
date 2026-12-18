@@ -1,6 +1,11 @@
-import { HamsterLexer, HamsterLexerError, TokenType, UnsupportedConstruct } from './hamster-lexer.js';
+import {
+    HamsterLexer, HamsterLexerError, TokenType, UnsupportedConstruct,
+    type HamsterLanguageError, type Token, type TokenLocation, type TokenTypeName, type TokenValue,
+    type UnsupportedConstructCode,
+} from './hamster-lexer.ts';
 
 export { UnsupportedConstruct };
+export type { HamsterLanguageError };
 
 export const ASTNodeType = Object.freeze({
     Program: 'Program',
@@ -48,12 +53,365 @@ export const ASTNodeType = Object.freeze({
     SuperExpression: 'SuperExpression',
 });
 
+type NodeTypes = typeof ASTNodeType;
+
+export interface SourceLocation {
+    line: number;
+    column: number;
+}
+
+interface NodeBase<Type extends NodeTypes[keyof NodeTypes]> {
+    type: Type;
+    loc: SourceLocation;
+}
+
+// ── Declarations ────────────────────────────────────────────────────────────
+
+/** The parsed program; compatibility programs also list every class method in `functions`. */
+export interface Program {
+    type: NodeTypes['Program'];
+    functions: FunctionDeclaration[];
+    globals: VariableDeclaration[];
+    classes: ClassLikeDeclaration[];
+}
+
+export type ParsedProgram = Program & { programType: ProgramTypeName };
+
+interface ClassMembers {
+    name: string;
+    typeParameters: string[];
+    superClass: string | null;
+    interfaces: string[];
+    modifiers: string[];
+    fields: FieldDeclaration[];
+    constructors: ConstructorDeclaration[];
+    methods: FunctionDeclaration[];
+    nestedClasses: ClassLikeDeclaration[];
+    initializerBlocks: InitializerBlock[];
+}
+
+/** A class, or a constant-only enum (`isEnum`) represented as one. */
+export interface ClassDeclaration extends NodeBase<NodeTypes['ClassDecl']>, ClassMembers {
+    isEnum?: true;
+    enumConstants?: string[];
+}
+
+export interface InterfaceDeclaration extends NodeBase<NodeTypes['InterfaceDecl']>, ClassMembers {
+    isEnum?: undefined;
+    enumConstants?: undefined;
+}
+
+export type ClassLikeDeclaration = ClassDeclaration | InterfaceDeclaration;
+
+/** A `{ … }` or `static { … }` block in a class body; not an AST node of its own. */
+export interface InitializerBlock {
+    body: BlockStatement;
+    isStatic: boolean;
+    order: number;
+}
+
+/** A top-level function, or a method; only methods carry modifiers and their owner class. */
+export interface FunctionDeclaration extends NodeBase<NodeTypes['FunctionDecl']> {
+    name: string;
+    returnType: string;
+    typeParameters: string[];
+    parameters: Parameter[];
+    /** null for an abstract or interface method. */
+    body: BlockStatement | null;
+    modifiers?: string[];
+    owner?: string;
+}
+
+export interface FieldDeclaration extends NodeBase<NodeTypes['FieldDecl']> {
+    varType: string;
+    name: string;
+    initializer: VariableInitializer | null;
+    modifiers: string[];
+    /** Position among the class's field initializers and initializer blocks, which run in order. */
+    order?: number;
+}
+
+export interface ConstructorDeclaration extends NodeBase<NodeTypes['ConstructorDecl']> {
+    name: string;
+    parameters: Parameter[];
+    body: BlockStatement;
+    modifiers: string[];
+}
+
+export interface Parameter extends NodeBase<NodeTypes['Parameter']> {
+    name: string;
+    paramType: string;
+    isVarargs: boolean;
+}
+
+// ── Statements ──────────────────────────────────────────────────────────────
+
+export interface BlockStatement extends NodeBase<NodeTypes['Block']> {
+    statements: Statement[];
+}
+
+export interface VariableDeclaration extends NodeBase<NodeTypes['VariableDecl']> {
+    varType: string;
+    name: string;
+    initializer: VariableInitializer | null;
+}
+
+/** `int a = 1, b;`: the declarations run in order in the current scope. */
+export interface VariableDeclarationGroup extends NodeBase<NodeTypes['VariableDeclarationGroup']> {
+    declarations: VariableDeclaration[];
+}
+
+export interface AssignmentStatement extends NodeBase<NodeTypes['Assignment']> {
+    /** The variable name when the target is a bare identifier. */
+    name: string | null;
+    target: AssignmentTarget;
+    operator: string;
+    value: Expression;
+}
+
+export interface ExpressionStatement extends NodeBase<NodeTypes['ExpressionStmt']> {
+    expression: Expression;
+}
+
+export interface IfStatement extends NodeBase<NodeTypes['IfStatement']> {
+    test: Expression;
+    consequent: Statement;
+    alternate: Statement | null;
+}
+
+/** Also a desugared `for` loop, whose update runs after the body and after `continue`. */
+export interface WhileStatement extends NodeBase<NodeTypes['WhileStatement']> {
+    test: Expression;
+    body: Statement;
+    update?: AssignmentStatement | ExpressionStatement | null;
+}
+
+export interface DoWhileStatement extends NodeBase<NodeTypes['DoWhileStatement']> {
+    test: Expression;
+    body: Statement;
+}
+
+export interface ForEachStatement extends NodeBase<NodeTypes['ForEachStatement']> {
+    varType: string;
+    name: string;
+    iterable: Expression;
+    body: Statement;
+}
+
+export interface SwitchStatement extends NodeBase<NodeTypes['SwitchStatement']> {
+    discriminant: Expression;
+    cases: SwitchCase[];
+}
+
+export interface SwitchCase extends NodeBase<NodeTypes['SwitchCase']> {
+    /** null for `default`. */
+    test: Expression | null;
+    statements: Statement[];
+}
+
+export interface BreakStatement extends NodeBase<NodeTypes['BreakStatement']> {}
+
+export interface ContinueStatement extends NodeBase<NodeTypes['ContinueStatement']> {}
+
+export interface TryStatement extends NodeBase<NodeTypes['TryStatement']> {
+    block: BlockStatement;
+    handlers: CatchClause[];
+    finalizer: BlockStatement | null;
+}
+
+export interface CatchClause extends NodeBase<NodeTypes['CatchClause']> {
+    paramType: string;
+    paramName: string;
+    body: BlockStatement;
+}
+
+export interface ThrowStatement extends NodeBase<NodeTypes['ThrowStatement']> {
+    argument: Expression;
+}
+
+export interface SynchronizedStatement extends NodeBase<NodeTypes['SynchronizedStatement']> {
+    lock: Expression;
+    body: BlockStatement;
+}
+
+export interface ReturnStatement extends NodeBase<NodeTypes['ReturnStatement']> {
+    argument: Expression | null;
+}
+
+export type Statement =
+    | BlockStatement
+    | VariableDeclaration
+    | VariableDeclarationGroup
+    | AssignmentStatement
+    | ExpressionStatement
+    | IfStatement
+    | WhileStatement
+    | DoWhileStatement
+    | ForEachStatement
+    | SwitchStatement
+    | BreakStatement
+    | ContinueStatement
+    | TryStatement
+    | ThrowStatement
+    | SynchronizedStatement
+    | ReturnStatement;
+
+// ── Expressions ─────────────────────────────────────────────────────────────
+
+export interface ConditionalExpression extends NodeBase<NodeTypes['ConditionalExpression']> {
+    test: Expression;
+    consequent: Expression;
+    alternate: Expression;
+}
+
+export interface BinaryExpression extends NodeBase<NodeTypes['BinaryExpression']> {
+    operator: string;
+    left: Expression;
+    right: Expression;
+}
+
+export interface UnaryExpression extends NodeBase<NodeTypes['UnaryExpression']> {
+    operator: string;
+    argument: Expression;
+}
+
+/** What `++` and `--` may update. */
+export type UpdateTarget = Identifier | MemberExpression | IndexExpression;
+
+export interface PrefixExpression extends NodeBase<NodeTypes['PrefixExpression']> {
+    operator: string;
+    argument: UpdateTarget;
+}
+
+export interface PostfixExpression extends NodeBase<NodeTypes['PostfixExpression']> {
+    operator: string;
+    argument: UpdateTarget;
+}
+
+export interface CastExpression extends NodeBase<NodeTypes['CastExpression']> {
+    targetType: string;
+    arrayDimensions: number;
+    argument: Expression;
+}
+
+export interface InstanceofExpression extends NodeBase<NodeTypes['InstanceofExpression']> {
+    argument: Expression;
+    targetType: string;
+    arrayDimensions: number;
+}
+
+export interface ClassLiteral extends NodeBase<NodeTypes['ClassLiteral']> {
+    /** Simple name: types resolve without their package. */
+    typeName: string;
+}
+
+export type Literal = NodeBase<NodeTypes['Literal']> & (
+    | { literalType: 'int'; value: number }
+    | { literalType: 'boolean'; value: boolean }
+    | { literalType: 'string' | 'char'; value: string }
+    | { literalType: 'null'; value: null }
+);
+
+export interface Identifier extends NodeBase<NodeTypes['Identifier']> {
+    name: string;
+}
+
+export interface CallExpression extends NodeBase<NodeTypes['CallExpression']> {
+    callee: Expression;
+    arguments: Expression[];
+}
+
+export interface MemberExpression extends NodeBase<NodeTypes['MemberExpression']> {
+    object: Expression;
+    property: string;
+}
+
+export interface IndexExpression extends NodeBase<NodeTypes['IndexExpression']> {
+    object: Expression;
+    index: Expression;
+}
+
+/** An object creation (`arguments`) or an array creation (`dimensions`, `initializer`). */
+export interface NewExpression extends NodeBase<NodeTypes['NewExpression']> {
+    callee: Identifier | MemberExpression;
+    arguments: Expression[];
+    /** One entry per `[]`; null where the size is left out (`new int[3][]`). */
+    dimensions: (Expression | null)[];
+    initializer: ArrayInitializer | null;
+}
+
+export interface ThisExpression extends NodeBase<NodeTypes['ThisExpression']> {}
+
+export interface SuperExpression extends NodeBase<NodeTypes['SuperExpression']> {}
+
+export type Expression =
+    | ConditionalExpression
+    | BinaryExpression
+    | UnaryExpression
+    | PrefixExpression
+    | PostfixExpression
+    | CastExpression
+    | InstanceofExpression
+    | ClassLiteral
+    | Literal
+    | Identifier
+    | CallExpression
+    | MemberExpression
+    | IndexExpression
+    | NewExpression
+    | ThisExpression
+    | SuperExpression;
+
+export type AssignmentTarget = UpdateTarget | ThisExpression | SuperExpression;
+
+/** `{ 1, { 2, 3 } }`, only valid as a declaration's initializer or after `new T[]`. */
+export interface ArrayInitializer extends NodeBase<NodeTypes['ArrayInitializer']> {
+    elements: VariableInitializer[];
+}
+
+export type VariableInitializer = Expression | ArrayInitializer;
+
+/** Every node the parser produces. `ForStatement` has none: `for` loops become while loops. */
+export type AstNode =
+    | Program
+    | ClassLikeDeclaration
+    | FunctionDeclaration
+    | FieldDeclaration
+    | ConstructorDeclaration
+    | Parameter
+    | Statement
+    | SwitchCase
+    | CatchClause
+    | Expression
+    | ArrayInitializer;
+
+export interface ParseOptions {
+    /** Whether the program must define `void main()`; parseProgram defaults it to true except for class files. */
+    requireMain?: boolean;
+    /** Parse object-oriented programs with classes; parseProgram defaults it to true. */
+    compatibility?: boolean;
+    /** Report unparseable top-level code instead of skipping it. */
+    strict?: boolean;
+    /** Collects recoverable errors instead of stopping at the first one. */
+    errors?: HamsterLanguageError[];
+}
+
+/** A token the parser matched as an identifier, keyword, symbol, operator, or string/char literal. */
+type TextToken = Token & { value: string };
+
 export class HamsterParserError extends Error {
+    token: TokenLocation | null | undefined;
+    unsupportedConstruct: UnsupportedConstructCode | null;
+
     /**
-     * @param {string|null} unsupportedConstruct one of `UnsupportedConstruct`, set only for
+     * @param unsupportedConstruct one of `UnsupportedConstruct`, set only for
      *   recognised-but-unsupported Java syntax so tools can tell known gaps from real errors.
      */
-    constructor(message, token, unsupportedConstruct = null) {
+    constructor(
+        message: string,
+        token?: TokenLocation | null,
+        unsupportedConstruct: UnsupportedConstructCode | null = null
+    ) {
         const location = token ? ` (line ${token.line}, column ${token.column})` : '';
         super(message + location);
         this.name = 'HamsterParserError';
@@ -62,11 +420,11 @@ export class HamsterParserError extends Error {
     }
 }
 
-const UNSUPPORTED_CONSTRUCT_MESSAGES = Object.freeze({
+const UNSUPPORTED_CONSTRUCT_MESSAGES: Readonly<Record<UnsupportedConstructCode, string>> = Object.freeze({
     [UnsupportedConstruct.EnumBody]: 'Enums with constructors, fields, or methods are not supported',
 });
 
-function unsupportedConstructError(construct, token) {
+function unsupportedConstructError(construct: UnsupportedConstructCode, token: TokenLocation): HamsterParserError {
     return new HamsterParserError(UNSUPPORTED_CONSTRUCT_MESSAGES[construct], token, construct);
 }
 
@@ -82,7 +440,9 @@ export const ProgramType = Object.freeze({
     Lego: 'lego',
 });
 
-const PROGRAM_TYPE_MARKERS = new Map([
+export type ProgramTypeName = (typeof ProgramType)[keyof typeof ProgramType];
+
+const PROGRAM_TYPE_MARKERS = new Map<string, ProgramTypeName>([
     ['imperative program', ProgramType.Imperative],
     ['object-oriented program', ProgramType.ObjectOriented],
     ['class', ProgramType.Class],
@@ -94,7 +454,7 @@ const PROGRAM_TYPE_MARKERS = new Map([
     ['lego program', ProgramType.Lego],
 ]);
 
-function readProgramTypeMarker(source) {
+function readProgramTypeMarker(source: string): string | null {
     const marker = /^\uFEFF?\s*\/\*\s*([^*]+?)\s*\*\//.exec(source ?? '');
     if (!marker) return null;
     const markerText = marker[1];
@@ -104,21 +464,23 @@ function readProgramTypeMarker(source) {
     return null;
 }
 
-export function detectProgramType(source) {
+/** undefined for a program-type marker comment that names no known type, such as `foo program`. */
+export function detectProgramType(source: string): ProgramTypeName | undefined {
     const marker = readProgramTypeMarker(source);
     return marker ? PROGRAM_TYPE_MARKERS.get(marker) : ProgramType.Imperative;
 }
 
-export function parseProgram(source, options = {}) {
+export function parseProgram(source: string, options: ParseOptions = {}): ParsedProgram {
     const marker = readProgramTypeMarker(source);
     const programType = marker ? PROGRAM_TYPE_MARKERS.get(marker) : ProgramType.Imperative;
-    if (marker && !programType) {
+    // Without a marker the type is Imperative, so only an unknown marker leaves it undefined.
+    if (!programType) {
         throw new HamsterParserError(
             `Unsupported program type marker '${marker}'`,
             { line: 1, column: 1 }
         );
     }
-    const supportedTypes = new Set([
+    const supportedTypes = new Set<ProgramTypeName>([
         ProgramType.Imperative,
         ProgramType.ObjectOriented,
         ProgramType.Class,
@@ -129,7 +491,7 @@ export function parseProgram(source, options = {}) {
             { line: 1, column: 1 }
         );
     }
-    const parserOptions = {
+    const parserOptions: ParseOptions = {
         ...options,
         compatibility: options.compatibility !== undefined
             ? options.compatibility
@@ -145,7 +507,7 @@ export function parseProgram(source, options = {}) {
     return { ...ast, programType };
 }
 
-export function parseExpression(source) {
+export function parseExpression(source: string): Expression {
     const parser = new Parser(source);
     const expression = parser.parseExpression();
     if (!parser.isAtEnd()) {
@@ -154,8 +516,8 @@ export function parseExpression(source) {
     return expression;
 }
 
-export function collectProgramErrors(source, options = {}) {
-    const errors = [];
+export function collectProgramErrors(source: string, options: ParseOptions = {}): HamsterLanguageError[] {
+    const errors: HamsterLanguageError[] = [];
     try {
         parseProgram(source, {
             ...options,
@@ -173,7 +535,7 @@ export function collectProgramErrors(source, options = {}) {
     return errors;
 }
 
-const EXECUTABLE_STATEMENT_TYPES = new Set([
+const EXECUTABLE_STATEMENT_TYPES = new Set<string>([
     ASTNodeType.VariableDecl,
     ASTNodeType.Assignment,
     ASTNodeType.ExpressionStmt,
@@ -190,9 +552,9 @@ const EXECUTABLE_STATEMENT_TYPES = new Set([
     ASTNodeType.ForEachStatement,
 ]);
 
-export function collectExecutableLines(ast) {
-    const lines = new Set();
-    const collectStatement = node => {
+export function collectExecutableLines(ast: Program): number[] {
+    const lines = new Set<number>();
+    const collectStatement = (node: Statement | null | undefined): void => {
         if (!node) return;
         if (node.type === ASTNodeType.Block) {
             for (const statement of node.statements || []) {
@@ -237,7 +599,7 @@ export function collectExecutableLines(ast) {
                 break;
         }
     };
-    const collectClass = declaration => {
+    const collectClass = (declaration: ClassLikeDeclaration): void => {
         for (const method of declaration.methods || []) {
             collectStatement(method.body);
         }
@@ -261,12 +623,19 @@ export function collectExecutableLines(ast) {
     return [...lines].sort((left, right) => left - right);
 }
 
-export function findExecutableLineAtOrAfter(requestedLine, executableLines) {
+export function findExecutableLineAtOrAfter(requestedLine: number, executableLines: number[]): number | null {
     return executableLines.find(line => line >= requestedLine) ?? null;
 }
 
 class Parser {
-    constructor(source, options = {}) {
+    errors: HamsterLanguageError[] | null;
+    tokens: Token[];
+    current: number;
+    breakableDepth: number;
+    loopDepth: number;
+    options: { requireMain: boolean; compatibility: boolean; strict: boolean };
+
+    constructor(source: string, options: ParseOptions = {}) {
         this.errors = Array.isArray(options.errors) ? options.errors : null;
         this.tokens = new HamsterLexer(source).tokenize(this.errors);
         this.current = 0;
@@ -279,7 +648,7 @@ class Parser {
         };
     }
 
-    parseProgram() {
+    parseProgram(): Program {
         if (this.options.compatibility) {
             return this.parseCompatibilityProgram();
         }
@@ -289,8 +658,8 @@ class Parser {
             }
             return { type: ASTNodeType.Program, functions: [], globals: [], classes: [] };
         }
-        const functions = [];
-        const globals = [];
+        const functions: FunctionDeclaration[] = [];
+        const globals: VariableDeclaration[] = [];
         // Parse global variable declarations before main()
         while (!this.isAtEnd() && this.isTypeKeywordAhead() && !this.isFunctionAhead()) {
             globals.push(...declarationsOf(this.parseVariableDeclaration()));
@@ -308,10 +677,10 @@ class Parser {
         return { type: ASTNodeType.Program, functions, globals, classes: [] };
     }
 
-    parseCompatibilityProgram() {
-        const functions = [];
-        const globals = [];
-        const classes = [];
+    parseCompatibilityProgram(): Program {
+        const functions: FunctionDeclaration[] = [];
+        const globals: VariableDeclaration[] = [];
+        const classes: ClassLikeDeclaration[] = [];
         while (!this.isAtEnd()) {
             try {
                 if (this.checkKeyword('package') || this.checkKeyword('import')) {
@@ -357,7 +726,7 @@ class Parser {
         return { type: ASTNodeType.Program, functions, globals, classes };
     }
 
-    isClassLikeDeclarationAhead() {
+    isClassLikeDeclarationAhead(): boolean {
         let idx = this.current;
         while (this.isModifierToken(this.tokens[idx])) {
             idx += 1;
@@ -367,14 +736,14 @@ class Parser {
             (token.value === 'class' || token.value === 'interface');
     }
 
-    parseClassLikeDeclaration(leadingModifiers = null) {
+    parseClassLikeDeclaration(leadingModifiers: string[] | null = null): ClassLikeDeclaration {
         const modifiers = leadingModifiers || this.parseModifiers();
         const kindToken = this.advance();
         const nameToken = this.consumeIdentifier(`Expected ${kindToken.value} name`);
         const typeParameters = this.parseTypeParameters();
         const isInterface = kindToken.value === 'interface';
-        let superClass = null;
-        const interfaces = [];
+        let superClass: string | null = null;
+        const interfaces: string[] = [];
 
         if (this.matchKeyword('extends')) {
             if (isInterface) {
@@ -392,11 +761,11 @@ class Parser {
         }
 
         this.consumeSymbol('{', `Expected { to start ${kindToken.value} body`);
-        const fields = [];
-        const constructors = [];
-        const methods = [];
-        const nestedClasses = [];
-        const initializerBlocks = [];
+        const fields: FieldDeclaration[] = [];
+        const constructors: ConstructorDeclaration[] = [];
+        const methods: FunctionDeclaration[] = [];
+        const nestedClasses: ClassLikeDeclaration[] = [];
+        const initializerBlocks: InitializerBlock[] = [];
         let initializationOrder = 0;
         while (!this.checkSymbol('}') && !this.isAtEnd()) {
             if (this.matchSymbol(';')) {
@@ -474,7 +843,7 @@ class Parser {
         };
     }
 
-    parseConstructor(className, modifiers) {
+    parseConstructor(className: string, modifiers: string[]): ConstructorDeclaration {
         const nameToken = this.consumeIdentifier('Expected constructor name');
         const parameters = this.parseParameterList();
         this.parseThrowsClause();
@@ -489,7 +858,14 @@ class Parser {
         };
     }
 
-    parseMethodRest(nameToken, returnType, modifiers, owner, allowAbstract, typeParameters = []) {
+    parseMethodRest(
+        nameToken: TextToken,
+        returnType: string,
+        modifiers: string[],
+        owner: string,
+        allowAbstract: boolean,
+        typeParameters: string[] = []
+    ): FunctionDeclaration {
         const parameters = this.parseParameterList();
         this.parseThrowsClause();
         let body = null;
@@ -513,14 +889,14 @@ class Parser {
         };
     }
 
-    parseFieldRest(nameToken, varType, modifiers) {
-        const fields = [];
+    parseFieldRest(nameToken: TextToken, varType: string, modifiers: string[]): FieldDeclaration[] {
+        const fields: FieldDeclaration[] = [];
         let currentName = nameToken;
         do {
             while (this.matchSymbol('[')) {
                 this.consumeSymbol(']', 'Expected ] after [ in field declarator');
             }
-            let initializer = null;
+            let initializer: VariableInitializer | null = null;
             if (this.matchOperator('=')) {
                 initializer = this.parseVariableInitializer();
             }
@@ -541,7 +917,7 @@ class Parser {
         return fields;
     }
 
-    parseParameterList() {
+    parseParameterList(): Parameter[] {
         this.consumeSymbol('(', 'Expected ( before parameter list');
         const parameters = this.parseParameters();
         this.consumeSymbol(')', 'Expected ) after parameter list');
@@ -549,8 +925,8 @@ class Parser {
     }
 
     /** Comma-separated parameters up to (not including) `)`; only the last may be varargs. */
-    parseParameters() {
-        const parameters = [];
+    parseParameters(): Parameter[] {
+        const parameters: Parameter[] = [];
         if (this.checkSymbol(')')) return parameters;
         do {
             const parameterToken = this.peek();
@@ -564,7 +940,7 @@ class Parser {
     }
 
     /** `...` after a parameter type marks a varargs parameter (`int... values`). */
-    matchVarargsEllipsis() {
+    matchVarargsEllipsis(): boolean {
         if (!(this.checkSymbol('.') && this.checkNextSymbol('.'))) return false;
         this.advance();
         this.advance();
@@ -572,7 +948,7 @@ class Parser {
         return true;
     }
 
-    parseThrowsClause() {
+    parseThrowsClause(): void {
         if (!this.matchKeyword('throws')) {
             return;
         }
@@ -581,7 +957,7 @@ class Parser {
         } while (this.matchSymbol(','));
     }
 
-    parseFunction(requireMain) {
+    parseFunction(requireMain: boolean): FunctionDeclaration {
         this.skipModifiers();
         const typeParameters = this.parseTypeParameters();
         const returnToken = this.consumeTypeName(true);
@@ -606,7 +982,7 @@ class Parser {
         };
     }
 
-    parseParameter() {
+    parseParameter(): Parameter {
         this.skipModifiers();
         const typeToken = this.consumeTypeName(false);
 
@@ -629,9 +1005,9 @@ class Parser {
         };
     }
 
-    parseBlock() {
+    parseBlock(): BlockStatement {
         const lbrace = this.consumeSymbol('{', 'Expected { to start block');
-        const statements = [];
+        const statements: Statement[] = [];
         while (!this.checkSymbol('}') && !this.isAtEnd()) {
             try {
                 statements.push(this.parseStatement());
@@ -650,7 +1026,7 @@ class Parser {
         };
     }
 
-    parseStatement() {
+    parseStatement(): Statement {
         if (this.matchSymbol(';')) {
             return {
                 type: ASTNodeType.Block,
@@ -703,7 +1079,7 @@ class Parser {
         return this.parseExpressionStatement();
     }
 
-    parseDoWhileStatement() {
+    parseDoWhileStatement(): DoWhileStatement {
         const doToken = this.consumeKeyword('do', 'Expected do');
         const body = this.parseBreakableStatement();
         this.consumeKeyword('while', 'Expected while after do-body');
@@ -719,13 +1095,13 @@ class Parser {
         };
     }
 
-    parseIfStatement() {
+    parseIfStatement(): IfStatement {
         const ifToken = this.consumeKeyword('if', 'Expected if');
         this.consumeSymbol('(', 'Expected ( after if');
         const test = this.parseExpression();
         this.consumeSymbol(')', 'Expected ) after condition');
         const consequent = this.parseStatement();
-        let alternate = null;
+        let alternate: Statement | null = null;
         if (this.matchKeyword('else')) {
             alternate = this.parseStatement();
         }
@@ -738,7 +1114,7 @@ class Parser {
         };
     }
 
-    parseWhileStatement() {
+    parseWhileStatement(): WhileStatement {
         const whileToken = this.consumeKeyword('while', 'Expected while');
         this.consumeSymbol('(', 'Expected ( after while');
         const test = this.parseExpression();
@@ -752,9 +1128,9 @@ class Parser {
         };
     }
 
-    parseReturnStatement() {
+    parseReturnStatement(): ReturnStatement {
         const returnToken = this.consumeKeyword('return', 'Expected return');
-        let argument = null;
+        let argument: Expression | null = null;
         if (!this.checkSymbol(';')) {
             argument = this.parseExpression();
         }
@@ -766,20 +1142,20 @@ class Parser {
         };
     }
 
-    parseSwitchStatement() {
+    parseSwitchStatement(): SwitchStatement {
         const switchToken = this.consumeKeyword('switch', 'Expected switch');
         this.consumeSymbol('(', 'Expected ( after switch');
         const discriminant = this.parseExpression();
         this.consumeSymbol(')', 'Expected ) after switch expression');
         this.consumeSymbol('{', 'Expected { to start switch');
 
-        const cases = [];
+        const cases: SwitchCase[] = [];
         let hasDefault = false;
         this.breakableDepth += 1;
         try {
             while (!this.checkSymbol('}') && !this.isAtEnd()) {
-                let test = null;
-                let clauseToken;
+                let test: Expression | null = null;
+                let clauseToken: Token;
                 if (this.matchKeyword('case')) {
                     clauseToken = this.previous();
                     test = this.parseExpression();
@@ -793,7 +1169,7 @@ class Parser {
                     throw new HamsterParserError('Expected case or default in switch', this.peek());
                 }
                 this.consumeSymbol(':', 'Expected : after switch label');
-                const statements = [];
+                const statements: Statement[] = [];
                 while (!this.checkKeyword('case') &&
                        !this.checkKeyword('default') &&
                        !this.checkSymbol('}') &&
@@ -826,10 +1202,10 @@ class Parser {
         };
     }
 
-    parseTryStatement() {
+    parseTryStatement(): TryStatement {
         const tryToken = this.consumeKeyword('try', 'Expected try');
         const block = this.parseBlock();
-        const handlers = [];
+        const handlers: CatchClause[] = [];
         while (this.checkKeyword('catch')) {
             handlers.push(this.parseCatchClause());
         }
@@ -846,7 +1222,7 @@ class Parser {
         };
     }
 
-    parseCatchClause() {
+    parseCatchClause(): CatchClause {
         const catchToken = this.consumeKeyword('catch', 'Expected catch');
         this.consumeSymbol('(', 'Expected ( after catch');
         this.parseModifiers();
@@ -862,7 +1238,7 @@ class Parser {
         };
     }
 
-    parseSynchronizedStatement() {
+    parseSynchronizedStatement(): SynchronizedStatement {
         const synchronizedToken = this.consumeKeyword('synchronized', 'Expected synchronized');
         this.consumeSymbol('(', 'Expected ( after synchronized');
         const lock = this.parseExpression();
@@ -875,7 +1251,7 @@ class Parser {
         };
     }
 
-    parseThrowStatement() {
+    parseThrowStatement(): ThrowStatement {
         const throwToken = this.consumeKeyword('throw', 'Expected throw');
         const argument = this.parseExpression();
         this.consumeSymbol(';', 'Expected ; after throw');
@@ -886,7 +1262,7 @@ class Parser {
         };
     }
 
-    parseBreakStatement() {
+    parseBreakStatement(): BreakStatement {
         const breakToken = this.consumeKeyword('break', 'Expected break');
         if (this.breakableDepth === 0) {
             throw new HamsterParserError('break is only valid inside a loop or switch', breakToken);
@@ -898,7 +1274,7 @@ class Parser {
         };
     }
 
-    parseContinueStatement() {
+    parseContinueStatement(): ContinueStatement {
         const continueToken = this.consumeKeyword('continue', 'Expected continue');
         if (this.loopDepth === 0) {
             throw new HamsterParserError('continue is only valid inside a loop', continueToken);
@@ -911,7 +1287,7 @@ class Parser {
     }
 
     /** Parses a loop body, where both `break` and `continue` are allowed. */
-    parseBreakableStatement() {
+    parseBreakableStatement(): Statement {
         this.breakableDepth += 1;
         this.loopDepth += 1;
         try {
@@ -922,11 +1298,11 @@ class Parser {
         }
     }
 
-    parseForStatement() {
+    parseForStatement(): BlockStatement | WhileStatement | ForEachStatement {
         const forToken = this.consumeKeyword('for', 'Expected for');
         this.consumeSymbol('(', 'Expected ( after for');
 
-        let initializer = null;
+        let initializer: VariableDeclaration | VariableDeclarationGroup | AssignmentStatement | ExpressionStatement | null = null;
         if (!this.checkSymbol(';')) {
             if (this.isTypeKeywordAhead()) {
                 const forEachHeader = this.tryParseForEachHeader();
@@ -947,13 +1323,13 @@ class Parser {
         }
         this.consumeSymbol(';', 'Expected ; after for-loop initializer');
 
-        let test = null;
+        let test: Expression | null = null;
         if (!this.checkSymbol(';')) {
             test = this.parseExpression();
         }
         this.consumeSymbol(';', 'Expected ; after for-loop condition');
 
-        let update = null;
+        let update: AssignmentStatement | ExpressionStatement | null = null;
         if (!this.checkSymbol(')')) {
             if (this.isAssignmentAhead()) {
                 update = this.parseForAssignment();
@@ -971,7 +1347,7 @@ class Parser {
         const body = this.parseBreakableStatement();
 
         // The update stays separate from the body so that `continue` still runs it.
-        const whileNode = {
+        const whileNode: WhileStatement = {
             type: ASTNodeType.WhileStatement,
             test: test || {
                 type: ASTNodeType.Literal,
@@ -995,7 +1371,7 @@ class Parser {
         };
     }
 
-    parseForVariableDeclaration() {
+    parseForVariableDeclaration(): VariableDeclaration | VariableDeclarationGroup {
         this.skipModifiers();
         const typeToken = this.consumeTypeName(false);
         while (this.matchSymbol('[')) {
@@ -1009,7 +1385,7 @@ class Parser {
     }
 
     /** `Type name :` after `for (`; consumes it and returns the header, or rolls back and returns null. */
-    tryParseForEachHeader() {
+    tryParseForEachHeader(): ForEachHeader | null {
         const checkpoint = this.current;
         this.skipModifiers();
         const typeToken = this.consumeTypeName(false);
@@ -1024,7 +1400,7 @@ class Parser {
         return null;
     }
 
-    parseForEachRest(forToken, { typeToken, nameToken }) {
+    parseForEachRest(forToken: Token, { typeToken, nameToken }: ForEachHeader): ForEachStatement {
         const iterable = this.parseExpression();
         this.consumeSymbol(')', 'Expected ) after for-each expression');
         return {
@@ -1042,8 +1418,11 @@ class Parser {
      * One declarator yields a VariableDeclaration; several yield a
      * VariableDeclarationGroup, whose declarations run in order in the current scope.
      */
-    parseVariableDeclarators(typeToken, firstNameToken) {
-        const declarations = [];
+    parseVariableDeclarators(
+        typeToken: TextToken,
+        firstNameToken: TextToken
+    ): VariableDeclaration | VariableDeclarationGroup {
+        const declarations: VariableDeclaration[] = [];
         let nameToken = firstNameToken;
         while (true) {
             while (this.matchSymbol('[')) {
@@ -1068,7 +1447,7 @@ class Parser {
         };
     }
 
-    parseForAssignment() {
+    parseForAssignment(): AssignmentStatement {
         const target = this.parseAssignableExpression();
         const operator = this.consumeAssignmentOperator();
         const value = this.parseExpression();
@@ -1082,7 +1461,7 @@ class Parser {
         };
     }
 
-    parseVariableDeclaration() {
+    parseVariableDeclaration(): VariableDeclaration | VariableDeclarationGroup {
         this.skipModifiers();
         const typeToken = this.consumeTypeName(false);
         while (this.matchSymbol('[')) {
@@ -1094,7 +1473,7 @@ class Parser {
         return declaration;
     }
 
-    parseAssignmentStatement() {
+    parseAssignmentStatement(): AssignmentStatement {
         const target = this.parseAssignableExpression();
         const operator = this.consumeAssignmentOperator();
         const value = this.parseExpression();
@@ -1109,14 +1488,14 @@ class Parser {
         };
     }
 
-    consumeAssignmentOperator() {
+    consumeAssignmentOperator(): TextToken {
         if (this.matchOperator('=') || this.matchOperator('+=') || this.matchOperator('-=')) {
-            return this.previous();
+            return this.previous() as TextToken;
         }
         throw new HamsterParserError('Expected =, +=, or -= in assignment', this.peek());
     }
 
-    parseExpressionStatement() {
+    parseExpressionStatement(): ExpressionStatement {
         const expr = this.parseExpression();
         this.consumeSymbol(';', 'Expected ; after expression');
         return {
@@ -1126,11 +1505,11 @@ class Parser {
         };
     }
 
-    parseExpression() {
+    parseExpression(): Expression {
         return this.parseConditional();
     }
 
-    parseConditional() {
+    parseConditional(): Expression {
         const test = this.parseLogicalOr();
         if (!this.matchSymbol('?')) {
             return test;
@@ -1147,37 +1526,37 @@ class Parser {
         };
     }
 
-    parseLogicalOr() {
+    parseLogicalOr(): Expression {
         let expr = this.parseLogicalAnd();
         while (this.matchOperator('||')) {
-            const operator = this.previous();
+            const operator = this.previous() as TextToken;
             const right = this.parseLogicalAnd();
             expr = makeBinary(operator, expr, right);
         }
         return expr;
     }
 
-    parseLogicalAnd() {
+    parseLogicalAnd(): Expression {
         let expr = this.parseEquality();
         while (this.matchOperator('&&')) {
-            const operator = this.previous();
+            const operator = this.previous() as TextToken;
             const right = this.parseEquality();
             expr = makeBinary(operator, expr, right);
         }
         return expr;
     }
 
-    parseEquality() {
+    parseEquality(): Expression {
         let expr = this.parseRelational();
         while (this.matchOperator('==') || this.matchOperator('!=')) {
-            const operator = this.previous();
+            const operator = this.previous() as TextToken;
             const right = this.parseRelational();
             expr = makeBinary(operator, expr, right);
         }
         return expr;
     }
 
-    parseRelational() {
+    parseRelational(): Expression {
         let expr = this.parseAdditive();
         while (true) {
             if (this.matchKeyword('instanceof')) {
@@ -1186,7 +1565,7 @@ class Parser {
             }
             if (this.matchOperator('<') || this.matchOperator('>') ||
                 this.matchOperator('<=') || this.matchOperator('>=')) {
-                const operator = this.previous();
+                const operator = this.previous() as TextToken;
                 const right = this.parseAdditive();
                 expr = makeBinary(operator, expr, right);
                 continue;
@@ -1195,10 +1574,10 @@ class Parser {
         }
     }
 
-    parseInstanceofRest(argument, instanceofToken) {
-        let targetType;
+    parseInstanceofRest(argument: Expression, instanceofToken: Token): InstanceofExpression {
+        let targetType: string;
         if (this.isPrimitiveTypeKeywordAhead()) {
-            const primitiveToken = this.advance();
+            const primitiveToken = this.advance() as TextToken;
             if (!this.checkSymbol('[')) {
                 throw new HamsterParserError('instanceof requires a reference type', primitiveToken);
             }
@@ -1220,29 +1599,29 @@ class Parser {
         };
     }
 
-    parseAdditive() {
+    parseAdditive(): Expression {
         let expr = this.parseMultiplicative();
         while (this.matchOperator('+') || this.matchOperator('-')) {
-            const operator = this.previous();
+            const operator = this.previous() as TextToken;
             const right = this.parseMultiplicative();
             expr = makeBinary(operator, expr, right);
         }
         return expr;
     }
 
-    parseMultiplicative() {
+    parseMultiplicative(): Expression {
         let expr = this.parseUnary();
         while (this.matchOperator('*') || this.matchOperator('/') || this.matchOperator('%')) {
-            const operator = this.previous();
+            const operator = this.previous() as TextToken;
             const right = this.parseUnary();
             expr = makeBinary(operator, expr, right);
         }
         return expr;
     }
 
-    parseUnary() {
+    parseUnary(): Expression {
         if (this.matchOperator('++') || this.matchOperator('--')) {
-            const operator = this.previous();
+            const operator = this.previous() as TextToken;
             const argument = this.parseUnary();
             this.ensureAssignableUpdateTarget(argument, operator);
             return {
@@ -1256,7 +1635,7 @@ class Parser {
             return this.parseCastExpression();
         }
         if (this.matchOperator('!') || this.matchOperator('-')) {
-            const operator = this.previous();
+            const operator = this.previous() as TextToken;
             const argument = this.parseUnary();
             return {
                 type: ASTNodeType.UnaryExpression,
@@ -1268,11 +1647,11 @@ class Parser {
         return this.parsePostfix();
     }
 
-    parsePostfix() {
+    parsePostfix(): Expression {
         let expr = this.parsePrimary();
         while (true) {
             if (this.matchSymbol('(')) {
-                const args = [];
+                const args: Expression[] = [];
                 if (!this.checkSymbol(')')) {
                     do {
                         args.push(this.parseExpression());
@@ -1315,7 +1694,7 @@ class Parser {
             break;
         }
         if (this.matchOperator('++') || this.matchOperator('--')) {
-            const operator = this.previous();
+            const operator = this.previous() as TextToken;
             this.ensureAssignableUpdateTarget(expr, operator);
             expr = {
                 type: ASTNodeType.PostfixExpression,
@@ -1327,14 +1706,14 @@ class Parser {
         return expr;
     }
 
-    parseArrayCreationRest(newToken, elementTypeToken) {
+    parseArrayCreationRest(newToken: Token, elementTypeToken: TextToken): NewExpression {
         if (!this.checkSymbol('[')) {
             throw new HamsterParserError(
                 `Expected array dimension after new ${elementTypeToken.value}`,
                 this.peek()
             );
         }
-        const callee = {
+        const callee: Identifier = {
             type: ASTNodeType.Identifier,
             name: elementTypeToken.value,
             loc: locationFrom(elementTypeToken),
@@ -1342,13 +1721,13 @@ class Parser {
         return this.parseArrayDimensionsRest(newToken, callee);
     }
 
-    parseArrayDimensionsRest(newToken, callee) {
-        const dimensions = [];
+    parseArrayDimensionsRest(newToken: Token, callee: Identifier | MemberExpression): NewExpression {
+        const dimensions: (Expression | null)[] = [];
         while (this.matchSymbol('[')) {
             dimensions.push(this.checkSymbol(']') ? null : this.parseExpression());
             this.consumeSymbol(']', 'Expected ] after array dimension');
         }
-        let initializer = null;
+        let initializer: ArrayInitializer | null = null;
         if (this.checkSymbol('{')) {
             if (dimensions.some(dimension => dimension !== null)) {
                 throw new HamsterParserError('Array initializer not allowed with explicit dimensions', this.peek());
@@ -1365,14 +1744,14 @@ class Parser {
         };
     }
 
-    parseVariableInitializer() {
+    parseVariableInitializer(): VariableInitializer {
         return this.checkSymbol('{') ? this.parseArrayInitializer() : this.parseExpression();
     }
 
     /** `{ a, { b, c }, }`: Java allows a trailing comma and an empty initializer. */
-    parseArrayInitializer() {
+    parseArrayInitializer(): ArrayInitializer {
         const lbrace = this.consumeSymbol('{', 'Expected { to start array initializer');
-        const elements = [];
+        const elements: VariableInitializer[] = [];
         while (!this.checkSymbol('}') && !this.isAtEnd()) {
             elements.push(this.parseVariableInitializer());
             if (!this.matchSymbol(',')) break;
@@ -1391,7 +1770,7 @@ class Parser {
      * next token can start an operand that isn't `+`/`-`, otherwise
      * `(a) + b` would be misread as casting `+b` to type `a`.
      */
-    isCastAhead() {
+    isCastAhead(): boolean {
         if (!this.checkSymbol('(')) return false;
         let idx = this.current + 1;
         const firstToken = this.tokens[idx];
@@ -1415,9 +1794,9 @@ class Parser {
         return isPrimitiveCast || canStartReferenceCastOperand(this.tokens[idx + 1]);
     }
 
-    parseCastExpression() {
+    parseCastExpression(): CastExpression {
         const lparen = this.consumeSymbol('(', 'Expected ( to start cast');
-        let targetType = this.advance().value;
+        let targetType = (this.advance() as TextToken).value;
         while (this.matchSymbol('.')) {
             targetType += '.' + this.consumeIdentifier('Expected type name after .').value;
         }
@@ -1437,7 +1816,7 @@ class Parser {
         };
     }
 
-    isPrimitiveTypeKeywordAhead() {
+    isPrimitiveTypeKeywordAhead(): boolean {
         return isPrimitiveTypeToken(this.peek());
     }
 
@@ -1449,7 +1828,7 @@ class Parser {
      * levels arrives as two `>` tokens. The empty diamond `<>` is only valid
      * after `new`.
      */
-    scanTypeArgumentsEnd(index, allowsDiamond = false) {
+    scanTypeArgumentsEnd(index: number, allowsDiamond = false): number {
         if (!isOperatorToken(this.tokens[index], '<')) return -1;
         if (isOperatorToken(this.tokens[index + 1], '>')) {
             return allowsDiamond ? index + 2 : -1;
@@ -1471,13 +1850,13 @@ class Parser {
     }
 
     /** Index after optional type arguments at `index`; `index` itself when there are none. */
-    indexAfterTypeArguments(index) {
+    indexAfterTypeArguments(index: number): number {
         const end = this.scanTypeArgumentsEnd(index);
         return end >= 0 ? end : index;
     }
 
     /** Consumes type arguments if present; they are erased (research D2). */
-    skipTypeArguments(allowsDiamond = false) {
+    skipTypeArguments(allowsDiamond = false): boolean {
         const end = this.scanTypeArgumentsEnd(this.current, allowsDiamond);
         if (end < 0) return false;
         this.current = end;
@@ -1485,9 +1864,9 @@ class Parser {
     }
 
     /** Parses `<T, U extends Bound>` if present and returns the declared names (empty when not generic). */
-    parseTypeParameters() {
+    parseTypeParameters(): string[] {
         if (!this.matchOperator('<')) return [];
-        const names = [];
+        const names: string[] = [];
         do {
             names.push(this.consumeIdentifier('Expected type parameter name').value);
             if (this.matchKeyword('extends')) {
@@ -1502,7 +1881,7 @@ class Parser {
     }
 
     /** `Name.class` / `pkg.Name.class`, resolved by simple name like other type references. */
-    makeClassLiteral(typeExpression, classToken) {
+    makeClassLiteral(typeExpression: Expression, classToken: Token): ClassLiteral {
         const qualifiedName = qualifiedNameOf(typeExpression);
         if (!qualifiedName) {
             throw new HamsterParserError('Expected type name before .class', classToken);
@@ -1514,7 +1893,7 @@ class Parser {
         };
     }
 
-    ensureAssignableUpdateTarget(argument, operator) {
+    ensureAssignableUpdateTarget(argument: Expression, operator: TextToken): asserts argument is UpdateTarget {
         if (argument.type === ASTNodeType.Identifier ||
             argument.type === ASTNodeType.MemberExpression ||
             argument.type === ASTNodeType.IndexExpression) {
@@ -1526,7 +1905,7 @@ class Parser {
         );
     }
 
-    parsePrimary() {
+    parsePrimary(): Expression {
         if (this.matchToken(TokenType.INTEGER)) {
             const token = this.previous();
             return {
@@ -1540,13 +1919,13 @@ class Parser {
             const token = this.previous();
             return {
                 type: ASTNodeType.Literal,
-                value: token.value,
+                value: token.value as boolean,
                 literalType: 'boolean',
                 loc: locationFrom(token),
             };
         }
         if (this.matchToken(TokenType.STRING)) {
-            const token = this.previous();
+            const token = this.previous() as TextToken;
             return {
                 type: ASTNodeType.Literal,
                 value: token.value,
@@ -1555,7 +1934,7 @@ class Parser {
             };
         }
         if (this.matchToken(TokenType.CHAR)) {
-            const token = this.previous();
+            const token = this.previous() as TextToken;
             return {
                 type: ASTNodeType.Literal,
                 value: token.value,
@@ -1589,10 +1968,10 @@ class Parser {
         if (this.matchKeyword('new')) {
             const newToken = this.previous();
             if (this.isPrimitiveTypeKeywordAhead()) {
-                return this.parseArrayCreationRest(newToken, this.advance());
+                return this.parseArrayCreationRest(newToken, this.advance() as TextToken);
             }
             const ctorName = this.consumeIdentifier('Expected constructor/type name after new');
-            let callee = {
+            let callee: Identifier | MemberExpression = {
                 type: ASTNodeType.Identifier,
                 name: ctorName.value,
                 loc: locationFrom(ctorName),
@@ -1609,7 +1988,7 @@ class Parser {
             this.skipTypeArguments(true);
 
             if (this.matchSymbol('(')) {
-                const args = [];
+                const args: Expression[] = [];
                 if (!this.checkSymbol(')')) {
                     do {
                         args.push(this.parseExpression());
@@ -1633,7 +2012,7 @@ class Parser {
             throw new HamsterParserError('Expected constructor call or array dimension after new', this.peek());
         }
         if (this.matchToken(TokenType.IDENTIFIER)) {
-            const identifier = this.previous();
+            const identifier = this.previous() as TextToken;
             return {
                 type: ASTNodeType.Identifier,
                 name: identifier.value,
@@ -1648,7 +2027,7 @@ class Parser {
         throw new HamsterParserError('Unexpected token in expression', this.peek());
     }
 
-    isAssignmentAhead() {
+    isAssignmentAhead(): boolean {
         if (!this.checkToken(TokenType.IDENTIFIER) &&
             !this.checkKeyword('this') &&
             !this.checkKeyword('super')) return false;
@@ -1679,7 +2058,7 @@ class Parser {
     }
 
     /** Whether a local variable declaration starts here, including `final int x` (the one modifier locals allow). */
-    isTypeKeywordAhead() {
+    isTypeKeywordAhead(): boolean {
         let start = this.current;
         while (this.tokens[start]?.type === TokenType.KEYWORD && this.tokens[start].value === LOCAL_VARIABLE_MODIFIER) {
             start++;
@@ -1703,12 +2082,12 @@ class Parser {
         return false;
     }
 
-    consumeTypeName(allowVoid) {
+    consumeTypeName(allowVoid: boolean): TextToken {
         if (allowVoid && this.checkKeyword('void')) {
-            return this.advance();
+            return this.advance() as TextToken;
         }
         if (this.checkKeyword('int') || this.checkKeyword('boolean')) {
-            return this.advance();
+            return this.advance() as TextToken;
         }
         if (this.checkToken(TokenType.IDENTIFIER)) {
             const typeToken = this.consumeQualifiedTypeName();
@@ -1722,17 +2101,17 @@ class Parser {
      * `a.b.Type` in a type position: returns the last segment's token, so types
      * resolve by simple name (the class model has no packages).
      */
-    consumeQualifiedTypeName() {
+    consumeQualifiedTypeName(): TextToken {
         let typeToken = this.consumeIdentifier('Expected type name');
         while (this.checkSymbol('.') && this.peekNext()?.type === TokenType.IDENTIFIER) {
             this.advance();
-            typeToken = this.advance();
+            typeToken = this.advance() as TextToken;
         }
         return typeToken;
     }
 
     /** Index after `Name(.Name)*` starting at the identifier at `index`. */
-    indexAfterQualifiedName(index) {
+    indexAfterQualifiedName(index: number): number {
         let idx = index + 1;
         while (isSymbolToken(this.tokens[idx], '.') && this.tokens[idx + 1]?.type === TokenType.IDENTIFIER) {
             idx += 2;
@@ -1740,8 +2119,8 @@ class Parser {
         return idx;
     }
 
-    parseAssignableExpression() {
-        let target;
+    parseAssignableExpression(): AssignmentTarget {
+        let target: AssignmentTarget;
         if (this.matchKeyword('this')) {
             const token = this.previous();
             target = {
@@ -1791,23 +2170,23 @@ class Parser {
         return target;
     }
 
-    skipModifiers() {
+    skipModifiers(): void {
         this.parseModifiers();
     }
 
-    parseModifiers() {
-        const modifiers = [];
+    parseModifiers(): string[] {
+        const modifiers: string[] = [];
         while (this.isModifierToken(this.peek())) {
-            modifiers.push(this.advance().value);
+            modifiers.push((this.advance() as TextToken).value);
         }
         return modifiers;
     }
 
-    isModifierToken(token) {
+    isModifierToken(token: Token | undefined): boolean {
         return token?.type === TokenType.KEYWORD && MODIFIER_KEYWORDS.has(token.value);
     }
 
-    consumeQualifiedName(message) {
+    consumeQualifiedName(message: string): string {
         const first = this.consumeIdentifier(message);
         let name = first.value;
         while (this.matchSymbol('.')) {
@@ -1817,12 +2196,12 @@ class Parser {
         return name;
     }
 
-    checkNextSymbol(symbol) {
+    checkNextSymbol(symbol: string): boolean {
         const token = this.tokens[this.current + 1];
         return token?.type === TokenType.SYMBOL && token.value === symbol;
     }
 
-    tryParseGlobalVariable() {
+    tryParseGlobalVariable(): VariableDeclaration | VariableDeclarationGroup | null {
         const checkpoint = this.current;
         try {
             this.skipModifiers();
@@ -1845,14 +2224,14 @@ class Parser {
             return declaration;
         } catch (error) {
             // Known gaps are definitive answers, not reasons to try another parse.
-            if (error?.unsupportedConstruct) throw error;
+            if ((error as HamsterLanguageError | undefined)?.unsupportedConstruct) throw error;
             this.current = checkpoint;
             return null;
         }
     }
 
     /** `[modifiers] enum Name {` at `index`; `enum` is not a keyword in this lexer. */
-    isEnumDeclarationAt(index) {
+    isEnumDeclarationAt(index: number): boolean {
         let idx = index;
         while (this.isModifierToken(this.tokens[idx])) {
             idx += 1;
@@ -1869,12 +2248,12 @@ class Parser {
      * the class machinery. Constructors, constant bodies, and members are a
      * tagged known gap.
      */
-    parseEnumDeclaration() {
+    parseEnumDeclaration(): ClassDeclaration {
         const modifiers = this.parseModifiers();
         const enumToken = this.advance();
         const nameToken = this.consumeIdentifier('Expected enum name');
         this.consumeSymbol('{', 'Expected { to start enum body');
-        const enumConstants = [];
+        const enumConstants: string[] = [];
         while (!this.checkSymbol('}') && !this.checkSymbol(';')) {
             const constantToken = this.consumeIdentifier('Expected enum constant name');
             if (this.checkSymbol('(') || this.checkSymbol('{')) {
@@ -1905,7 +2284,7 @@ class Parser {
         };
     }
 
-    isFunctionAhead() {
+    isFunctionAhead(): boolean {
         let idx = this.current;
         while (this.isModifierToken(this.tokens[idx])) {
             idx++;
@@ -1934,7 +2313,7 @@ class Parser {
         return this.tokens[idx]?.type === TokenType.SYMBOL && this.tokens[idx].value === '(';
     }
 
-    tryParseFunction(allowModifiers) {
+    tryParseFunction(allowModifiers: boolean): FunctionDeclaration | null {
         const checkpoint = this.current;
         try {
             if (allowModifiers) {
@@ -1962,13 +2341,13 @@ class Parser {
             };
         } catch (error) {
             // Known gaps are definitive answers, not reasons to try another parse.
-            if (error?.unsupportedConstruct) throw error;
+            if ((error as HamsterLanguageError | undefined)?.unsupportedConstruct) throw error;
             this.current = checkpoint;
             return null;
         }
     }
 
-    skipUntilSymbol(symbol) {
+    skipUntilSymbol(symbol: string): void {
         while (!this.isAtEnd() && !this.checkSymbol(symbol)) {
             this.advance();
         }
@@ -1977,7 +2356,7 @@ class Parser {
         }
     }
 
-    captureError(error) {
+    captureError(error: unknown): boolean {
         if (!this.errors || !(error instanceof HamsterParserError)) {
             return false;
         }
@@ -1987,7 +2366,7 @@ class Parser {
         return true;
     }
 
-    synchronizeStatement(stopsAtSwitchClause = false) {
+    synchronizeStatement(stopsAtSwitchClause = false): void {
         let nestedBlockDepth = 0;
         while (!this.isAtEnd()) {
             if (nestedBlockDepth === 0) {
@@ -2013,7 +2392,7 @@ class Parser {
         }
     }
 
-    synchronizeTopLevel() {
+    synchronizeTopLevel(): void {
         let nestedBlockDepth = 0;
         while (!this.isAtEnd()) {
             const token = this.advance();
@@ -2038,41 +2417,41 @@ class Parser {
         }
     }
 
-    skipTopLevelSeparators() {
+    skipTopLevelSeparators(): void {
         while (this.checkSymbol(';') || this.checkSymbol('}')) {
             this.advance();
         }
     }
 
-    consumeIdentifier(message) {
+    consumeIdentifier(message: string): TextToken {
         if (this.checkToken(TokenType.IDENTIFIER)) {
-            return this.advance();
+            return this.advance() as TextToken;
         }
         throw new HamsterParserError(message, this.peek());
     }
 
-    consumeSymbol(symbol, message) {
+    consumeSymbol(symbol: string, message: string): TextToken {
         if (this.matchSymbol(symbol)) {
-            return this.previous();
+            return this.previous() as TextToken;
         }
         throw new HamsterParserError(message, this.peek());
     }
 
-    consumeOperator(op, message) {
+    consumeOperator(op: string, message: string): TextToken {
         if (this.matchOperator(op)) {
-            return this.previous();
+            return this.previous() as TextToken;
         }
         throw new HamsterParserError(message, this.peek());
     }
 
-    consumeKeyword(value, message) {
+    consumeKeyword(value: string, message: string): TextToken {
         if (this.matchKeyword(value)) {
-            return this.previous();
+            return this.previous() as TextToken;
         }
         throw new HamsterParserError(message, this.peek());
     }
 
-    matchKeyword(value) {
+    matchKeyword(value: string): boolean {
         if (this.checkKeyword(value)) {
             this.advance();
             return true;
@@ -2080,7 +2459,7 @@ class Parser {
         return false;
     }
 
-    matchSymbol(symbol) {
+    matchSymbol(symbol: string): boolean {
         if (this.checkSymbol(symbol)) {
             this.advance();
             return true;
@@ -2088,7 +2467,7 @@ class Parser {
         return false;
     }
 
-    matchOperator(value) {
+    matchOperator(value: string): boolean {
         if (this.checkOperator(value)) {
             this.advance();
             return true;
@@ -2096,7 +2475,7 @@ class Parser {
         return false;
     }
 
-    matchToken(type) {
+    matchToken(type: TokenTypeName): boolean {
         if (this.checkToken(type)) {
             this.advance();
             return true;
@@ -2104,54 +2483,59 @@ class Parser {
         return false;
     }
 
-    checkKeyword(value) {
+    checkKeyword(value: string): boolean {
         const token = this.peek();
         return token.type === TokenType.KEYWORD && token.value === value;
     }
 
-    checkSymbol(symbol) {
+    checkSymbol(symbol: string): boolean {
         const token = this.peek();
         return token.type === TokenType.SYMBOL && token.value === symbol;
     }
 
-    checkOperator(value) {
+    checkOperator(value: string): boolean {
         const token = this.peek();
         return token.type === TokenType.OPERATOR && token.value === value;
     }
 
-    checkToken(type) {
+    checkToken(type: TokenTypeName): boolean {
         const token = this.peek();
         return token.type === type;
     }
 
-    peek() {
+    peek(): Token {
         return this.tokens[this.current];
     }
 
-    peekNext() {
+    peekNext(): Token {
         if (this.current + 1 >= this.tokens.length) {
             return this.tokens[this.tokens.length - 1];
         }
         return this.tokens[this.current + 1];
     }
 
-    previous() {
+    previous(): Token {
         return this.tokens[this.current - 1];
     }
 
-    advance() {
+    advance(): Token {
         if (!this.isAtEnd()) {
             this.current += 1;
         }
         return this.previous();
     }
 
-    isAtEnd() {
+    isAtEnd(): boolean {
         return this.peek().type === TokenType.EOF;
     }
 }
 
-function makeBinary(operatorToken, left, right) {
+interface ForEachHeader {
+    typeToken: TextToken;
+    nameToken: TextToken;
+}
+
+function makeBinary(operatorToken: TextToken, left: Expression, right: Expression): BinaryExpression {
     return {
         type: ASTNodeType.BinaryExpression,
         operator: operatorToken.value,
@@ -2161,33 +2545,33 @@ function makeBinary(operatorToken, left, right) {
     };
 }
 
-const PRIMITIVE_TYPE_KEYWORDS = new Set(['int', 'boolean']);
+const PRIMITIVE_TYPE_KEYWORDS = new Set<TokenValue>(['int', 'boolean']);
 
 const LOCAL_VARIABLE_MODIFIER = 'final';
-const MODIFIER_KEYWORDS = new Set([
+const MODIFIER_KEYWORDS = new Set<TokenValue>([
     'public', 'private', 'protected', 'static', 'final', 'abstract', 'synchronized',
 ]);
 
-const REFERENCE_CAST_OPERAND_KEYWORDS = new Set(['this', 'super', 'new']);
+const REFERENCE_CAST_OPERAND_KEYWORDS = new Set<TokenValue>(['this', 'super', 'new']);
 
-function isPrimitiveTypeToken(token) {
+function isPrimitiveTypeToken(token: Token | undefined): boolean {
     return token?.type === TokenType.KEYWORD && PRIMITIVE_TYPE_KEYWORDS.has(token.value);
 }
 
-function isSymbolToken(token, symbol) {
+function isSymbolToken(token: Token | undefined, symbol: string): boolean {
     return token?.type === TokenType.SYMBOL && token.value === symbol;
 }
 
-function isOperatorToken(token, operator) {
+function isOperatorToken(token: Token | undefined, operator: string): boolean {
     return token?.type === TokenType.OPERATOR && token.value === operator;
 }
 
-const TYPE_ARGUMENT_SYMBOLS = new Set(['.', ',', '?', '[', ']']);
+const TYPE_ARGUMENT_SYMBOLS = new Set<TokenValue>(['.', ',', '?', '[', ']']);
 
-const TYPE_ARGUMENT_KEYWORDS = new Set(['extends', 'super', 'int', 'boolean']);
+const TYPE_ARGUMENT_KEYWORDS = new Set<TokenValue>(['extends', 'super', 'int', 'boolean']);
 
 /** Tokens that may appear between the angle brackets of a type-argument list (besides nested `<`/`>`). */
-function isTypeArgumentToken(token) {
+function isTypeArgumentToken(token: Token | undefined): boolean {
     switch (token?.type) {
         case TokenType.IDENTIFIER:
             return true;
@@ -2200,7 +2584,7 @@ function isTypeArgumentToken(token) {
     }
 }
 
-function canStartReferenceCastOperand(token) {
+function canStartReferenceCastOperand(token: Token | undefined): boolean {
     if (!token) return false;
     switch (token.type) {
         case TokenType.IDENTIFIER:
@@ -2222,7 +2606,7 @@ function canStartReferenceCastOperand(token) {
 }
 
 /** `a.b.C` for an Identifier/MemberExpression chain, otherwise null. */
-function qualifiedNameOf(node) {
+function qualifiedNameOf(node: Expression): string | null {
     if (node?.type === ASTNodeType.Identifier) return node.name;
     if (node?.type === ASTNodeType.MemberExpression) {
         const objectName = qualifiedNameOf(node.object);
@@ -2231,15 +2615,15 @@ function qualifiedNameOf(node) {
     return null;
 }
 
-function simpleTypeName(typeName) {
+function simpleTypeName(typeName: string): string {
     return typeName.slice(typeName.lastIndexOf('.') + 1);
 }
 
-function declarationsOf(node) {
+function declarationsOf(node: VariableDeclaration | VariableDeclarationGroup): VariableDeclaration[] {
     return node.type === ASTNodeType.VariableDeclarationGroup ? node.declarations : [node];
 }
 
-function collectClassMethods(declaration) {
+function collectClassMethods(declaration: ClassLikeDeclaration): FunctionDeclaration[] {
     const methods = [...(declaration.methods || [])];
     for (const nested of declaration.nestedClasses || []) {
         methods.push(...collectClassMethods(nested));
@@ -2247,15 +2631,15 @@ function collectClassMethods(declaration) {
     return methods;
 }
 
-function locationFrom(token) {
+function locationFrom(token: TokenLocation): SourceLocation {
     return { line: token.line, column: token.column };
 }
 
-function isLanguageError(error) {
+function isLanguageError(error: unknown): error is HamsterParserError | HamsterLexerError {
     return error instanceof HamsterParserError || error instanceof HamsterLexerError;
 }
 
-function haveSameDiagnostic(left, right) {
+function haveSameDiagnostic(left: HamsterLanguageError, right: HamsterParserError): boolean {
     const leftLocation = left.token || left;
     const rightLocation = right.token || right;
     return left.name === right.name &&

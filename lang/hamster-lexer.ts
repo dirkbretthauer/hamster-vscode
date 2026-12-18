@@ -5,7 +5,7 @@
  * line/column metadata required by the parser and diagnostics.
  */
 
-const KEYWORDS = new Set([
+const KEYWORDS = new Set<string>([
     'void',
     'int',
     'boolean',
@@ -103,8 +103,19 @@ export const TokenType = Object.freeze({
     OPERATOR: 'OPERATOR',
 });
 
+export type TokenTypeName = (typeof TokenType)[keyof typeof TokenType];
+
+/** Source text for most tokens; `true`/`false` for BOOLEAN, `null` for NULL and EOF. */
+export type TokenValue = string | boolean | null;
+
 export class Token {
-    constructor(type, value, line, column, length = 0) {
+    type: TokenTypeName;
+    value: TokenValue;
+    line: number;
+    column: number;
+    length: number;
+
+    constructor(type: TokenTypeName, value: TokenValue, line: number, column: number, length = 0) {
         this.type = type;
         this.value = value;
         this.line = line;
@@ -121,8 +132,38 @@ export const UnsupportedConstruct = Object.freeze({
     EnumBody: 'enum-body',
 });
 
+export type UnsupportedConstructCode = (typeof UnsupportedConstruct)[keyof typeof UnsupportedConstruct];
+
+/** Where a diagnostic points: a token, or a location with the length to underline. */
+export interface TokenLocation {
+    line: number;
+    column: number;
+    length?: number;
+}
+
+/** What diagnostics read from a lexer, parser, or semantic error. */
+export interface HamsterLanguageError extends Error {
+    token?: TokenLocation | null;
+    line?: number;
+    column?: number;
+    length?: number;
+    /** Set only for recognised-but-unsupported Java syntax (a known gap). */
+    unsupportedConstruct?: UnsupportedConstructCode | null;
+}
+
 export class HamsterLexerError extends Error {
-    constructor(message, line, column, length = 1, unsupportedConstruct = null) {
+    line: number;
+    column: number;
+    length: number;
+    unsupportedConstruct: UnsupportedConstructCode | null;
+
+    constructor(
+        message: string,
+        line: number,
+        column: number,
+        length = 1,
+        unsupportedConstruct: UnsupportedConstructCode | null = null
+    ) {
         super(`Line ${line}, column ${column}: ${message}`);
         this.name = 'HamsterLexerError';
         this.line = line;
@@ -133,7 +174,13 @@ export class HamsterLexerError extends Error {
 }
 
 export class HamsterLexer {
-    constructor(source) {
+    source: string;
+    length: number;
+    index: number;
+    line: number;
+    column: number;
+
+    constructor(source: string) {
         this.source = source ?? '';
         this.length = this.source.length;
         this.index = 0;
@@ -141,8 +188,8 @@ export class HamsterLexer {
         this.column = 1;
     }
 
-    tokenize(errors = null) {
-        const tokens = [];
+    tokenize(errors: HamsterLanguageError[] | null = null): Token[] {
+        const tokens: Token[] = [];
         while (true) {
             try {
                 this.skipTrivia();
@@ -166,7 +213,7 @@ export class HamsterLexer {
         return tokens;
     }
 
-    scanToken() {
+    scanToken(): Token {
         const startIndex = this.index;
         const startLine = this.line;
         const startColumn = this.column;
@@ -220,7 +267,7 @@ export class HamsterLexer {
         throw new HamsterLexerError(`Unexpected character '${ch}'`, startLine, startColumn);
     }
 
-    readNumber(initialChar) {
+    readNumber(initialChar: string): string {
         let value = initialChar;
         while (isDigit(this.peek())) {
             value += this.advance();
@@ -228,7 +275,7 @@ export class HamsterLexer {
         return value;
     }
 
-    readIdentifier(initialChar) {
+    readIdentifier(initialChar: string): string {
         let value = initialChar;
         while (isIdentifierPart(this.peek())) {
             value += this.advance();
@@ -236,7 +283,7 @@ export class HamsterLexer {
         return value;
     }
 
-    readString(startIndex, startLine, startColumn) {
+    readString(startIndex: number, startLine: number, startColumn: number): Token {
         let value = '';
         while (!this.isAtEnd()) {
             if (this.peek() === '\r' || this.peek() === '\n') {
@@ -275,7 +322,7 @@ export class HamsterLexer {
     }
 
     /** Decodes the escape after a consumed backslash; an unknown escape stands for its own character. */
-    readEscapeSequence() {
+    readEscapeSequence(): string {
         const escaped = this.advance();
         if (escaped === 'u') {
             while (this.peek() === 'u') this.advance();
@@ -294,8 +341,8 @@ export class HamsterLexer {
         return SIMPLE_ESCAPES.get(escaped) ?? escaped;
     }
 
-    readCharLiteral(startIndex, startLine, startColumn) {
-        const fail = message => new HamsterLexerError(message, startLine, startColumn, this.index - startIndex);
+    readCharLiteral(startIndex: number, startLine: number, startColumn: number): Token {
+        const fail = (message: string) => new HamsterLexerError(message, startLine, startColumn, this.index - startIndex);
         if (this.isAtEnd() || this.peek() === '\r' || this.peek() === '\n') {
             throw fail('Unterminated character literal');
         }
@@ -312,7 +359,7 @@ export class HamsterLexer {
         return new Token(TokenType.CHAR, value, startLine, startColumn, this.index - startIndex);
     }
 
-    skipTrivia() {
+    skipTrivia(): void {
         while (!this.isAtEnd()) {
             const ch = this.peek();
             if (isWhitespace(ch)) {
@@ -331,7 +378,7 @@ export class HamsterLexer {
         }
     }
 
-    skipLineComment() {
+    skipLineComment(): void {
         while (!this.isAtEnd() && this.peek() !== '\n') {
             this.advance();
         }
@@ -340,7 +387,7 @@ export class HamsterLexer {
         }
     }
 
-    skipBlockComment() {
+    skipBlockComment(): void {
         const startIndex = this.index;
         const startLine = this.line;
         const startColumn = this.column;
@@ -363,7 +410,7 @@ export class HamsterLexer {
         );
     }
 
-    advance() {
+    advance(): string {
         const ch = this.source[this.index++];
         if (ch === '\n') {
             this.line += 1;
@@ -374,41 +421,41 @@ export class HamsterLexer {
         return ch;
     }
 
-    peek() {
+    peek(): string {
         if (this.isAtEnd()) return '\0';
         return this.source[this.index];
     }
 
-    peekNext() {
+    peekNext(): string {
         if (this.index + 1 >= this.length) return '\0';
         return this.source[this.index + 1];
     }
 
-    isAtEnd() {
+    isAtEnd(): boolean {
         return this.index >= this.length;
     }
 }
 
-function isWhitespace(ch) {
+function isWhitespace(ch: string): boolean {
     return ch === ' ' || ch === '\t' || ch === '\r' || ch === '\n';
 }
 
-function isDigit(ch) {
+function isDigit(ch: string): boolean {
     return ch >= '0' && ch <= '9';
 }
 
-function isOctalDigit(ch) {
+function isOctalDigit(ch: string): boolean {
     return ch >= '0' && ch <= '7';
 }
 
-function isHexDigit(ch) {
+function isHexDigit(ch: string): boolean {
     return isDigit(ch) || (ch >= 'a' && ch <= 'f') || (ch >= 'A' && ch <= 'F');
 }
 
-function isIdentifierStart(ch) {
+function isIdentifierStart(ch: string): boolean {
     return (ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') || ch === '_';
 }
 
-function isIdentifierPart(ch) {
+function isIdentifierPart(ch: string): boolean {
     return isIdentifierStart(ch) || isDigit(ch);
 }

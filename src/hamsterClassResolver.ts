@@ -1,5 +1,5 @@
 import * as vscode from 'vscode';
-import { detectProgramType, ProgramType } from '../lang/hamster-parser.js';
+import { detectProgramType, ProgramType } from '../lang/hamster-parser.ts';
 
 const EXCLUDED_DIRECTORIES = new Set(['.git', 'node_modules', 'dist', 'out']);
 

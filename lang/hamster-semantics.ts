@@ -1,4 +1,10 @@
-import { HamsterParserError, ASTNodeType, parseProgram, collectProgramErrors } from './hamster-parser.js';
+import { HamsterParserError, ASTNodeType, parseProgram, collectProgramErrors } from './hamster-parser.ts';
+import type {
+    AssignmentStatement, AstNode, CallExpression, ClassLikeDeclaration, ConstructorDeclaration,
+    DoWhileStatement, Expression, ForEachStatement, FunctionDeclaration, HamsterLanguageError,
+    Identifier, IfStatement, Literal, MemberExpression, ParseOptions, Program, SourceLocation,
+    Statement, SwitchStatement, TryStatement, VariableDeclaration, WhileStatement,
+} from './hamster-parser.ts';
 
 /**
  * First semantic pass. It deliberately only reports mistakes that are certain
@@ -7,7 +13,7 @@ import { HamsterParserError, ASTNodeType, parseProgram, collectProgramErrors } f
  * and a false red squiggle is worse than a missing one.
  */
 
-const HAMSTER_BUILTIN_CALLS = new Set([
+const HAMSTER_BUILTIN_CALLS = new Set<string>([
     'vor', 'linksUm', 'rechtsUm', 'nimm', 'gib', 'vornFrei', 'kornDa', 'maulLeer',
     'move', 'turnLeft', 'pickGrain', 'putGrain', 'frontIsClear', 'grainAvailable', 'mouthEmpty',
     'getReihe', 'getSpalte', 'getBlickrichtung', 'getAnzahlKoerner', 'anzahlKoerner',
@@ -18,33 +24,45 @@ const HAMSTER_BUILTIN_CALLS = new Set([
     'readInt', 'readNumber', 'readString',
 ]);
 
-const INHERITED_OBJECT_METHODS = new Set([
+const INHERITED_OBJECT_METHODS = new Set<string>([
     'wait', 'notify', 'notifyAll', 'getClass', 'hashCode', 'equals', 'toString', 'clone',
 ]);
 const IMPORT_OR_PACKAGE_PATTERN = /^\s*(?:import|package)\s/m;
 const LENGTH_PSEUDO_FIELD = 'length';
-const JAVA_PACKAGE_ROOTS = new Set(['java', 'javax']);
+const JAVA_PACKAGE_ROOTS = new Set<string>(['java', 'javax']);
 
 const COMPATIBLE_TYPES_BY_LITERAL = Object.freeze({
-    boolean: new Set(['boolean', 'Boolean']),
-    String: new Set(['String']),
-    int: new Set(['int', 'long', 'short', 'byte', 'float', 'double', 'Integer', 'Long', 'Double', 'char']),
-    char: new Set(['char', 'Character', 'int', 'long', 'short', 'byte', 'float', 'double']),
+    boolean: new Set<string>(['boolean', 'Boolean']),
+    String: new Set<string>(['String']),
+    int: new Set<string>(['int', 'long', 'short', 'byte', 'float', 'double', 'Integer', 'Long', 'Double', 'char']),
+    char: new Set<string>(['char', 'Character', 'int', 'long', 'short', 'byte', 'float', 'double']),
 });
-const CHECKED_TARGET_TYPES = new Set([
+const CHECKED_TARGET_TYPES = new Set<string>([
     'boolean', 'int', 'long', 'short', 'byte', 'float', 'double', 'char', 'String',
 ]);
 
-function semanticError(message, node, length = 1) {
+type FunctionLike = FunctionDeclaration | ConstructorDeclaration;
+
+interface ProgramContext {
+    classes: ClassLikeDeclaration[];
+    classNames: Set<string>;
+    classByName: Map<string, ClassLikeDeclaration>;
+    enclosingByClass: Map<ClassLikeDeclaration, ClassLikeDeclaration | null>;
+    functionsByName: Map<string, FunctionDeclaration[]>;
+    sharedNames: Set<string>;
+    resolvesAllNames: boolean;
+}
+
+function semanticError(message: string, node: { loc?: SourceLocation } | null | undefined, length = 1): HamsterParserError {
     const loc = node?.loc ?? { line: 1, column: 1 };
     return new HamsterParserError(message, { line: loc.line, column: loc.column, length });
 }
 
-function isNode(value) {
-    return value !== null && typeof value === 'object' && typeof value.type === 'string';
+function isNode(value: unknown): value is AstNode {
+    return value !== null && typeof value === 'object' && typeof (value as { type?: unknown }).type === 'string';
 }
 
-function forEachChild(node, visit) {
+function forEachChild(node: AstNode, visit: (child: AstNode) => void): void {
     for (const [key, value] of Object.entries(node)) {
         if (key === 'loc') continue;
         if (Array.isArray(value)) {
@@ -55,13 +73,17 @@ function forEachChild(node, visit) {
     }
 }
 
-function walk(node, visit) {
+function walk(node: AstNode, visit: (node: AstNode) => void): void {
     visit(node);
     forEachChild(node, child => walk(child, visit));
 }
 
-function flattenClasses(classes, enclosing = null, enclosingByClass = new Map()) {
-    const result = [];
+function flattenClasses(
+    classes: ClassLikeDeclaration[] | undefined,
+    enclosing: ClassLikeDeclaration | null = null,
+    enclosingByClass = new Map<ClassLikeDeclaration, ClassLikeDeclaration | null>()
+): { classes: ClassLikeDeclaration[]; enclosingByClass: Map<ClassLikeDeclaration, ClassLikeDeclaration | null> } {
+    const result: ClassLikeDeclaration[] = [];
     for (const declaration of classes ?? []) {
         enclosingByClass.set(declaration, enclosing);
         const nested = flattenClasses(declaration.nestedClasses, declaration, enclosingByClass);
@@ -70,14 +92,14 @@ function flattenClasses(classes, enclosing = null, enclosingByClass = new Map())
     return { classes: result, enclosingByClass };
 }
 
-function acceptsArgumentCount(fn, count) {
+function acceptsArgumentCount(fn: FunctionDeclaration, count: number): boolean {
     const parameters = fn.parameters ?? [];
     const hasVarargs = parameters.some(parameter => parameter.isVarargs);
     return hasVarargs ? count >= parameters.length - 1 : count === parameters.length;
 }
 
-function collectDeclaredNames(root) {
-    const names = new Set();
+function collectDeclaredNames(root: AstNode): Set<string> {
+    const names = new Set<string>();
     walk(root, node => {
         switch (node.type) {
             case ASTNodeType.VariableDecl:
@@ -94,9 +116,9 @@ function collectDeclaredNames(root) {
     return names;
 }
 
-function packageQualifierRoot(memberExpression) {
+function packageQualifierRoot(memberExpression: MemberExpression): Identifier | null {
     let hasClassSegment = false;
-    let current = memberExpression;
+    let current: Expression = memberExpression;
     while (current?.type === ASTNodeType.MemberExpression) {
         hasClassSegment ||= looksLikeTypeName(current.property);
         current = current.object;
@@ -105,8 +127,8 @@ function packageQualifierRoot(memberExpression) {
 }
 
 // `new int[3]` and `foo()` carry a type/function name in an Identifier node, not a variable read.
-function collectNameOnlyIdentifiers(root) {
-    const nameOnly = new Set();
+function collectNameOnlyIdentifiers(root: AstNode): Set<AstNode> {
+    const nameOnly = new Set<AstNode>();
     walk(root, node => {
         const isNameHolder = node.type === ASTNodeType.CallExpression ||
             node.type === ASTNodeType.NewExpression;
@@ -121,17 +143,17 @@ function collectNameOnlyIdentifiers(root) {
     return nameOnly;
 }
 
-function buildProgramContext(ast) {
+function buildProgramContext(ast: Program): Omit<ProgramContext, 'resolvesAllNames'> {
     const { classes, enclosingByClass } = flattenClasses(ast.classes);
-    const classByName = new Map();
+    const classByName = new Map<string, ClassLikeDeclaration>();
     for (const declaration of classes) {
         if (!classByName.has(declaration.name)) classByName.set(declaration.name, declaration);
     }
     const classNames = new Set(classes.map(declaration => declaration.name));
-    const functionsByName = new Map();
+    const functionsByName = new Map<string, FunctionDeclaration[]>();
     for (const fn of ast.functions ?? []) {
         if (!functionsByName.has(fn.name)) functionsByName.set(fn.name, []);
-        functionsByName.get(fn.name).push(fn);
+        functionsByName.get(fn.name)!.push(fn); // created just above
     }
     const sharedNames = new Set((ast.globals ?? []).map(declaration => declaration.name));
     for (const declaration of classes) {
@@ -141,9 +163,9 @@ function buildProgramContext(ast) {
     return { classes, classNames, classByName, enclosingByClass, functionsByName, sharedNames };
 }
 
-function inheritsFromUnknownType(declaration, context) {
-    const visited = new Set();
-    let current = declaration;
+function inheritsFromUnknownType(declaration: ClassLikeDeclaration, context: ProgramContext): boolean {
+    const visited = new Set<ClassLikeDeclaration>();
+    let current: ClassLikeDeclaration | undefined = declaration;
     while (current && !visited.has(current)) {
         visited.add(current);
         if ((current.interfaces ?? []).some(name => !context.classNames.has(name))) return true;
@@ -157,21 +179,21 @@ function inheritsFromUnknownType(declaration, context) {
 
 // Members inherited from library supertypes (directly, via a user class chain, or through an
 // enclosing class) are invisible to this pass.
-function mayInheritUnknownMembers(declaration, context) {
-    for (let scope = declaration; scope; scope = context.enclosingByClass.get(scope)) {
+function mayInheritUnknownMembers(declaration: ClassLikeDeclaration | undefined, context: ProgramContext): boolean {
+    for (let scope: ClassLikeDeclaration | null | undefined = declaration; scope; scope = context.enclosingByClass.get(scope)) {
         if (inheritsFromUnknownType(scope, context)) return true;
     }
     return false;
 }
 
 // The node location is the class keyword, not the name, so the keyword is underlined.
-function declarationKeywordLength(declaration) {
+function declarationKeywordLength(declaration: ClassLikeDeclaration): number {
     if (declaration.isEnum) return 'enum'.length;
     return declaration.type === ASTNodeType.InterfaceDecl ? 'interface'.length : 'class'.length;
 }
 
-function checkDuplicatesWithinScope(declarations, errors) {
-    const seen = new Set();
+function checkDuplicatesWithinScope(declarations: ClassLikeDeclaration[] | undefined, errors: HamsterLanguageError[]): void {
+    const seen = new Set<string>();
     for (const declaration of declarations ?? []) {
         if (seen.has(declaration.name)) {
             errors.push(semanticError(
@@ -183,7 +205,7 @@ function checkDuplicatesWithinScope(declarations, errors) {
     }
 }
 
-function describeExpectedArguments(candidates) {
+function describeExpectedArguments(candidates: FunctionDeclaration[]): string {
     const descriptions = candidates.map(fn => {
         const parameters = fn.parameters ?? [];
         return parameters.some(parameter => parameter.isVarargs)
@@ -193,7 +215,12 @@ function describeExpectedArguments(candidates) {
     return [...new Set(descriptions)].join(' or ') + ' argument(s)';
 }
 
-function checkCall(node, context, errors, ownerDeclaration) {
+function checkCall(
+    node: CallExpression,
+    context: ProgramContext,
+    errors: HamsterLanguageError[],
+    ownerDeclaration: ClassLikeDeclaration | undefined
+): void {
     const callee = node.callee;
     if (callee?.type !== ASTNodeType.Identifier) return;
     const name = callee.name;
@@ -215,11 +242,17 @@ function checkCall(node, context, errors, ownerDeclaration) {
     ));
 }
 
-function looksLikeTypeName(name) {
+function looksLikeTypeName(name: string): boolean {
     return /^[A-Z]/.test(name);
 }
 
-function checkIdentifier(node, declared, context, errors, ownerDeclaration) {
+function checkIdentifier(
+    node: Identifier,
+    declared: Set<string>,
+    context: ProgramContext,
+    errors: HamsterLanguageError[],
+    ownerDeclaration: ClassLikeDeclaration | undefined
+): void {
     const name = node.name;
     if (declared.has(name) || context.sharedNames.has(name) ||
         name === LENGTH_PSEUDO_FIELD || JAVA_PACKAGE_ROOTS.has(name)) return;
@@ -228,7 +261,7 @@ function checkIdentifier(node, declared, context, errors, ownerDeclaration) {
     errors.push(semanticError(`Unknown variable '${name}'`, node, name.length));
 }
 
-function literalKind(literal) {
+function literalKind(literal: Literal): keyof typeof COMPATIBLE_TYPES_BY_LITERAL | null {
     if (literal.literalType === 'boolean') return 'boolean';
     if (literal.literalType === 'int') return 'int';
     if (literal.literalType === 'string') return 'String';
@@ -237,13 +270,13 @@ function literalKind(literal) {
 }
 
 // Source text is not kept on the node; escapes and radix make this an approximation.
-function approximateLiteralLength(literal) {
-    const quote = { string: '"', char: "'" }[literal.literalType];
+function approximateLiteralLength(literal: Literal): number {
+    const quote = ({ string: '"', char: "'" } as Partial<Record<Literal['literalType'], string>>)[literal.literalType];
     const text = quote ? quote + literal.value + quote : String(literal.value);
     return Math.max(1, text.length);
 }
 
-function checkDeclarationInitializer(node, errors) {
+function checkDeclarationInitializer(node: VariableDeclaration, errors: HamsterLanguageError[]): void {
     const initializer = node.initializer;
     if (initializer?.type !== ASTNodeType.Literal || !CHECKED_TARGET_TYPES.has(node.varType)) {
         return;
@@ -268,35 +301,47 @@ function checkDeclarationInitializer(node, errors) {
 const UNREACHABLE = null;
 /** Bound to parameters, catch and for-each variables, which are always assigned. */
 const ALWAYS_ASSIGNED = Symbol('alwaysAssigned');
-const SHORT_CIRCUIT_OPERATORS = new Set(['&&', '||']);
-const CONSTANT_EXPRESSION_NODES = new Set([
+const SHORT_CIRCUIT_OPERATORS = new Set<string>(['&&', '||']);
+const CONSTANT_EXPRESSION_NODES = new Set<string>([
     ASTNodeType.Literal, ASTNodeType.BinaryExpression, ASTNodeType.UnaryExpression,
     ASTNodeType.ConditionalExpression, ASTNodeType.CastExpression,
     ASTNodeType.Identifier, ASTNodeType.MemberExpression,
 ]);
 
-function intersect(left, right) {
+/** The definitely assigned locals at a reachable point. */
+type AssignedSet = Set<VariableDeclaration>;
+type FlowState = AssignedSet | typeof UNREACHABLE;
+type Binding = VariableDeclaration | typeof ALWAYS_ASSIGNED;
+
+function intersect(left: FlowState, right: FlowState): FlowState {
     if (left === UNREACHABLE) return right;
     if (right === UNREACHABLE) return left;
     return new Set([...left].filter(declaration => right.has(declaration)));
 }
 
-function union(left, right) {
+function union(left: FlowState, right: FlowState): FlowState {
     if (left === UNREACHABLE || right === UNREACHABLE) return UNREACHABLE;
     return new Set([...left, ...right]);
 }
 
-function isLiteral(expression, value) {
+function isLiteral(expression: Expression | null | undefined, value: unknown): boolean {
     return expression?.type === ASTNodeType.Literal && expression.value === value;
 }
 
-function intersectAll(state, otherStates) {
+function intersectAll(state: FlowState, otherStates: FlowState[]): FlowState {
     for (const other of otherStates) state = intersect(state, other);
     return state;
 }
 
 class FlowAnalysis {
-    constructor(errors) {
+    errors: HamsterLanguageError[];
+    scopes: Map<string, Binding>[];
+    breakTargets: FlowState[][];
+    continueTargets: FlowState[][];
+    reported: Set<VariableDeclaration>;
+    reassigned: Set<VariableDeclaration>;
+
+    constructor(errors: HamsterLanguageError[]) {
         this.errors = errors;
         this.scopes = [new Map()];
         /** One entry per enclosing loop or switch: the states at its `break`s. */
@@ -308,7 +353,7 @@ class FlowAnalysis {
         this.reassigned = new Set();
     }
 
-    inScope(action) {
+    inScope<Result>(action: () => Result): Result {
         this.scopes.push(new Map());
         try {
             return action();
@@ -317,18 +362,18 @@ class FlowAnalysis {
         }
     }
 
-    bind(name, declaration) {
+    bind(name: string, declaration: Binding): void {
         this.scopes[this.scopes.length - 1].set(name, declaration);
     }
 
-    resolve(name) {
+    resolve(name: string): Binding | undefined {
         for (let index = this.scopes.length - 1; index >= 0; index--) {
             if (this.scopes[index].has(name)) return this.scopes[index].get(name);
         }
         return undefined;
     }
 
-    use(identifier, state) {
+    use(identifier: Identifier, state: AssignedSet): void {
         const declaration = this.resolve(identifier.name);
         if (!declaration || declaration === ALWAYS_ASSIGNED) return;
         if (state.has(declaration) || this.reported.has(declaration)) return;
@@ -338,7 +383,7 @@ class FlowAnalysis {
         ));
     }
 
-    assign(name, state) {
+    assign(name: string, state: FlowState): FlowState {
         const declaration = this.resolve(name);
         if (!declaration || declaration === ALWAYS_ASSIGNED) return state;
         this.reassigned.add(declaration);
@@ -349,7 +394,7 @@ class FlowAnalysis {
      * Whether javac might fold the expression to a constant. `final` is not kept in the AST,
      * so any field and any local with a constant initializer might be a constant variable.
      */
-    mayBeConstant(expression, known = new Map()) {
+    mayBeConstant(expression: AstNode, known = new Map<VariableDeclaration, boolean>()): boolean {
         let mayBeConstant = true;
         walk(expression, node => {
             const isConstantNode = CONSTANT_EXPRESSION_NODES.has(node.type) &&
@@ -360,7 +405,7 @@ class FlowAnalysis {
     }
 
     /** `known` answers each declaration once per query, which also ends cycles such as `int a = a;`. */
-    mayBeConstantVariable(name, known) {
+    mayBeConstantVariable(name: string, known: Map<VariableDeclaration, boolean>): boolean {
         const declaration = this.resolve(name);
         if (!declaration) return true;
         if (declaration === ALWAYS_ASSIGNED || this.reassigned.has(declaration) || !declaration.initializer) {
@@ -370,12 +415,12 @@ class FlowAnalysis {
             known.set(declaration, true);
             known.set(declaration, this.mayBeConstant(declaration.initializer, known));
         }
-        return known.get(declaration);
+        return known.get(declaration)!; // set above
     }
 
     /** Runs a loop or switch body; returns the body's state and the states at its `break`s. */
-    withBreakTarget(action) {
-        const breakStates = [];
+    withBreakTarget(action: () => FlowState): { state: FlowState; breakStates: FlowState[] } {
+        const breakStates: FlowState[] = [];
         this.breakTargets.push(breakStates);
         try {
             return { state: action(), breakStates };
@@ -385,8 +430,8 @@ class FlowAnalysis {
     }
 
     /** Runs a loop body; also returns the states at its `continue`s. */
-    withLoopTargets(action) {
-        const continueStates = [];
+    withLoopTargets(action: () => FlowState): { state: FlowState; breakStates: FlowState[]; continueStates: FlowState[] } {
+        const continueStates: FlowState[] = [];
         this.continueTargets.push(continueStates);
         try {
             return { ...this.withBreakTarget(action), continueStates };
@@ -395,7 +440,7 @@ class FlowAnalysis {
         }
     }
 
-    expression(node, state) {
+    expression(node: AstNode | null | undefined, state: FlowState): FlowState {
         if (state === UNREACHABLE || !isNode(node)) return state;
         switch (node.type) {
             case ASTNodeType.Identifier:
@@ -432,12 +477,12 @@ class FlowAnalysis {
         return state;
     }
 
-    expressions(nodes, state) {
+    expressions(nodes: (Expression | null)[] | undefined, state: FlowState): FlowState {
         for (const node of nodes ?? []) state = this.expression(node, state);
         return state;
     }
 
-    assignment(node, state) {
+    assignment(node: AssignmentStatement, state: AssignedSet): FlowState {
         const target = node.target;
         if (target?.type !== ASTNodeType.Identifier) {
             return this.expression(node.value, this.expression(target, state));
@@ -447,12 +492,12 @@ class FlowAnalysis {
         return this.assign(target.name, this.expression(node.value, state));
     }
 
-    statements(nodes, state) {
+    statements(nodes: Statement[] | undefined, state: FlowState): FlowState {
         for (const node of nodes ?? []) state = this.statement(node, state);
         return state;
     }
 
-    statement(node, state) {
+    statement(node: Statement | null | undefined, state: FlowState): FlowState {
         if (state === UNREACHABLE || !isNode(node)) return state;
         switch (node.type) {
             case ASTNodeType.Block:
@@ -502,7 +547,7 @@ class FlowAnalysis {
      * For definite assignment javac skips the branch a constant condition rules out. When the
      * condition might be a constant of unknown value, either branch alone may decide.
      */
-    ifStatement(node, state) {
+    ifStatement(node: IfStatement, state: FlowState): FlowState {
         state = this.expression(node.test, state);
         const consequent = this.statement(node.consequent, isLiteral(node.test, false) ? UNREACHABLE : state);
         const elsePath = isLiteral(node.test, true) ? UNREACHABLE : state;
@@ -512,26 +557,26 @@ class FlowAnalysis {
     }
 
     /** After a loop: its normal exit (none if the condition may be constant `true`) and every `break`. */
-    loopExit(test, exitState, breakStates) {
+    loopExit(test: Expression, exitState: FlowState, breakStates: FlowState[]): FlowState {
         let state = this.mayBeConstant(test) ? UNREACHABLE : exitState;
         for (const breakState of breakStates) state = intersect(state, breakState);
         return state;
     }
 
-    whileStatement(node, state) {
+    whileStatement(node: WhileStatement, state: FlowState): FlowState {
         state = this.expression(node.test, state);
         const { state: afterBody, breakStates, continueStates } = this.withLoopTargets(() => this.statement(node.body, state));
         this.statement(node.update, intersectAll(afterBody, continueStates));
         return this.loopExit(node.test, state, breakStates);
     }
 
-    doWhileStatement(node, state) {
+    doWhileStatement(node: DoWhileStatement, state: FlowState): FlowState {
         const { state: afterBody, breakStates, continueStates } = this.withLoopTargets(() => this.statement(node.body, state));
         const beforeTest = intersectAll(afterBody, continueStates);
         return this.loopExit(node.test, this.expression(node.test, beforeTest), breakStates);
     }
 
-    forEachStatement(node, state) {
+    forEachStatement(node: ForEachStatement, state: FlowState): FlowState {
         state = this.expression(node.iterable, state);
         const { breakStates } = this.withLoopTargets(() => this.inScope(() => {
             this.bind(node.name, ALWAYS_ASSIGNED);
@@ -541,7 +586,7 @@ class FlowAnalysis {
     }
 
     /** A case group can be entered directly, so it starts from the state after the selector. */
-    switchStatement(node, state) {
+    switchStatement(node: SwitchStatement, state: FlowState): FlowState {
         const selected = this.expression(node.discriminant, state);
         const cases = node.cases ?? [];
         const { state: afterLastGroup, breakStates } = this.withBreakTarget(() => this.inScope(() => {
@@ -559,7 +604,7 @@ class FlowAnalysis {
      * A catch can start before anything in the try ran. A finally runs before control leaves
      * the try, by falling through or by `break`/`continue`, so its assignments count on both paths.
      */
-    tryStatement(node, state) {
+    tryStatement(node: TryStatement, state: FlowState): FlowState {
         const jumpTargets = [...this.breakTargets, ...this.continueTargets];
         const jumpsBefore = jumpTargets.map(jumpStates => jumpStates.length);
         let exit = this.statement(node.block, state);
@@ -584,7 +629,7 @@ class FlowAnalysis {
  * Reports reads of local variables that are not definitely assigned and, for a
  * non-void method, a body that can complete without a `return`.
  */
-function checkFlow(fn, errors) {
+function checkFlow(fn: FunctionLike, errors: HamsterLanguageError[]): void {
     const flow = new FlowAnalysis(errors);
     for (const parameter of fn.parameters ?? []) flow.bind(parameter.name, ALWAYS_ASSIGNED);
     const end = flow.statement(fn.body, new Set());
@@ -595,7 +640,12 @@ function checkFlow(fn, errors) {
     }
 }
 
-function analyzeFunction(fn, context, errors, ownerDeclaration) {
+function analyzeFunction(
+    fn: FunctionLike,
+    context: ProgramContext,
+    errors: HamsterLanguageError[],
+    ownerDeclaration: ClassLikeDeclaration | undefined
+): void {
     if (!fn.body) return;
     checkFlow(fn, errors);
     const checkNames = context.resolvesAllNames;
@@ -613,21 +663,23 @@ function analyzeFunction(fn, context, errors, ownerDeclaration) {
 }
 
 /**
- * @param {object} ast
- * @param {{ resolvesAllNames?: boolean }} options set to false when names may come
- *   from other files (packages/imports), which disables the unknown-name checks.
+ * @param options.resolvesAllNames set to false when names may come from other files
+ *   (packages/imports), which disables the unknown-name checks.
  */
-export function collectSemanticErrors(ast, { resolvesAllNames = true } = {}) {
-    const errors = [];
-    const context = { ...buildProgramContext(ast), resolvesAllNames };
+export function collectSemanticErrors(
+    ast: Program,
+    { resolvesAllNames = true }: { resolvesAllNames?: boolean } = {}
+): HamsterLanguageError[] {
+    const errors: HamsterLanguageError[] = [];
+    const context: ProgramContext = { ...buildProgramContext(ast), resolvesAllNames };
     checkDuplicatesWithinScope(ast.classes, errors);
-    const ownerByFunction = new Map();
+    const ownerByFunction = new Map<FunctionLike, ClassLikeDeclaration>();
     for (const declaration of context.classes) {
         [...(declaration.methods ?? []), ...(declaration.constructors ?? [])]
             .forEach(fn => ownerByFunction.set(fn, declaration));
     }
-    const analyzed = new Set();
-    const analyze = fn => {
+    const analyzed = new Set<FunctionLike>();
+    const analyze = (fn: FunctionLike) => {
         if (analyzed.has(fn)) return;
         analyzed.add(fn);
         analyzeFunction(fn, context, errors, ownerByFunction.get(fn));
@@ -640,7 +692,7 @@ export function collectSemanticErrors(ast, { resolvesAllNames = true } = {}) {
 }
 
 /** Syntax errors first; the semantic pass only runs on a program that parsed cleanly. */
-export function collectDiagnostics(source, options = {}) {
+export function collectDiagnostics(source: string, options: ParseOptions = {}): HamsterLanguageError[] {
     const syntaxErrors = collectProgramErrors(source, options);
     if (syntaxErrors.length > 0) return syntaxErrors;
     const ast = parseProgram(source, { ...options, strict: true });
