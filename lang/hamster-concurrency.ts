@@ -14,20 +14,42 @@ import {
     normalizeBuiltinFailure,
 } from './hamster-exceptions.ts';
 import { findMethod } from './hamster-classes.ts';
+import type { SourceLocation } from './hamster-parser.ts';
+import type { RunnerGenerator, Scheduler, ThreadState } from './hamster-state.ts';
+import type { FutureOutcome } from './hamster-coordinators.ts';
+import type { JavaCollection } from './hamster-collections.ts';
+
+/**
+ * A library object (thread, lock, queue, timer, …) as the runtime adapter creates it.
+ * `any` on purpose: each operation reads the fields its own class carries.
+ */
+type LibraryObject = Record<string, any>;
+
+interface ConcurrentContext {
+    scheduler: Scheduler;
+    state: ThreadState;
+    className: string;
+}
+
+interface ConcurrentMethod {
+    /** The allowed argument counts. */
+    arity: number | number[];
+    call(receiver: LibraryObject, args: unknown[], context: ConcurrentContext): RunnerGenerator<unknown>;
+}
 
 /** Returned by `tryThreadOperationGen` when the call is not a thread/monitor operation. */
 export const THREAD_OPERATION_NOT_HANDLED = Symbol('threadOperationNotHandled');
 
 /** Members that act on the thread behind a hamster or `Runnable` object. */
-const THREAD_INSTANCE_OPERATIONS = new Set([
+const THREAD_INSTANCE_OPERATIONS = new Set<string>([
     'start', 'join', 'interrupt', 'isInterrupted', 'isAlive', 'stop',
     'setDaemon', 'isDaemon', 'setPriority', 'getPriority', 'setName', 'getName',
 ]);
 
 /** Monitor members, legal on any object. */
-const MONITOR_OPERATIONS = new Set(['wait', 'notify', 'notifyAll']);
+const MONITOR_OPERATIONS = new Set<string>(['wait', 'notify', 'notifyAll']);
 
-function requireThreadPriority(value) {
+function requireThreadPriority(value: unknown): number {
     const priority = Number(value);
     if (!Number.isInteger(priority) || priority < 1 || priority > 10) {
         throw javaException('IllegalArgumentException', 'Thread priority must be between 1 and 10');
@@ -40,7 +62,14 @@ function requireThreadPriority(value) {
  * adapter. They must be able to block, which means yielding to the scheduler —
  * something the synchronous adapter cannot do.
  */
-export function* tryThreadOperationGen(receiver, methodName, args, state, loc) {
+export function* tryThreadOperationGen(
+    receiverValue: unknown,
+    methodName: string,
+    args: unknown[],
+    state: ThreadState,
+    loc: SourceLocation | null | undefined
+): RunnerGenerator<unknown> {
+    const receiver = receiverValue as LibraryObject | null | undefined;
     const scheduler = state.scheduler;
     if (!scheduler) return THREAD_OPERATION_NOT_HANDLED;
     if (!receiver || typeof receiver !== 'object') return THREAD_OPERATION_NOT_HANDLED;
@@ -95,8 +124,9 @@ export function* tryThreadOperationGen(receiver, methodName, args, state, loc) {
             case 'isInterrupted':
                 return scheduler.isInterrupted(thread);
             case 'isAlive':
-                return Boolean(thread) && thread.status !== scheduler.ThreadStatus.TERMINATED &&
-                    thread.status !== scheduler.ThreadStatus.NEW;
+                // Boolean(thread) rules out null, which TypeScript cannot see through the call.
+                return Boolean(thread) && thread!.status !== scheduler.ThreadStatus.TERMINATED &&
+                    thread!.status !== scheduler.ThreadStatus.NEW;
             case 'stop':
                 scheduler.stopThread(thread);
                 return undefined;
@@ -126,7 +156,7 @@ export function* tryThreadOperationGen(receiver, methodName, args, state, loc) {
 }
 
 /** `Thread.sleep` / `Thread.currentThread` / `Thread.yield` / `Thread.interrupted`. */
-export function* tryThreadStaticGen(methodName, args, state) {
+export function* tryThreadStaticGen(methodName: string, args: unknown[], state: ThreadState): RunnerGenerator<unknown> {
     const scheduler = state.scheduler;
     if (!scheduler) return THREAD_OPERATION_NOT_HANDLED;
     try {
@@ -152,24 +182,25 @@ export function* tryThreadStaticGen(methodName, args, state) {
 /** Returned by `tryTimerOperation` when the call is not a Timer/TimerTask operation. */
 export const TIMER_OPERATION_NOT_HANDLED = Symbol('timerOperationNotHandled');
 
-function isLibraryInstance(value, className) {
-    return Boolean(value) && typeof value === 'object' && value.__kind === 'object' &&
-        value.className === className;
+function isLibraryInstance(value: unknown, className: string): boolean {
+    return Boolean(value) && typeof value === 'object' && (value as LibraryObject).__kind === 'object' &&
+        (value as LibraryObject).className === className;
 }
 
 export const CONCURRENT_OPERATION_NOT_HANDLED = Symbol('concurrentOperationNotHandled');
 
-function isConcurrentLibraryInstance(value, className) {
+function isConcurrentLibraryInstance(value: unknown, className: string): boolean {
+    const object = value as LibraryObject;
     return Boolean(value) && typeof value === 'object' &&
-        (value.__kind === 'object' || value.__kind === 'condition') &&
-        value.className?.slice(value.className.lastIndexOf('.') + 1) === className;
+        (object.__kind === 'object' || object.__kind === 'condition') &&
+        object.className?.slice(object.className.lastIndexOf('.') + 1) === className;
 }
 
 /**
  * Throws IllegalArgumentException unless `args` has an allowed length.
  * `arity` is one count or a list of counts; the message names the first.
  */
-function requireConcurrentArity(className, methodName, args, arity) {
+function requireConcurrentArity(className: string, methodName: string, args: unknown[], arity: number | number[]): void {
     const allowedCounts = Array.isArray(arity) ? arity : [arity];
     if (allowedCounts.includes(args.length)) return;
     const expectedCount = allowedCounts[0];
@@ -183,12 +214,12 @@ function requireConcurrentArity(className, methodName, args, arity) {
 /** `acquire`, `acquireUninterruptibly` and `release` take an optional permit count. */
 const OPTIONAL_PERMIT_COUNT = [0, 1];
 
-function permitCount(args) {
+function permitCount(args: unknown[]): unknown {
     return args.length ? args[0] : 1;
 }
 
 /** Shared by every blocking queue class; `className` names the receiver's class in messages. */
-const BLOCKING_QUEUE_METHODS = {
+const BLOCKING_QUEUE_METHODS: Record<string, ConcurrentMethod> = {
     put: { arity: 1, *call(queue, args, { scheduler }) { yield* scheduler.queuePut(queue, args[0]); } },
     take: { arity: 0, *call(queue, args, { scheduler }) { return yield* scheduler.queueTake(queue); } },
     offer: { arity: 1, *call(queue, args, { scheduler }) { return scheduler.queueOffer(queue, args[0]); } },
@@ -223,22 +254,17 @@ const BLOCKING_QUEUE_METHODS = {
 };
 
 /**
- * @typedef {object} ConcurrentMethod
- * @property {number | number[]} arity the allowed argument counts
- * @property {(receiver: any, args: any[], context: any) => Generator<any, any, any>} call
- */
-
-/**
  * The java.util.concurrent methods the scheduler implements, by simple class
  * name, each with its allowed argument count. A handler receives the receiver,
  * the arguments, and `{ scheduler, state, className }`.
  */
-const CONCURRENT_METHODS = new Map(/** @type {[string, Record<string, ConcurrentMethod>][]} */ ([
+const CONCURRENT_METHODS = new Map<string, Record<string, ConcurrentMethod>>([
     ['AtomicBoolean', {
         compareAndSet: {
             arity: 2,
             *call(flag, args, { scheduler, state }) {
-                const changed = state.runtime.callMethod(flag, 'compareAndSet', args);
+                // The simulator runtime, the only one with atomics, implements callMethod.
+                const changed = state.runtime.callMethod!(flag, 'compareAndSet', args);
                 if (!changed) yield* scheduler.yieldNow();
                 return changed;
             },
@@ -352,7 +378,8 @@ const CONCURRENT_METHODS = new Map(/** @type {[string, Record<string, Concurrent
                 // submit(Callable) keeps call()'s result; submit(Runnable[, result]) runs run().
                 const isCallable = args.length === 1 && task.__className &&
                     findMethod(state, task.__className, 'call', 0, false);
-                const future = state.runtime.createObject('FutureTask',
+                // The simulator runtime, the only one with executors, implements createObject.
+                const future = state.runtime.createObject!('FutureTask',
                     isCallable ? [task] : [task, args.length > 1 ? args[1] : null]);
                 scheduler.executorExecute(executor, future, runRunnableGen);
                 return future;
@@ -362,7 +389,7 @@ const CONCURRENT_METHODS = new Map(/** @type {[string, Record<string, Concurrent
         shutdownNow: {
             arity: 0,
             *call(executor, args, { scheduler, state }) {
-                const pending = state.runtime.createObject('ArrayList', []);
+                const pending = state.runtime.createObject!('ArrayList', []) as JavaCollection; // as above
                 pending.values.push(...scheduler.executorShutdownNow(executor));
                 return pending;
             },
@@ -379,33 +406,40 @@ const CONCURRENT_METHODS = new Map(/** @type {[string, Record<string, Concurrent
     ['ArrayBlockingQueue', BLOCKING_QUEUE_METHODS],
     ['LinkedBlockingQueue', BLOCKING_QUEUE_METHODS],
     ['SynchronousQueue', BLOCKING_QUEUE_METHODS],
-]));
+]);
 
 /** The simple class name of a library object, such as `Semaphore` for `java.util.concurrent.Semaphore`. */
-function concurrentClassName(receiver) {
+function concurrentClassName(receiver: unknown): string | null {
     if (!receiver || typeof receiver !== 'object') return null;
-    if (receiver.__kind !== 'object' && receiver.__kind !== 'condition') return null;
-    const name = String(receiver.className ?? '');
+    const object = receiver as LibraryObject;
+    if (object.__kind !== 'object' && object.__kind !== 'condition') return null;
+    const name = String(object.className ?? '');
     return name.slice(name.lastIndexOf('.') + 1);
 }
 
-export function* tryConcurrentOperationGen(receiver, methodName, args, state) {
+export function* tryConcurrentOperationGen(
+    receiver: unknown,
+    methodName: string,
+    args: unknown[],
+    state: ThreadState
+): RunnerGenerator<unknown> {
     const scheduler = state.scheduler;
     if (!scheduler) return CONCURRENT_OPERATION_NOT_HANDLED;
-    const className = concurrentClassName(receiver);
+    // null for anything but a library object, and then no methods are found below.
+    const className = concurrentClassName(receiver) as string;
     const methods = CONCURRENT_METHODS.get(className);
     if (!methods || !Object.hasOwn(methods, methodName)) return CONCURRENT_OPERATION_NOT_HANDLED;
 
     const method = methods[methodName];
     try {
         requireConcurrentArity(className, methodName, args, method.arity);
-        return yield* method.call(receiver, args, { scheduler, state, className });
+        return yield* method.call(receiver as LibraryObject, args, { scheduler, state, className });
     } catch (error) {
         throw normalizeBuiltinFailure(error);
     }
 }
 
-function requireQueueHead(head, className) {
+function requireQueueHead(head: unknown, className: string): unknown {
     if (head === null) throw queueException('NoSuchElementException', className + ' is empty');
     return head;
 }
@@ -413,9 +447,9 @@ function requireQueueHead(head, className) {
 // ── FutureTask, ExecutorService and Thread targets ──────────────────────────
 
 /** Runs a `Runnable` given to `new Thread(...)` or an executor; a FutureTask runs its task. */
-function* runRunnableGen(target, state) {
+function* runRunnableGen(target: unknown, state: ThreadState): RunnerGenerator<unknown> {
     if (target === null || target === undefined) return undefined;
-    if (isConcurrentLibraryInstance(target, 'FutureTask')) return yield* runFutureTaskGen(target, state);
+    if (isConcurrentLibraryInstance(target, 'FutureTask')) return yield* runFutureTaskGen(target as LibraryObject, state);
     return yield* state.invokeObjectMethodGen(target, 'run', [], state);
 }
 
@@ -424,10 +458,11 @@ function* runRunnableGen(target, state) {
  * kept for `get()` instead of ending the thread; an internal error is still
  * reported.
  */
-function* runFutureTaskGen(future, state) {
-    const scheduler = state.scheduler;
+function* runFutureTaskGen(future: LibraryObject, state: ThreadState): RunnerGenerator<unknown> {
+    // FutureTasks only run through scheduler operations, so a scheduler is attached.
+    const scheduler = state.scheduler!;
     if (!scheduler.futureTaskClaim(future)) return undefined;
-    let outcome;
+    let outcome: FutureOutcome;
     try {
         if (future.usesCall) {
             outcome = { value: yield* state.invokeObjectMethodGen(future.task, 'call', [], state) };
@@ -446,9 +481,10 @@ function* runFutureTaskGen(future, state) {
 }
 
 /** Waits for the task; a failure comes back wrapped in `ExecutionException`, as in Java. */
-function* futureTaskGetGen(scheduler, future) {
+function* futureTaskGetGen(scheduler: Scheduler, future: LibraryObject): RunnerGenerator<unknown> {
     yield* scheduler.futureTaskAwait(future);
-    const { isCancelled, outcome } = scheduler.futureTaskStatus(future);
+    // The await returns once the task is done or cancelled; a done task has its outcome.
+    const { isCancelled, outcome } = scheduler.futureTaskStatus(future) as { isCancelled: boolean; outcome: FutureOutcome };
     if (isCancelled) throw new HamsterLanguageException(createExceptionValue('CancellationException'));
     if (!outcome.error) return outcome.value;
     if (!(outcome.error instanceof HamsterLanguageException)) throw outcome.error;
@@ -456,20 +492,20 @@ function* futureTaskGetGen(scheduler, future) {
         'ExecutionException', [outcome.error.message], outcome.error.value));
 }
 
-function requireExecutorTask(task) {
+function requireExecutorTask(task: unknown): LibraryObject {
     if (task === null || task === undefined) {
         throw queueException('NullPointerException', 'An executor cannot run a null task');
     }
-    return task;
+    return task as LibraryObject;
 }
 
-function queueException(typeName, message) {
+function queueException(typeName: string, message: string): Error {
     const error = new Error(message);
     error.hamsterExceptionType = typeName;
     return error;
 }
 
-function timerArgumentError(message) {
+function timerArgumentError(message: string): Error {
     const error = new Error(message);
     error.hamsterExceptionType = 'IllegalArgumentException';
     return error;
@@ -480,7 +516,11 @@ function timerArgumentError(message) {
  * `(task, Date)`, `(task, delay, period)`, `(task, Date, period)` — to an
  * absolute first execution time and a period (0 = run once).
  */
-function timerScheduleArguments(methodName, args, nowMillis) {
+function timerScheduleArguments(
+    methodName: string,
+    args: unknown[],
+    nowMillis: number
+): { task: unknown; firstExecutionMillis: number; periodMillis: number; isFixedRate: boolean } {
     const isFixedRate = methodName === 'scheduleAtFixedRate';
     if (args.length !== 2 && args.length !== 3) {
         throw new Error('Timer.' + methodName + ' expects (task, delay or Date[, period])');
@@ -492,10 +532,11 @@ function timerScheduleArguments(methodName, args, nowMillis) {
     if (!isLibraryInstance(task, 'TimerTask')) {
         throw new Error('Timer.' + methodName + ' expects a TimerTask');
     }
-    let firstExecutionMillis;
-    if (when && typeof when === 'object' && typeof when.__epochMillis === 'number') {
-        if (when.__epochMillis < 0) throw timerArgumentError('Illegal execution time.');
-        firstExecutionMillis = when.__epochMillis;
+    let firstExecutionMillis: number;
+    const date = when as LibraryObject;
+    if (when && typeof when === 'object' && typeof date.__epochMillis === 'number') {
+        if (date.__epochMillis < 0) throw timerArgumentError('Illegal execution time.');
+        firstExecutionMillis = date.__epochMillis;
     } else {
         const delay = Number(when);
         if (!Number.isFinite(delay)) throw new Error('Timer.' + methodName + ' expects a delay or a Date');
@@ -515,7 +556,13 @@ function timerScheduleArguments(methodName, args, nowMillis) {
  * scheduler because tasks run on their own cooperatively-scheduled thread
  * and wait on the simulation clock.
  */
-export function tryTimerOperation(receiver, methodName, args, state) {
+export function tryTimerOperation(
+    receiverValue: unknown,
+    methodName: string,
+    args: unknown[],
+    state: ThreadState
+): unknown {
+    const receiver = receiverValue as LibraryObject;
     const isTimer = isLibraryInstance(receiver, 'Timer');
     const isTimerTask = isLibraryInstance(receiver, 'TimerTask');
     if (!isTimer && !isTimerTask) return TIMER_OPERATION_NOT_HANDLED;

@@ -7,6 +7,6 @@
     "rootDir": ".",
     "strict": false
   },
-  "include": ["lang/**/*.js", "lang/**/*.d.ts", "src/webview/**/*.js", "src/webview/**/*.d.ts"],
+  "include": ["lang/**/*.d.ts", "src/webview/**/*.js", "src/webview/**/*.d.ts"],
   "exclude": ["node_modules", "dist"]
 }

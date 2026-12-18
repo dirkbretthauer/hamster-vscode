@@ -16,9 +16,15 @@ import {
 import {
     ThreadStatus, BLOCKED_YIELD, park, interruptedError, schedulerError,
 } from './hamster-parking.ts';
-import { createLocks } from './hamster-locks.js';
-import { createCoordinators, isCoordinatorRecord } from './hamster-coordinators.js';
-import { createTimers } from './hamster-timers.js';
+import { createLocks } from './hamster-locks.ts';
+import { createCoordinators, isCoordinatorRecord } from './hamster-coordinators.ts';
+import { createTimers } from './hamster-timers.ts';
+import type { FunctionDeclaration } from './hamster-parser.ts';
+import type {
+    ProgramState, RunnerGenerator, SchedulerThread, SteppedYield, ThreadState,
+} from './hamster-state.ts';
+import type { StepOptions } from './hamster-runner.ts';
+import type { LockRecord, ReentrantLockRecord } from './hamster-locks.ts';
 
 export { ThreadStatus };
 
@@ -48,27 +54,70 @@ export const MAX_PACED_IDLE_STEPS = 100;
 
 const MAIN_THREAD_NAME = 'main';
 
-function durationToSteps(milliseconds) {
+export interface SchedulerOptions {
+    random?: () => number;
+    maxThreads?: number;
+    /** The wall-clock epoch milliseconds the simulation clock starts from. */
+    now?: () => number;
+}
+
+/** What the scheduler hands the lock, coordinator and timer modules instead of itself. */
+export interface SchedulerContext {
+    programState: ProgramState;
+    currentThread(): SchedulerThread | null;
+    /** The step at which a wait of `milliseconds` ends. */
+    wakeStepAfter(milliseconds: number): number;
+    requireThreadCapacity(): void;
+    addThread(name: string, hamster: unknown, state: ThreadState, settings?: ThreadSettings): SchedulerThread;
+    markStarted(thread: SchedulerThread): void;
+    interrupt(target: SchedulerThread | null): void;
+    currentTimeMillis(): number;
+    /** The first step at which the simulation clock reaches `epochMillis`. */
+    stepAtMillis(epochMillis: number): number;
+}
+
+interface ThreadSettings {
+    daemon?: boolean;
+    priority?: number;
+}
+
+/** Settings made before `start()` creates the thread record. */
+interface PendingSettings {
+    daemon: boolean;
+    priority: number;
+    name: string | null;
+}
+
+export type SchedulerEvent =
+    | { kind: 'started' | 'exited'; threadId: number; name: string }
+    | { kind: 'error'; threadId: number; name: string; error: unknown };
+
+export interface StepResult {
+    status: 'finished' | 'progressed' | 'needsInput' | 'deadlocked' | 'stopped';
+    thread: SchedulerThread | null;
+    instruction: SteppedYield | null;
+    events: SchedulerEvent[];
+    report: string | null;
+    /** The input prompt, for `needsInput`. */
+    message?: string;
+}
+
+function durationToSteps(milliseconds: unknown): number {
     const ms = Number(milliseconds);
     if (!Number.isFinite(ms) || ms <= 0) return 0;
     return Math.max(1, Math.round(ms * STEPS_PER_MILLISECOND));
 }
 
-/**
- * @param {object} programState shared program-wide runner state
- * @param {object} [options] `{ random, maxThreads, now }`; `now()` returns the
- *   wall-clock epoch milliseconds the simulation clock starts from
- */
-export function createScheduler(programState, options = {}) {
+export function createScheduler(programState: ProgramState, options: SchedulerOptions = {}) {
     const random = typeof options.random === 'function' ? options.random : Math.random;
     const maxThreads = options.maxThreads || DEFAULT_MAX_THREADS;
     const now = typeof options.now === 'function' ? options.now : () => Date.now();
 
-    const threads = [];
+    const threads: SchedulerThread[] = [];
     let nextThreadId = 1;
-    let current = null;
+    let current: SchedulerThread | null = null;
     let stepCount = 0;
-    let pendingEvents = [];
+    let pendingEvents: SchedulerEvent[] = [];
     let clockOriginMillis = now();
 
     /**
@@ -76,9 +125,9 @@ export function createScheduler(programState, options = {}) {
      * no thread record exists yet, so those settings are parked against the
      * hamster object until the thread is created.
      */
-    const pendingSettings = new Map();
+    const pendingSettings = new Map<unknown, PendingSettings>();
 
-    function settingsFor(object) {
+    function settingsFor(object: unknown): PendingSettings {
         let settings = pendingSettings.get(object);
         if (!settings) {
             settings = { daemon: false, priority: DEFAULT_PRIORITY, name: null };
@@ -89,15 +138,20 @@ export function createScheduler(programState, options = {}) {
 
     // ── thread records ──────────────────────────────────────────────────────
 
-    function requireThreadCapacity() {
+    function requireThreadCapacity(): void {
         if (liveThreads().length >= maxThreads) {
             throw schedulerError('Too many hamster threads (limit ' + maxThreads + ')');
         }
     }
 
     /** Creates a NEW thread record for `state`, links the two, and adds it to the thread list. */
-    function addThread(name, hamster, state, { daemon = false, priority = DEFAULT_PRIORITY } = {}) {
-        const thread = {
+    function addThread(
+        name: string,
+        hamster: unknown,
+        state: ThreadState,
+        { daemon = false, priority = DEFAULT_PRIORITY }: ThreadSettings = {}
+    ): SchedulerThread {
+        const thread: SchedulerThread = {
             id: nextThreadId++,
             name,
             state,
@@ -120,23 +174,23 @@ export function createScheduler(programState, options = {}) {
         return thread;
     }
 
-    function markStarted(thread) {
+    function markStarted(thread: SchedulerThread): void {
         thread.status = ThreadStatus.RUNNABLE;
         pendingEvents.push({ kind: 'started', threadId: thread.id, name: thread.name });
     }
 
-    function liveThreads() {
+    function liveThreads(): SchedulerThread[] {
         return threads.filter(thread => thread.status !== ThreadStatus.TERMINATED);
     }
 
-    function runnableThreads() {
+    function runnableThreads(): SchedulerThread[] {
         return threads.filter(thread =>
             (thread.status === ThreadStatus.RUNNABLE || thread.status === ThreadStatus.RUNNING) &&
             thread.pendingInput === null);
     }
 
     /** Weighted by priority so a higher-priority thread is picked more often, never starving others. */
-    function pick() {
+    function pick(): SchedulerThread | null {
         const candidates = runnableThreads();
         if (candidates.length === 0) return null;
         const total = candidates.reduce((sum, thread) => sum + thread.priority, 0);
@@ -150,7 +204,7 @@ export function createScheduler(programState, options = {}) {
 
     // ── lifecycle ───────────────────────────────────────────────────────────
 
-    function terminate(thread, error) {
+    function terminate(thread: SchedulerThread, error: unknown): void {
         if (thread.status === ThreadStatus.TERMINATED) return;
         // Drop out of any queue it was parked in, so a dead thread can never be
         // handed a monitor.
@@ -174,7 +228,7 @@ export function createScheduler(programState, options = {}) {
         wakeJoiners(thread);
     }
 
-    function wakeJoiners(target) {
+    function wakeJoiners(target: SchedulerThread): void {
         for (const thread of threads) {
             if (thread.status === ThreadStatus.JOINING && thread.blockedOn === target) {
                 thread.blockedOn = null;
@@ -184,7 +238,7 @@ export function createScheduler(programState, options = {}) {
         }
     }
 
-    function wakeExpiredTimers() {
+    function wakeExpiredTimers(): void {
         for (const thread of threads) {
             if (thread.wakeAtStep !== null && stepCount >= thread.wakeAtStep &&
                 (thread.status === ThreadStatus.TIMED_WAITING || thread.status === ThreadStatus.JOINING)) {
@@ -199,12 +253,12 @@ export function createScheduler(programState, options = {}) {
         }
     }
 
-    function hasPendingTimer() {
+    function hasPendingTimer(): boolean {
         return threads.some(thread => thread.wakeAtStep !== null &&
             thread.status !== ThreadStatus.TERMINATED);
     }
 
-    function earliestWakeStep() {
+    function earliestWakeStep(): number {
         let earliest = Infinity;
         for (const thread of threads) {
             if (thread.wakeAtStep !== null && thread.status !== ThreadStatus.TERMINATED) {
@@ -215,7 +269,7 @@ export function createScheduler(programState, options = {}) {
     }
 
     /** Advance the clock while nothing can run; long gaps are skipped in one step. */
-    function advanceIdleClock() {
+    function advanceIdleClock(): void {
         const gap = earliestWakeStep() - stepCount;
         stepCount += gap > MAX_PACED_IDLE_STEPS ? gap : 1;
     }
@@ -223,37 +277,37 @@ export function createScheduler(programState, options = {}) {
     // ── simulation clock ────────────────────────────────────────────────────
 
     /** Wall-clock time at program start plus the simulated time elapsed since. */
-    function currentTimeMillis() {
+    function currentTimeMillis(): number {
         return clockOriginMillis + Math.round(stepCount / STEPS_PER_MILLISECOND);
     }
 
     /** The first step at which `currentTimeMillis()` reaches `epochMillis`. */
-    function stepAtMillis(epochMillis) {
+    function stepAtMillis(epochMillis: number): number {
         return Math.ceil((epochMillis - clockOriginMillis) * STEPS_PER_MILLISECOND);
     }
 
-    function hasPendingInput() {
+    function hasPendingInput(): boolean {
         return threads.some(thread => thread.pendingInput !== null &&
             thread.status !== ThreadStatus.TERMINATED);
     }
 
-    function isFinished() {
+    function isFinished(): boolean {
         return threads.every(thread =>
             thread.status === ThreadStatus.TERMINATED || thread.daemon);
     }
 
-    function terminateDaemons() {
+    function terminateDaemons(): void {
         for (const thread of threads) {
             if (thread.daemon && thread.status !== ThreadStatus.TERMINATED) {
                 if (typeof thread.state.generator?.return === 'function') {
-                    try { thread.state.generator.return(); } catch { /* already unwound */ }
+                    try { thread.state.generator.return(undefined); } catch { /* already unwound */ }
                 }
                 terminate(thread, null);
             }
         }
     }
 
-    function drainEvents() {
+    function drainEvents(): SchedulerEvent[] {
         const events = pendingEvents;
         pendingEvents = [];
         return events;
@@ -261,44 +315,47 @@ export function createScheduler(programState, options = {}) {
 
     // ── deadlock reporting ──────────────────────────────────────────────────
 
-    function describeWait(thread) {
+    function describeWait(thread: SchedulerThread): string | null {
+        // Lock records and the joined thread; coordinator records are described by their module.
+        const blockedOn = thread.blockedOn as LockRecord | SchedulerThread | null;
         switch (thread.status) {
             case ThreadStatus.BLOCKED:
-                if (thread.blockedOn?.kind === 'semaphore') {
+                if (blockedOn?.kind === 'semaphore') {
                     return 'waiting for a semaphore permit';
                 }
-                if (thread.blockedOn?.kind === 'reentrantLock') {
+                if (blockedOn?.kind === 'reentrantLock') {
+                    // The cast serves the non-strict checkJs pass, which cannot narrow by `kind`.
                     return 'waiting for a reentrant lock held by ' +
-                        (thread.blockedOn.owner?.name ?? 'another hamster');
+                        ((blockedOn as ReentrantLockRecord).owner?.name ?? 'another hamster');
                 }
                 return 'waiting to enter a synchronized section held by ' +
-                    (thread.blockedOn?.owner?.name ?? 'another hamster');
+                    ((blockedOn as { owner?: SchedulerThread | null } | null)?.owner?.name ?? 'another hamster');
             case ThreadStatus.WAITING:
                 if (isCoordinatorRecord(thread.blockedOn)) return coordinators.describeWait(thread);
-                return thread.blockedOn?.kind === 'condition'
+                return blockedOn?.kind === 'condition'
                     ? 'suspended in Condition.await(), nobody has signalled it'
                     : 'suspended in wait(), nobody has signalled it';
             case ThreadStatus.TIMED_WAITING: return 'suspended in a timed wait';
-            case ThreadStatus.JOINING: return 'waiting for ' + (thread.blockedOn?.name ?? 'another hamster');
+            case ThreadStatus.JOINING: return 'waiting for ' + ((blockedOn as SchedulerThread | null)?.name ?? 'another hamster');
             default: return thread.status;
         }
     }
 
-    function deadlockReport() {
+    function deadlockReport(): string | null {
         const stuck = liveThreads();
         if (stuck.length === 0) return null;
         const lines = stuck.map(thread => `  - ${thread.name} (#${thread.id}): ${describeWait(thread)}`);
         return 'All hamsters are blocked:\n' + lines.join('\n');
     }
 
-    function isDeadlocked() {
+    function isDeadlocked(): boolean {
         return runnableThreads().length === 0 && !hasPendingTimer() &&
             !hasPendingInput() && liveThreads().length > 0;
     }
 
     // ── the scheduler object ────────────────────────────────────────────────
 
-    const context = {
+    const context: SchedulerContext = {
         programState,
         currentThread: () => current,
         wakeStepAfter: milliseconds => stepCount + durationToSteps(milliseconds),
@@ -317,28 +374,28 @@ export function createScheduler(programState, options = {}) {
         ThreadStatus,
 
         /** Registers the already-built main thread state as thread 1. */
-        registerMain(mainState) {
+        registerMain(mainState: ThreadState): SchedulerThread {
             const thread = addThread(MAIN_THREAD_NAME, null, mainState);
             current = thread;
             markStarted(thread);
             return thread;
         },
 
-        currentThread() {
+        currentThread(): SchedulerThread | null {
             return current;
         },
 
-        threads() { return [...threads]; },
-        liveThreads() { return liveThreads(); },
-        current() { return current; },
-        threadById(id) { return threads.find(thread => thread.id === Number(id)) || null; },
+        threads(): SchedulerThread[] { return [...threads]; },
+        liveThreads(): SchedulerThread[] { return liveThreads(); },
+        current(): SchedulerThread | null { return current; },
+        threadById(id: unknown): SchedulerThread | null { return threads.find(thread => thread.id === Number(id)) || null; },
         isFinished,
         deadlockReport,
         isDeadlocked,
-        stepCount() { return stepCount; },
+        stepCount(): number { return stepCount; },
         currentTimeMillis,
 
-        reset() {
+        reset(): void {
             threads.length = 0;
             nextThreadId = 1;
             current = null;
@@ -355,7 +412,7 @@ export function createScheduler(programState, options = {}) {
          * Advance at most one thread by at most one runner step, so the callers'
          * batching and speed pacing keep working unchanged.
          */
-        step(opts) {
+        step(opts?: StepOptions): StepResult {
             wakeExpiredTimers();
 
             const thread = pick();
@@ -370,10 +427,11 @@ export function createScheduler(programState, options = {}) {
                     return { status: 'progressed', thread: null, instruction: null, events: drainEvents(), report: null };
                 }
                 if (hasPendingInput()) {
-                    const waiting = threads.find(t => t.pendingInput !== null && t.status !== ThreadStatus.TERMINATED);
+                    // hasPendingInput found such a thread.
+                    const waiting = threads.find(t => t.pendingInput !== null && t.status !== ThreadStatus.TERMINATED)!;
                     return {
                         status: 'needsInput', thread: waiting, instruction: null,
-                        events: drainEvents(), report: null, message: waiting.pendingInput.message,
+                        events: drainEvents(), report: null, message: waiting.pendingInput!.message,
                     };
                 }
                 return { status: 'deadlocked', thread: null, instruction: null, events: drainEvents(), report: deadlockReport() };
@@ -383,7 +441,7 @@ export function createScheduler(programState, options = {}) {
             thread.status = ThreadStatus.RUNNING;
             stepCount++;
 
-            let progressed;
+            let progressed: boolean;
             try {
                 progressed = executeRunnerStep(thread.state, opts);
             } catch (error) {
@@ -421,60 +479,61 @@ export function createScheduler(programState, options = {}) {
         },
 
         /** Resolves a thread parked on terminal input. */
-        provideInput(thread) {
+        provideInput(thread?: SchedulerThread | null): void {
             const target = thread || threads.find(t => t.pendingInput !== null);
             if (target) target.pendingInput = null;
         },
 
         // ── thread operations called by the runner ──────────────────────────
 
-        threadFor(object) {
+        threadFor(object: unknown): SchedulerThread | null {
             return threads.find(thread => thread.hamster === object) || null;
         },
 
         /** A `Thread.currentThread()` handle the program can call `getName()` on. */
-        currentThreadHandle() {
+        currentThreadHandle(): unknown {
             if (!current) return null;
             return current.hamster || { __kind: 'threadHandle', __threadId: current.id };
         },
 
-        setPendingDaemon(object, value) { settingsFor(object).daemon = Boolean(value); },
-        pendingDaemon(object) { return settingsFor(object).daemon; },
+        setPendingDaemon(object: unknown, value: unknown): void { settingsFor(object).daemon = Boolean(value); },
+        pendingDaemon(object: unknown): boolean { return settingsFor(object).daemon; },
 
-        setPendingPriority(object, priority, thread) {
+        setPendingPriority(object: unknown, priority: number, thread: SchedulerThread | null): void {
             settingsFor(object).priority = priority;
             if (thread) thread.priority = priority;
         },
-        pendingPriority(object) { return settingsFor(object).priority; },
+        pendingPriority(object: unknown): number { return settingsFor(object).priority; },
 
-        setThreadName(object, name, thread) {
+        setThreadName(object: unknown, name: string, thread: SchedulerThread | null): void {
             settingsFor(object).name = name;
             if (thread) thread.name = name;
         },
-        pendingName(object, fallback) {
+        pendingName(object: unknown, fallback: string | null | undefined): string {
             return settingsFor(object).name || fallback || 'Hamster';
         },
 
-        spawn(hamster, runMethod, name) {
+        spawn(hamster: unknown, runMethod: FunctionDeclaration | null, name: string | null): SchedulerThread {
             requireThreadCapacity();
             const state = createThreadState(programState, runMethod, hamster);
             const settings = settingsFor(hamster);
             return addThread(settings.name || name || 'Hamster', hamster, state, settings);
         },
 
-        start(thread) {
+        start(thread: SchedulerThread): void {
             if (thread.status !== ThreadStatus.NEW) {
                 throw schedulerError('Hamster ' + thread.name + ' has already been started');
             }
             markStarted(thread);
         },
 
-        *yieldNow() {
+        *yieldNow(): RunnerGenerator<void> {
             yield BLOCKED_YIELD;
         },
 
-        *sleep(milliseconds) {
-            const thread = current;
+        *sleep(milliseconds: number): RunnerGenerator<void> {
+            // Called from a running thread, which is always the current one.
+            const thread = current!;
             const steps = durationToSteps(milliseconds);
             if (steps === 0) {
                 yield BLOCKED_YIELD;
@@ -491,8 +550,8 @@ export function createScheduler(programState, options = {}) {
             }
         },
 
-        *join(target, milliseconds) {
-            const thread = current;
+        *join(target: SchedulerThread | null, milliseconds: number): RunnerGenerator<void> {
+            const thread = current!; // as in sleep
             if (!target || target === thread) return;
             if (target.status === ThreadStatus.TERMINATED) return;
             thread.status = ThreadStatus.JOINING;
@@ -506,7 +565,7 @@ export function createScheduler(programState, options = {}) {
             }
         },
 
-        interrupt(target) {
+        interrupt(target: SchedulerThread | null): void {
             if (!target || target.status === ThreadStatus.TERMINATED) return;
             target.interrupted = true;
             if (target.status === ThreadStatus.WAITING && isCoordinatorRecord(target.blockedOn)) {
@@ -525,22 +584,22 @@ export function createScheduler(programState, options = {}) {
             }
         },
 
-        isInterrupted(target) {
+        isInterrupted(target: SchedulerThread | null): boolean {
             return Boolean(target && target.interrupted);
         },
 
         /** Reads *and clears* the current thread's flag, matching `Thread.interrupted()`. */
-        consumeInterrupted() {
+        consumeInterrupted(): boolean {
             if (!current) return false;
             const was = current.interrupted;
             current.interrupted = false;
             return was;
         },
 
-        stopThread(target) {
+        stopThread(target: SchedulerThread | null): void {
             if (!target || target.status === ThreadStatus.TERMINATED) return;
             if (typeof target.state.generator?.return === 'function') {
-                try { target.state.generator.return(); } catch { /* already unwound */ }
+                try { target.state.generator.return(undefined); } catch { /* already unwound */ }
             }
             terminate(target, null);
         },
@@ -548,7 +607,7 @@ export function createScheduler(programState, options = {}) {
         // ── java.util.Thread with a Runnable target, called by the runner ───
 
         /** A thread whose body is `makeBody(state)`, for `new Thread(runnable)`. Not started yet. */
-        spawnNative(owner, makeBody, name) {
+        spawnNative(owner: unknown, makeBody: (state: ThreadState) => RunnerGenerator<unknown>, name: string): SchedulerThread {
             requireThreadCapacity();
             const state = createNativeThreadState(programState, makeBody);
             const settings = settingsFor(owner);

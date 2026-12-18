@@ -7,7 +7,7 @@ description: "Guides lexer, parser, runner, and syntax-highlighting changes for 
 
 ## Architecture Overview
 
-The language pipeline lives in `lang/` as JavaScript and TypeScript ES modules with no build step of their own (see AGENTS.md for the TypeScript rules: erasable syntax only, imports with their `.ts` extension):
+The language pipeline lives in `lang/` as strict TypeScript ES modules with no build step of their own (see AGENTS.md for the TypeScript rules: erasable syntax only, imports with their `.ts` extension):
 
 ```
 lang/hamster-lexer.ts   → tokenizes .ham source into a flat token array
@@ -21,14 +21,14 @@ lang/hamster-values.ts → Java value semantics: int arithmetic, casts, equality
 lang/hamster-scopes.ts → variable, field and callee-name lookup
 lang/hamster-signals.ts → RunnerPause, return/break/continue signals, uncaught-error stack
 lang/hamster-exceptions.ts → Java exception model the runner imports (values, hierarchy, catch matching)
-lang/hamster-concurrency.js → thread, monitor, java.util.concurrent and Timer operations the runner intercepts
+lang/hamster-concurrency.ts → thread, monitor, java.util.concurrent and Timer operations the runner intercepts
 lang/hamster-classes.ts → class model lookups (methods, overloads, fields, subtypes, enums); no user code runs here
 lang/hamster-collections.ts → equals/hashCode-based collection lookups and for-each elements
 lang/hamster-evaluation.ts → debugger evaluation: read-only check, state copy, step budget
-lang/hamster-scheduler.js → cooperative scheduler: threads, life cycle, clock, deadlocks, step()
-lang/hamster-locks.js → monitors, ReentrantLock, Condition, Semaphore (scheduler module)
-lang/hamster-coordinators.js → latches, barriers, exchangers, queues, FutureTasks, pools (scheduler module)
-lang/hamster-timers.js → java.util.Timer workers on the simulation clock (scheduler module)
+lang/hamster-scheduler.ts → cooperative scheduler: threads, life cycle, clock, deadlocks, step()
+lang/hamster-locks.ts → monitors, ReentrantLock, Condition, Semaphore (scheduler module)
+lang/hamster-coordinators.ts → latches, barriers, exchangers, queues, FutureTasks, pools (scheduler module)
+lang/hamster-timers.ts → java.util.Timer workers on the simulation clock (scheduler module)
 lang/hamster-parking.ts → thread states, the park() loop, blocking-operation errors
 ```
 
@@ -217,11 +217,11 @@ code from `UnsupportedConstruct`; `npm run conformance` reports such programs se
 ### Concurrency (supported since `specs/003-cooperative-threads`)
 A started hamster is its own cooperatively-scheduled thread, matching the reference where
 `IHamster extends Thread` and every hamster command is a scheduling point.
-- `lang/hamster-scheduler.js` owns threads, their life cycle, and the simulation clock. Imports flow
+- `lang/hamster-scheduler.ts` owns threads, their life cycle, and the simulation clock. Imports flow
   one way: the scheduler imports the runner; the runner reaches it at runtime via
   `programState.scheduler`. Its scheduler object spreads in the `operations` of
-  `createLocks`/`createCoordinators`/`createTimers` (`hamster-locks.js`, `hamster-coordinators.js`,
-  `hamster-timers.js`), which get a context from the scheduler instead of importing it, and keep
+  `createLocks`/`createCoordinators`/`createTimers` (`hamster-locks.ts`, `hamster-coordinators.ts`,
+  `hamster-timers.ts`), which get a context from the scheduler instead of importing it, and keep
   their own records and `reset()`. Every blocked thread waits in `park()` from
   `hamster-parking.ts`; add new blocking operations through it (or `parkWaiter` for coordinator
   records) rather than another yield loop. Only idle pool workers (`takePoolTask`) keep their own
@@ -231,7 +231,7 @@ A started hamster is its own cooperatively-scheduled thread, matching the refere
   `lastInstruction`). **`scopes[0]` must be the same Map as `programState.globalScope`** or globals
   fork silently. `createRunnerState` stays as the backward-compatible wrapper.
 - Thread and monitor operations are intercepted before the runtime adapter by
-  `lang/hamster-concurrency.js` (`tryThreadOperationGen` / `tryThreadStaticGen`), which the runner
+  `lang/hamster-concurrency.ts` (`tryThreadOperationGen` / `tryThreadStaticGen`), which the runner
   calls, because they must block, which means yielding — the adapter is synchronous and cannot.
   That module must not import the runner: it calls user `run()`/`call()` methods through
   `state.invokeObjectMethodGen`, which the runner puts on the program state.
@@ -247,8 +247,8 @@ A started hamster is its own cooperatively-scheduled thread, matching the refere
 - Scheduling is deliberately varied (so unprotected programs can go wrong); tests must assert
   interleaving-independent invariants and inject `random` rather than pin an exact order.
 - Deviations are tabulated in `spec/vscode-port-status.md` (2026-10-06 update).
-- `java.util.Timer` gets one worker thread per timer (`timerWorkerBody` in `hamster-timers.js`);
-  `Timer`/`TimerTask` calls are intercepted by `tryTimerOperation` in `hamster-concurrency.js`. Timer deadlines,
+- `java.util.Timer` gets one worker thread per timer (`timerWorkerBody` in `hamster-timers.ts`);
+  `Timer`/`TimerTask` calls are intercepted by `tryTimerOperation` in `hamster-concurrency.ts`. Timer deadlines,
   `new Date()`, `Calendar.getInstance()`, and `System.currentTimeMillis()` all read the scheduler's
   simulation clock (start wall-clock + 100 ms per step), installed in the runtime via
   `runtime.setClock` on every `createRunnerState`. Tests inject `now` for determinism.
@@ -256,7 +256,7 @@ A started hamster is its own cooperatively-scheduled thread, matching the refere
   implemented in the same scheduler/runtime boundary. Invalid lock ownership throws a catchable
   `IllegalMonitorStateException`; invalid permit counts throw `IllegalArgumentException`.
 - Latches, barriers, exchangers, and blocking queues are scheduler *coordinator* records keyed by
-  the runtime object (`coordinators` map in `hamster-coordinators.js`, `parkWaiter`/`wakeWaiter`). `tryConcurrentOperationGen`
+  the runtime object (`coordinators` map in `hamster-coordinators.ts`, `parkWaiter`/`wakeWaiter`). `tryConcurrentOperationGen`
   dispatches every java.util.concurrent call through the `CONCURRENT_METHODS` table (simple class
   name → method → `{ arity, *call }`), which also checks the argument count; add a method there. The barrier action runs via `invokeObjectMethodGen(action, 'run')` after
   the last arriver installs the next generation. Interrupts wake coordinator waiters, which then
@@ -270,8 +270,8 @@ A started hamster is its own cooperatively-scheduled thread, matching the refere
 
 ## Conventions
 
-- All `lang/*.js` files use **ES module syntax** (`export`/`import`). The extension host bundles the parser through a static import. The simulator and terrain editor webviews load the same modules via a webpack-bundled `dist/webview/hamster-lang.js` script (built from `src/webview/langBundleEntry.js`), loaded with a nonce-protected `<script src>` tag rather than inlined/stripped copies.
-- Run `npm run watch` while editing `lang/*.js` so extension-host diagnostics and debugger validation stay in sync with the webview's runtime-loaded scripts.
+- All `lang/*.ts` files use **ES module syntax** (`export`/`import`). The extension host bundles the parser through a static import. The simulator and terrain editor webviews load the same modules via a webpack-bundled `dist/webview/hamster-lang.js` script (built from `src/webview/langBundleEntry.js`), loaded with a nonce-protected `<script src>` tag rather than inlined/stripped copies.
+- Run `npm run watch` while editing `lang/*.ts` so extension-host diagnostics and debugger validation stay in sync with the webview's runtime-loaded scripts.
 - AST nodes are **plain objects** with a `type` string field and `loc: { line, column }` for source mapping. `hamster-parser.ts` types each one; checking `node.type` against `ASTNodeType` narrows a `Statement`, `Expression` or `AstNode` to that node.
 - The parser uses a **checkpoint/rollback** pattern (`tryParseFunction`) for speculative parsing. Use the same pattern when adding ambiguous constructs.
 - Token helpers: `matchKeyword(v)`, `matchSymbol(s)`, `matchOperator(op)`, `checkKeyword(v)`, `checkSymbol(s)`, `checkOperator(op)`, `consumeKeyword(v, msg)`, `consumeSymbol(s, msg)`, `consumeOperator(op, msg)`.
