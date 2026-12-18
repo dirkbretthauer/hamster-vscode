@@ -4,34 +4,81 @@
  * its scheduler object and calls the other hooks from its thread life cycle.
  */
 import { ThreadStatus, park, interruptedError, schedulerError, javaException } from './hamster-parking.ts';
+import type { RunnerGenerator, SchedulerThread } from './hamster-state.ts';
+import type { SchedulerContext } from './hamster-scheduler.ts';
 
-/**
- * @param {object} context `{ programState, currentThread, wakeStepAfter }` from the scheduler
- */
-export function createLocks(context) {
-    const { programState, currentThread, wakeStepAfter } = context;
-    const reentrantLocks = new Map();
-    const semaphores = new Map();
-    const conditions = new Map();
+/** The monitor of one object, for `synchronized` and `wait`/`notify`. */
+export interface MonitorRecord {
+    kind: 'monitor';
+    lock: unknown;
+    owner: SchedulerThread | null;
+    depth: number;
+    entryQueue: SchedulerThread[];
+    waitSet: SchedulerThread[];
+}
+
+export interface ReentrantLockRecord {
+    kind: 'reentrantLock';
+    lock: unknown;
+    owner: SchedulerThread | null;
+    depth: number;
+    entryQueue: SchedulerThread[];
+}
+
+interface SemaphoreWaiter {
+    thread: SchedulerThread;
+    permits: number;
+    granted: boolean;
+    interruptible: boolean;
+}
+
+export interface SemaphoreRecord {
+    kind: 'semaphore';
+    semaphore: SemaphoreObject;
+    permits: number;
+    waiters: SemaphoreWaiter[];
+}
+
+export interface ConditionRecord {
+    kind: 'condition';
+    lockRecord: ReentrantLockRecord;
+    waiters: { thread: SchedulerThread; depth: number }[];
+}
+
+/** A record a thread blocked on a lock-like object waits on. */
+export type LockRecord = MonitorRecord | ReentrantLockRecord | SemaphoreRecord | ConditionRecord;
+
+/** A `java.util.concurrent.Semaphore` as the runtime adapter creates it. */
+interface SemaphoreObject {
+    initialPermits?: number;
+}
+
+export function createLocks(context: Pick<SchedulerContext, 'programState' | 'currentThread' | 'wakeStepAfter'>) {
+    const { programState, currentThread: optionalCurrentThread, wakeStepAfter } = context;
+    // Lock operations run on a scheduler thread, so one is always current.
+    const currentThread = () => optionalCurrentThread()!;
+    const reentrantLocks = new Map<unknown, ReentrantLockRecord>();
+    const semaphores = new Map<SemaphoreObject, SemaphoreRecord>();
+    const conditions = new Map<unknown, ConditionRecord>();
 
     // ── monitors ────────────────────────────────────────────────────────────
 
-    function monitorFor(lock) {
+    function monitorFor(lock: unknown): MonitorRecord {
         let monitor = programState.monitors.get(lock);
         if (!monitor) {
-            monitor = { kind: 'monitor', lock, owner: null, depth: 0, entryQueue: [], waitSet: [] };
+            monitor = { kind: 'monitor' as const, lock, owner: null, depth: 0, entryQueue: [], waitSet: [] };
             programState.monitors.set(lock, monitor);
         }
         return monitor;
     }
 
-    function acquire(monitor, thread, depth) {
+    function acquire(monitor: MonitorRecord, thread: SchedulerThread, depth: number): void {
         monitor.owner = thread;
         monitor.depth = depth;
         if (!thread.monitorsHeld.includes(monitor)) thread.monitorsHeld.push(monitor);
     }
 
-    function releaseFully(monitor, thread) {
+    function releaseFully(monitor: MonitorRecord, thread: SchedulerThread): number {
         const depth = monitor.depth;
         monitor.owner = null;
         monitor.depth = 0;
@@ -47,9 +94,9 @@ export function createLocks(context) {
      * monitor were briefly unowned, a thread that is merely runnable could
      * acquire it first and two threads would end up inside the section.
      */
-    function admitNextOwner(monitor) {
+    function admitNextOwner(monitor: MonitorRecord): void {
         if (monitor.owner !== null || monitor.entryQueue.length === 0) return;
-        const next = monitor.entryQueue.shift();
+        const next = monitor.entryQueue.shift()!; // checked non-empty above
         next.blockedOn = null;
         next.status = ThreadStatus.RUNNABLE;
         acquire(monitor, next, next.pendingReentryDepth || 1);
@@ -57,8 +104,9 @@ export function createLocks(context) {
     }
 
     /** Ends a thread's `wait()` (timed out or interrupted): it must re-acquire the monitor before continuing. */
-    function requeueMonitorWaiter(thread) {
-        const monitor = thread.blockedOn;
+    function requeueMonitorWaiter(thread: SchedulerThread): void {
+        // Called only for a thread waiting in a monitor's wait set.
+        const monitor = thread.blockedOn as MonitorRecord;
         const waiting = monitor.waitSet.indexOf(thread);
         if (waiting >= 0) monitor.waitSet.splice(waiting, 1);
         thread.wakeAtStep = null;
@@ -67,31 +115,31 @@ export function createLocks(context) {
         admitNextOwner(monitor);
     }
 
-    function lockFor(lock) {
+    function lockFor(lock: unknown): ReentrantLockRecord {
         let record = reentrantLocks.get(lock);
         if (!record) {
-            record = { kind: 'reentrantLock', lock, owner: null, depth: 0, entryQueue: [] };
+            record = { kind: 'reentrantLock' as const, lock, owner: null, depth: 0, entryQueue: [] };
             reentrantLocks.set(lock, record);
         }
         return record;
     }
 
-    function acquireLock(record, thread, depth = 1) {
+    function acquireLock(record: ReentrantLockRecord, thread: SchedulerThread, depth = 1): void {
         record.owner = thread;
         record.depth = depth;
         if (!thread.locksHeld.includes(record)) thread.locksHeld.push(record);
     }
 
-    function admitNextLockOwner(record) {
+    function admitNextLockOwner(record: ReentrantLockRecord): void {
         if (record.owner !== null || record.entryQueue.length === 0) return;
-        const next = record.entryQueue.shift();
+        const next = record.entryQueue.shift()!; // checked non-empty above
         next.blockedOn = null;
         next.status = ThreadStatus.RUNNABLE;
         acquireLock(record, next, next.pendingReentryDepth || 1);
         next.pendingReentryDepth = 0;
     }
 
-    function releaseLockFully(record, thread) {
+    function releaseLockFully(record: ReentrantLockRecord, thread: SchedulerThread): number {
         const depth = record.depth;
         record.owner = null;
         record.depth = 0;
@@ -101,13 +149,14 @@ export function createLocks(context) {
         return depth;
     }
 
-    function semaphoreFor(semaphore) {
+    function semaphoreFor(semaphore: SemaphoreObject): SemaphoreRecord {
         let record = semaphores.get(semaphore);
         if (!record) {
             record = {
-                kind: 'semaphore',
+                kind: 'semaphore' as const,
                 semaphore,
-                permits: semaphore.initialPermits,
+                // The runtime adapter always sets it; optional so any library object can be passed.
+                permits: semaphore.initialPermits!,
                 waiters: [],
             };
             semaphores.set(semaphore, record);
@@ -115,7 +164,7 @@ export function createLocks(context) {
         return record;
     }
 
-    function grantSemaphoreWaiters(record) {
+    function grantSemaphoreWaiters(record: SemaphoreRecord): void {
         while (record.waiters.length > 0) {
             const waiter = record.waiters[0];
             if (waiter.permits > record.permits) return;
@@ -127,7 +176,7 @@ export function createLocks(context) {
         }
     }
 
-    function moveConditionWaiterToLock(conditionRecord, thread) {
+    function moveConditionWaiterToLock(conditionRecord: ConditionRecord, thread: SchedulerThread): void {
         const lock = conditionRecord.lockRecord;
         const index = conditionRecord.waiters.findIndex(waiter => waiter.thread === thread);
         if (index < 0) return;
@@ -142,7 +191,7 @@ export function createLocks(context) {
     const operations = {
         // ── monitors ────────────────────────────────────────────────────────
 
-        *enterMonitor(lock) {
+        *enterMonitor(lock: unknown): RunnerGenerator<void> {
             const thread = currentThread();
             const monitor = monitorFor(lock);
             if (monitor.owner === null) {
@@ -161,7 +210,7 @@ export function createLocks(context) {
             // `admitNextOwner` already handed the monitor to this thread.
         },
 
-        exitMonitor(lock) {
+        exitMonitor(lock: unknown): void {
             const thread = currentThread();
             const monitor = programState.monitors.get(lock);
             if (!monitor || monitor.owner !== thread) return;
@@ -174,7 +223,7 @@ export function createLocks(context) {
             }
         },
 
-        *monitorWait(lock, milliseconds) {
+        *monitorWait(lock: unknown, milliseconds: number): RunnerGenerator<void> {
             const thread = currentThread();
             const monitor = programState.monitors.get(lock);
             if (!monitor || monitor.owner !== thread) {
@@ -206,7 +255,7 @@ export function createLocks(context) {
             }
         },
 
-        monitorNotify(lock, all) {
+        monitorNotify(lock: unknown, all: boolean): void {
             const thread = currentThread();
             const monitor = programState.monitors.get(lock);
             if (!monitor || monitor.owner !== thread) {
@@ -226,7 +275,7 @@ export function createLocks(context) {
 
         // ── java.util.concurrent synchronization primitives ────────────────
 
-        *semaphoreAcquire(semaphore, permits = 1, interruptible = true) {
+        *semaphoreAcquire(semaphore: SemaphoreObject, permits: unknown = 1, interruptible = true): RunnerGenerator<void> {
             const count = Number(permits);
             if (!Number.isInteger(count) || count <= 0) {
                 throw javaException('IllegalArgumentException', 'Semaphore permits must be positive');
@@ -248,7 +297,7 @@ export function createLocks(context) {
             } : undefined);
         },
 
-        semaphoreRelease(semaphore, permits = 1) {
+        semaphoreRelease(semaphore: SemaphoreObject, permits: unknown = 1): void {
             const count = Number(permits);
             if (!Number.isInteger(count) || count <= 0) {
                 throw javaException('IllegalArgumentException', 'Semaphore permits must be positive');
@@ -258,11 +307,11 @@ export function createLocks(context) {
             grantSemaphoreWaiters(record);
         },
 
-        semaphoreAvailablePermits(semaphore) {
+        semaphoreAvailablePermits(semaphore: SemaphoreObject): number {
             return semaphoreFor(semaphore).permits;
         },
 
-        *lock(lock) {
+        *lock(lock: unknown): RunnerGenerator<void> {
             const thread = currentThread();
             const record = lockFor(lock);
             if (record.owner === null) {
@@ -280,7 +329,7 @@ export function createLocks(context) {
             yield* park(thread, () => thread.status === ThreadStatus.BLOCKED);
         },
 
-        tryLock(lock) {
+        tryLock(lock: unknown): boolean {
             const thread = currentThread();
             const record = lockFor(lock);
             if (record.owner === null) {
@@ -294,7 +343,7 @@ export function createLocks(context) {
             return false;
         },
 
-        unlock(lock) {
+        unlock(lock: unknown): void {
             const thread = currentThread();
             const record = reentrantLocks.get(lock);
             if (!record || record.owner !== thread) {
@@ -309,27 +358,27 @@ export function createLocks(context) {
             }
         },
 
-        lockIsLocked(lock) {
+        lockIsLocked(lock: unknown): boolean {
             return (reentrantLocks.get(lock)?.owner ?? null) !== null;
         },
 
-        lockIsHeldByCurrentThread(lock) {
+        lockIsHeldByCurrentThread(lock: unknown): boolean {
             return reentrantLocks.get(lock)?.owner === currentThread();
         },
 
-        lockHoldCount(lock) {
+        lockHoldCount(lock: unknown): number {
             const record = reentrantLocks.get(lock);
             return record?.owner === currentThread() ? record.depth : 0;
         },
 
-        newCondition(lock) {
+        newCondition(lock: unknown): { __kind: 'condition'; className: string } {
             const record = lockFor(lock);
-            const condition = { __kind: 'condition', className: 'Condition' };
-            conditions.set(condition, { kind: 'condition', lockRecord: record, waiters: [] });
+            const condition = { __kind: 'condition' as const, className: 'Condition' };
+            conditions.set(condition, { kind: 'condition' as const, lockRecord: record, waiters: [] });
             return condition;
         },
 
-        *conditionAwait(condition) {
+        *conditionAwait(condition: unknown): RunnerGenerator<void> {
             const thread = currentThread();
             const conditionRecord = conditions.get(condition);
             if (!conditionRecord || conditionRecord.lockRecord.owner !== thread) {
@@ -355,7 +404,7 @@ export function createLocks(context) {
             }
         },
 
-        conditionSignal(condition, all = false) {
+        conditionSignal(condition: unknown, all = false): void {
             const conditionRecord = conditions.get(condition);
             if (!conditionRecord || conditionRecord.lockRecord.owner !== currentThread()) {
                 throw javaException('IllegalMonitorStateException', 'Condition.signal requires owning its lock');
@@ -375,7 +424,7 @@ export function createLocks(context) {
      * Ends `target`'s wait on a condition, semaphore or monitor so it can see its
      * interrupt flag; false when it waits on none of them.
      */
-    function interruptWait(target) {
+    function interruptWait(target: SchedulerThread): boolean {
         if (target.status === ThreadStatus.WAITING &&
             target.blockedOn?.kind === 'condition') {
             moveConditionWaiterToLock(target.blockedOn, target);
@@ -402,7 +451,7 @@ export function createLocks(context) {
     }
 
     /** Removes a terminating thread from every entry queue, wait set and waiter list. */
-    function unqueue(thread) {
+    function unqueue(thread: SchedulerThread): void {
         for (const monitor of programState.monitors.values()) {
             const queued = monitor.entryQueue.indexOf(thread);
             if (queued >= 0) monitor.entryQueue.splice(queued, 1);
@@ -424,7 +473,7 @@ export function createLocks(context) {
     }
 
     /** Hands every monitor and lock a terminating thread holds to its next waiter. */
-    function releaseHeld(thread) {
+    function releaseHeld(thread: SchedulerThread): void {
         for (const monitor of [...thread.monitorsHeld]) {
             monitor.owner = null;
             monitor.depth = 0;
@@ -439,7 +488,7 @@ export function createLocks(context) {
         thread.locksHeld.length = 0;
     }
 
-    function reset() {
+    function reset(): void {
         programState.monitors.clear();
         reentrantLocks.clear();
         semaphores.clear();

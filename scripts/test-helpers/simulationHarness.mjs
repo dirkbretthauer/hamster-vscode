@@ -36,7 +36,7 @@ function loadSimulatorStack() {
         return {
             parser: await import('../../lang/hamster-parser.ts'),
             runner: await import('../../lang/hamster-runner.ts'),
-            scheduler: await import('../../lang/hamster-scheduler.js'),
+            scheduler: await import('../../lang/hamster-scheduler.ts'),
             terrain: terrainModule,
             engine: await import('../../src/webview/simulator/engine.js'),
             runtime: await import('../../src/webview/simulator/runtime.js'),

@@ -4,17 +4,42 @@
  */
 import { createNativeThreadState, invokeObjectMethodGen } from './hamster-runner.ts';
 import { ThreadStatus, park, javaException } from './hamster-parking.ts';
+import type { RunnerGenerator, SchedulerThread, ThreadState } from './hamster-state.ts';
+import type { SchedulerContext } from './hamster-scheduler.ts';
 
-/**
- * @param {object} context `{ programState, requireThreadCapacity, addThread, markStarted,
- *   currentTimeMillis, stepAtMillis }` from the scheduler
- */
-export function createTimers(context) {
+/** A `java.util.Timer` as the runtime adapter creates it. */
+interface TimerObject {
+    timerName?: string;
+    isDaemon?: unknown;
+}
+
+interface TimerRecord {
+    name: string;
+    isDaemon: boolean;
+    isCancelled: boolean;
+    queue: TimerTaskRecord[];
+    thread: SchedulerThread | null;
+}
+
+interface TimerTaskRecord {
+    /** The TimerTask object, whose `run()` the worker calls. */
+    task: unknown;
+    state: string;
+    nextExecutionMillis: number;
+    periodMillis: number;
+    isFixedRate: boolean;
+    lastScheduledMillis: number;
+}
+
+export function createTimers(context: Pick<
+    SchedulerContext,
+    'programState' | 'requireThreadCapacity' | 'addThread' | 'markStarted' | 'currentTimeMillis' | 'stepAtMillis'
+>) {
     const { programState, requireThreadCapacity, addThread, markStarted, currentTimeMillis, stepAtMillis } = context;
     /** Timer object → its task queue and worker thread. */
-    const timers = new Map();
+    const timers = new Map<TimerObject, TimerRecord>();
     /** TimerTask object → its scheduling state. */
-    const timerTasks = new Map();
+    const timerTasks = new Map<unknown, TimerTaskRecord>();
     let nextTimerSerial = 0;
 
     // ── java.util.Timer ─────────────────────────────────────────────────────
@@ -29,7 +54,7 @@ export function createTimers(context) {
         VIRGIN: 'virgin', SCHEDULED: 'scheduled', EXECUTED: 'executed', CANCELLED: 'cancelled',
     });
 
-    function timerRecordFor(timer) {
+    function timerRecordFor(timer: TimerObject): TimerRecord {
         let record = timers.get(timer);
         if (!record) {
             record = {
@@ -44,7 +69,7 @@ export function createTimers(context) {
         return record;
     }
 
-    function taskRecordFor(task) {
+    function taskRecordFor(task: unknown): TimerTaskRecord {
         let record = timerTasks.get(task);
         if (!record) {
             record = {
@@ -60,7 +85,7 @@ export function createTimers(context) {
         return record;
     }
 
-    function wakeTimerWorker(record) {
+    function wakeTimerWorker(record: TimerRecord): void {
         const worker = record.thread;
         if (worker && worker.status === ThreadStatus.TIMED_WAITING) {
             worker.wakeAtStep = null;
@@ -68,7 +93,7 @@ export function createTimers(context) {
         }
     }
 
-    function* parkTimerWorker(thread, wakeAtStep) {
+    function* parkTimerWorker(thread: SchedulerThread, wakeAtStep: number): RunnerGenerator<void> {
         thread.status = ThreadStatus.TIMED_WAITING;
         thread.blockedOn = null;
         thread.wakeAtStep = wakeAtStep;
@@ -76,13 +101,13 @@ export function createTimers(context) {
     }
 
     /** Cancelled tasks stay queued until they fall due or are purged, as in Java's TimerThread. */
-    function nextDueTask(record) {
-        return record.queue.reduce((earliest, task) =>
+    function nextDueTask(record: TimerRecord): TimerTaskRecord | null {
+        return record.queue.reduce<TimerTaskRecord | null>((earliest, task) =>
             earliest === null || task.nextExecutionMillis < earliest.nextExecutionMillis ? task : earliest, null);
     }
 
     /** Java computes the next execution *before* running the task, so a slow task can't drift a fixed-rate schedule. */
-    function claimExecution(record, task, nowMillis) {
+    function claimExecution(record: TimerRecord, task: TimerTaskRecord, nowMillis: number): void {
         task.lastScheduledMillis = task.nextExecutionMillis;
         if (task.periodMillis === 0) {
             task.state = TaskState.EXECUTED;
@@ -94,8 +119,9 @@ export function createTimers(context) {
             : nowMillis + task.periodMillis;
     }
 
-    function* timerWorkerBody(record, state) {
-        const thread = state.thread;
+    function* timerWorkerBody(record: TimerRecord, state: ThreadState): RunnerGenerator<void> {
+        // addThread registers the thread before its body first runs.
+        const thread = state.thread!;
         try {
             while (!record.isCancelled) {
                 const task = nextDueTask(record);
@@ -122,7 +148,7 @@ export function createTimers(context) {
         }
     }
 
-    function startTimerWorker(record) {
+    function startTimerWorker(record: TimerRecord): void {
         requireThreadCapacity();
         const state = createNativeThreadState(programState, threadState => timerWorkerBody(record, threadState));
         const thread = addThread(record.name, null, state, { daemon: record.isDaemon });
@@ -134,10 +160,16 @@ export function createTimers(context) {
         // ── java.util.Timer / TimerTask, called by the runner ───────────────
 
         /**
-         * @param {number} firstExecutionMillis absolute epoch time of the first run
-         * @param {number} periodMillis 0 for a one-shot task
+         * @param firstExecutionMillis absolute epoch time of the first run
+         * @param periodMillis 0 for a one-shot task
          */
-        scheduleTimerTask(timer, task, firstExecutionMillis, periodMillis, isFixedRate) {
+        scheduleTimerTask(
+            timer: TimerObject,
+            task: unknown,
+            firstExecutionMillis: number,
+            periodMillis: number,
+            isFixedRate: boolean
+        ): void {
             const record = timerRecordFor(timer);
             if (record.isCancelled) throw javaException('IllegalStateException', 'Timer already cancelled.');
             const taskRecord = taskRecordFor(task);
@@ -157,14 +189,14 @@ export function createTimers(context) {
         },
 
         /** Discards every scheduled task; a task that is running finishes first. */
-        cancelTimer(timer) {
+        cancelTimer(timer: TimerObject): void {
             const record = timerRecordFor(timer);
             record.isCancelled = true;
             record.queue = [];
             wakeTimerWorker(record);
         },
 
-        purgeTimer(timer) {
+        purgeTimer(timer: TimerObject): number {
             const record = timerRecordFor(timer);
             const before = record.queue.length;
             record.queue = record.queue.filter(task => task.state !== TaskState.CANCELLED);
@@ -172,19 +204,19 @@ export function createTimers(context) {
         },
 
         /** True when cancelling prevented at least one future run, as in `TimerTask.cancel()`. */
-        cancelTimerTask(task) {
+        cancelTimerTask(task: unknown): boolean {
             const record = taskRecordFor(task);
             const preventedRun = record.state === TaskState.SCHEDULED;
             record.state = TaskState.CANCELLED;
             return preventedRun;
         },
 
-        timerTaskScheduledExecutionTime(task) {
+        timerTaskScheduledExecutionTime(task: unknown): number {
             return timerTasks.get(task)?.lastScheduledMillis ?? 0;
         },
     };
 
-    function reset() {
+    function reset(): void {
         timers.clear();
         timerTasks.clear();
         nextTimerSerial = 0;

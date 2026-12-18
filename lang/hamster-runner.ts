@@ -201,7 +201,7 @@ export function createProgramState(
         // deadlock reporter can enumerate who holds what.
         monitors: new Map(),
         scheduler: null,
-        // Library adapters (hamster-concurrency.js) call user `run()`/`call()` methods through this
+        // Library adapters (hamster-concurrency.ts) call user `run()`/`call()` methods through this
         // instead of importing the runner, so imports between the two only go one way.
         invokeObjectMethodGen,
     };

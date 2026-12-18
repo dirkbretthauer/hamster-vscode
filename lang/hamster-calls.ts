@@ -23,7 +23,7 @@ import {
     tryThreadOperationGen,
     tryThreadStaticGen,
     tryTimerOperation,
-} from './hamster-concurrency.js';
+} from './hamster-concurrency.ts';
 import {
     acceptsArgumentCount,
     bindArguments,

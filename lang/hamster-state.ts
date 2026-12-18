@@ -11,7 +11,9 @@ import type {
 import type { ControlSignal } from './hamster-signals.ts';
 import type { BlockedYield, ThreadStatusValue } from './hamster-parking.ts';
 import type { EnumConstant } from './hamster-classes.ts';
-import type { createScheduler } from './hamster-scheduler.js';
+import type { createScheduler } from './hamster-scheduler.ts';
+import type { LockRecord, MonitorRecord, ReentrantLockRecord } from './hamster-locks.ts';
+import type { CoordinatorRecord } from './hamster-coordinators.ts';
 
 // ── What the generators yield ───────────────────────────────────────────────
 
@@ -59,8 +61,8 @@ export type RunnerGenerator<T> = Generator<RunnerYield, T, unknown>;
  */
 export interface RuntimeAdapter {
     callBuiltin(name: string, args: unknown[], functions: Map<string, FunctionDeclaration[]>): unknown;
-    callMethod?(receiver: unknown, methodName: string, args: unknown[], functions: Map<string, FunctionDeclaration[]>): unknown;
-    createObject?(className: string, args: unknown[], functions: Map<string, FunctionDeclaration[]>): unknown;
+    callMethod?(receiver: unknown, methodName: string, args: unknown[], functions?: Map<string, FunctionDeclaration[]>): unknown;
+    createObject?(className: string, args: unknown[], functions?: Map<string, FunctionDeclaration[]>): unknown;
     /** Returns true when it stored the value. */
     setMember?(receiver: unknown, property: string, value: unknown, functions: Map<string, FunctionDeclaration[]>): unknown;
     resolveIdentifier?(name: string, functions: Map<string, FunctionDeclaration[]>): unknown;
@@ -78,7 +80,7 @@ export interface ClassInitialization {
     error: unknown;
 }
 
-/** The scheduler converts to TypeScript in a later step of #119; until then its type is inferred. */
+/** The object `createScheduler` builds; its type is inferred from that closure. */
 export type Scheduler = ReturnType<typeof createScheduler>;
 
 /** What every thread of one program shares. */
@@ -99,7 +101,7 @@ export interface ProgramState {
     /** The single globals scope; every thread's `scopes[0]` is this same Map. */
     globalScope: Map<string, unknown>;
     /** Lock object → monitor record, enumerable so the deadlock reporter can see who holds what. */
-    monitors: Map<unknown, unknown>;
+    monitors: Map<unknown, MonitorRecord>;
     scheduler: Scheduler | null;
     /** Lets library adapters call user `run()`/`call()` methods without importing the runner. */
     invokeObjectMethodGen: (receiver: unknown, methodName: string, args: unknown[], state: ThreadState) => RunnerGenerator<unknown>;
@@ -125,23 +127,29 @@ export interface StackFrame {
     statementLoc?: SourceLocation;
 }
 
-/** The scheduler's record of a thread, as `hamster-scheduler.js` creates it. */
+/** The scheduler's record of a thread, as `hamster-scheduler.ts` creates it. */
 export interface SchedulerThread {
+    /** Thread records have no `kind`, which tells them apart from the wait records in `blockedOn`. */
+    kind?: undefined;
     id: number;
     name: string;
     state: ThreadState;
+    /** The hamster or `Thread` object the thread runs for; null for main, pool and timer threads. */
     hamster: unknown;
     status: ThreadStatusValue;
     daemon: boolean;
     priority: number;
     interrupted: boolean;
-    blockedOn: unknown;
+    /** What a waiting thread waits on: a lock or coordinator record, or the thread it joins. */
+    blockedOn: LockRecord | CoordinatorRecord | SchedulerThread | null;
     wakeAtStep: number | null;
-    monitorsHeld: unknown[];
-    locksHeld: unknown[];
+    monitorsHeld: MonitorRecord[];
+    locksHeld: ReentrantLockRecord[];
     progressCounter: number;
-    pendingInput: unknown;
+    /** Set while the thread waits for terminal input. */
+    pendingInput: { message: string } | null;
     exitError: unknown;
+    /** Monitor or lock depth to restore when the thread is admitted again. */
     pendingReentryDepth: number;
 }
 

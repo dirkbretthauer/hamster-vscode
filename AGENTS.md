@@ -5,7 +5,7 @@ programs (`.ham` files) with an integrated simulator webview, terrain editor, an
 
 ## Architecture
 
-- **`lang/`** – JavaScript and TypeScript ES modules (moving to TypeScript, #119), no build step
+- **`lang/`** – strict TypeScript ES modules, no build step
   of their own, loaded by webpack both for the
   extension host (`src/diagnostics.ts` statically imports `hamster-parser.ts`) and for the
   webviews, which load a bundled `dist/webview/hamster-lang.js` (built from
@@ -34,7 +34,7 @@ programs (`.ham` files) with an integrated simulator webview, terrain editor, an
     their methods, the built-in exception hierarchy `catch` matches against, `javaException(type,
     message)` for throwing catchable exceptions, and `normalizeBuiltinFailure`, which turns runtime
     errors tagged with `hamsterExceptionType` into catchable exceptions
-  - `hamster-concurrency.js` – thread, monitor, `java.util.concurrent` and `Timer` operations the
+  - `hamster-concurrency.ts` – thread, monitor, `java.util.concurrent` and `Timer` operations the
     runner intercepts before the runtime adapter, because they block by yielding to the scheduler;
     java.util.concurrent calls dispatch through its `CONCURRENT_METHODS` table
   - `hamster-classes.ts` – the class model's lookups: `main` selection, method lookup and overload
@@ -48,13 +48,13 @@ programs (`.ham` files) with an integrated simulator webview, terrain editor, an
     the runner)
   - Imports among these `lang/` modules go one way: the runner imports the modules above, and
     none of them imports the runner
-  - `hamster-scheduler.js` – the cooperative scheduler: thread records and picking, thread life
+  - `hamster-scheduler.ts` – the cooperative scheduler: thread records and picking, thread life
     cycle, the simulation clock, deadlock reporting and `step()`. It imports the runner (the
     runner reaches it only through `programState.scheduler`) and builds its scheduler object from
     three modules it passes a shared context (current thread, thread creation, clock):
-    `hamster-locks.js` (monitors, `ReentrantLock`, `Condition`, `Semaphore`),
-    `hamster-coordinators.js` (latches, barriers, exchangers, blocking queues, `FutureTask`s and
-    thread pools) and `hamster-timers.js` (`java.util.Timer`). All four share
+    `hamster-locks.ts` (monitors, `ReentrantLock`, `Condition`, `Semaphore`),
+    `hamster-coordinators.ts` (latches, barriers, exchangers, blocking queues, `FutureTask`s and
+    thread pools) and `hamster-timers.ts` (`java.util.Timer`). All four share
     `hamster-parking.ts`: thread states, the one `park()` loop every blocked thread waits in, and
     the errors blocking operations throw
   - `hamster-terrain.ts` – pure `.ter` terrain file parser/serializer, shared by the simulator
@@ -91,7 +91,7 @@ programs (`.ham` files) with an integrated simulator webview, terrain editor, an
   - `terrainEditor/` – the terrain editor webview: `engine.js` (terrain edit state), `renderer.js`
     (untinted canvas rendering), `index.js` (paint/drag/undo bootstrap, stroke coalescing) —
     bundled as `dist/webview/hamster-terrain-editor.js`
-  - `langBundleEntry.js` – re-exports `lang/*.js` as globals (stage 2); bundled as
+  - `langBundleEntry.js` – re-exports `lang/*.ts` as globals (stage 2); bundled as
     `dist/webview/hamster-lang.js` and shared by both webviews
 - **`syntaxes/hamster.tmLanguage.json`** – TextMate grammar for syntax highlighting
 - **`spec/`** – Local copies of the reference language spec
@@ -138,8 +138,8 @@ VS-Code-independent regression coverage: `scripts/language-smoke.cjs` (lexer/par
 `node --test` (unit suites under `test/` for terrain parse/serialize round trips, terrain-file
 resolution, host/webview message guards, and executable-line collection). After a change:
 1. `npm test`
-2. `npm run compile` and `npm run typecheck` (CI runs both). The JavaScript is type-checked
-   non-strict: describe shapes with JSDoc, webview globals in `src/webview/globals.d.ts`, and
+2. `npm run compile` and `npm run typecheck` (CI runs both). `lang/` is strict TypeScript; the
+   webview JavaScript (#119 converts it next) is type-checked non-strict: describe shapes with JSDoc, webview globals in `src/webview/globals.d.ts`, and
    fields added to `Error` in `lang/global.d.ts`
 3. Press F5 in VS Code to launch the Extension Development Host
 4. Open a `.ham` file and verify syntax highlighting, parser diagnostics (Problems panel), and

@@ -15,7 +15,7 @@ function loadModules() {
         modulesPromise = (async () => ({
             parser: await import('../lang/hamster-parser.ts'),
             runner: await import('../lang/hamster-runner.ts'),
-            scheduler: await import('../lang/hamster-scheduler.js'),
+            scheduler: await import('../lang/hamster-scheduler.ts'),
         }))();
     }
     return modulesPromise;
