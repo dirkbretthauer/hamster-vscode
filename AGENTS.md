@@ -129,7 +129,7 @@ Key conventions:
 ```bash
 npm install            # Node 24 (.nvmrc); tests import lang/ and src/webview/ directly
 npm run compile       # webpack build
-npm run typecheck      # tsc checkJs over lang/ and src/webview/ (tsconfig.checkjs.json)
+npm run typecheck      # strict tsc over the extension host, lang/ and src/webview/
 npm run watch          # webpack --watch
 npm run package         # production build + vsce package (.vsix)
 ```
@@ -148,9 +148,7 @@ resolution, host/webview message guards, and executable-line collection). After 
 
 ## Conventions
 
-- `lang/` and `src/webview/` files use ES module syntax (`export`/`import`) despite having no
-  build step of their own — don't convert them to CommonJS.
-- TypeScript there runs unbuilt in Node (tests and scripts import it directly, using Node's type
+- TypeScript in `lang/` and `src/webview/` runs unbuilt in Node (tests and scripts import it directly, using Node's type
   stripping), so it may only use erasable syntax: no `enum`, `namespace` or constructor parameter
   properties (keep `Object.freeze({...})` constants), and type-only imports must say `type`.
   Import other modules with their real extension (`./hamster-char.ts`); webpack and `tsc` accept it

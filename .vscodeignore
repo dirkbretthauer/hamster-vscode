@@ -1,6 +1,5 @@
 src/**
 tsconfig.json
-tsconfig.checkjs.json
 .nvmrc
 webpack.config.js
 **/*.map

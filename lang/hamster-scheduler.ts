@@ -24,7 +24,7 @@ import type {
     ProgramState, RunnerGenerator, SchedulerThread, SteppedYield, ThreadState,
 } from './hamster-state.ts';
 import type { StepOptions } from './hamster-runner.ts';
-import type { LockRecord, ReentrantLockRecord } from './hamster-locks.ts';
+import type { LockRecord } from './hamster-locks.ts';
 
 export { ThreadStatus };
 
@@ -324,9 +324,7 @@ export function createScheduler(programState: ProgramState, options: SchedulerOp
                     return 'waiting for a semaphore permit';
                 }
                 if (blockedOn?.kind === 'reentrantLock') {
-                    // The cast serves the non-strict checkJs pass, which cannot narrow by `kind`.
-                    return 'waiting for a reentrant lock held by ' +
-                        ((blockedOn as ReentrantLockRecord).owner?.name ?? 'another hamster');
+                    return 'waiting for a reentrant lock held by ' + (blockedOn.owner?.name ?? 'another hamster');
                 }
                 return 'waiting to enter a synchronized section held by ' +
                     ((blockedOn as { owner?: SchedulerThread | null } | null)?.owner?.name ?? 'another hamster');

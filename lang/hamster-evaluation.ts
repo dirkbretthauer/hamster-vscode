@@ -5,7 +5,7 @@
  * itself, because that needs the interpreter.
  */
 import { ASTNodeType } from './hamster-parser.ts';
-import type { RunnerGenerator, RunnerYield, ThreadState } from './hamster-state.ts';
+import type { RunnerGenerator, ThreadState } from './hamster-state.ts';
 
 const DEBUG_EVALUATION_STEP_LIMIT = 10000;
 
@@ -21,8 +21,7 @@ export function runEvaluationGenerator<Result>(generator: RunnerGenerator<Result
             if (result.done) {
                 return result.value;
             }
-            // Not done, so a yield; the cast also serves the non-strict checkJs pass, which cannot narrow by `done`.
-            const step = result.value as RunnerYield;
+            const step = result.value;
             if (step?.kind === 'needsInput') {
                 throw new Error('Debugger evaluation cannot request terminal input');
             }
