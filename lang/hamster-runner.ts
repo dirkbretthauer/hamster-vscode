@@ -58,8 +58,8 @@ import { createConstruction } from './hamster-construction.ts';
 import { createCalls } from './hamster-calls.ts';
 import { createAssignment } from './hamster-assignment.ts';
 import type {
-    ClassInitialization, ClassInitializer, ProgramState, RunnerGenerator, RunnerYield, RuntimeAdapter,
-    SteppedYield, ThreadState,
+    ClassInitialization, ClassInitializer, ProgramState, RunnerGenerator, RuntimeAdapter,
+    ThreadState,
 } from './hamster-state.ts';
 
 import type { SchedulerOptions } from './hamster-scheduler.ts';
@@ -378,8 +378,7 @@ export function executeRunnerStep(state: ThreadState, opts?: StepOptions): boole
             return false;
         }
 
-        // Not done, so a yield; the cast serves the non-strict checkJs pass, which cannot narrow by `done`.
-        const yielded = result.value as RunnerYield;
+        const yielded = result.value;
         if (yielded && yielded.kind === 'needsInput') {
             markThreadProgress(state);
             throw new RunnerPause(yielded.message || 'Waiting for input');
@@ -402,8 +401,7 @@ export function executeRunnerStep(state: ThreadState, opts?: StepOptions): boole
             markThreadProgress(state);
         }
 
-        // needsInput and blocked returned above; non-strict checkJs cannot see that narrowing.
-        state.lastInstruction = (yielded as SteppedYield) || null;
+        state.lastInstruction = yielded || null;
         return true;
     }
 }

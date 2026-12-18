@@ -25,7 +25,6 @@
   "exclude": [
     "node_modules",
     "out",
-    "dist",
-    "src/webview/**/*.js"
+    "dist"
   ]
 }
