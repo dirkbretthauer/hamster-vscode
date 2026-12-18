@@ -10,7 +10,7 @@ import { createSimulatorEngine } from './engine.js';
 import { createHamsterRuntime } from './runtime.js';
 import { createSimulatorRenderer, hamsterLogColor, DEFAULT_CELL_SIZE, ZOOM_STEP } from './renderer.js';
 import { createDebuggerController } from './debugger.js';
-import { eventToCell, updateHoverText, readCornAmount } from '../shared/terrainHitTest.js';
+import { eventToCell, updateHoverText, readCornAmount } from '../shared/terrainHitTest.ts';
 
 /** Like the reference's log, drop the oldest lines once the text exceeds this many characters. */
 const LOG_CHARACTER_LIMIT = 20000;

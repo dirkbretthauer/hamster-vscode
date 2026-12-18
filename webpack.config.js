@@ -71,7 +71,7 @@ const nodeExtensionConfig = {
 const webviewLangConfig = {
 	mode: 'none',
 	target: 'web',
-	entry: './src/webview/langBundleEntry.js',
+	entry: './src/webview/langBundleEntry.ts',
 	output: {
 		path: path.resolve(__dirname, 'dist', 'webview'),
 		filename: 'hamster-lang.js'
@@ -115,7 +115,7 @@ const webviewSimulatorConfig = {
 const webviewTerrainEditorConfig = {
 	mode: 'none',
 	target: 'web',
-	entry: './src/webview/terrainEditor/index.js',
+	entry: './src/webview/terrainEditor/index.ts',
 	output: {
 		path: path.resolve(__dirname, 'dist', 'webview'),
 		filename: 'hamster-terrain-editor.js'

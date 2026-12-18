@@ -6,7 +6,7 @@
  * helpers and terminal I/O glue. Moved out of `hamsterPanel.ts`'s inline
  * script unchanged in behavior.
  */
-import { isWallAt, insideTerrain, findHamster } from '../shared/terrainEngineState.js';
+import { isWallAt, insideTerrain, findHamster } from '../shared/terrainEngineState.ts';
 import { hamsterError } from './engine.js';
 import {
     CALENDAR_CONSTANTS, TIME_METHOD_NOT_HANDLED,

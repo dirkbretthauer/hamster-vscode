@@ -2,11 +2,11 @@
  * UI bootstrap and event wiring for the terrain editor webview: paint/drag
  * tool handlers, undo-friendly stroke coalescing, and `.ter` serialization,
  * moved out of `terrainEditor.ts`'s inline script. Delegates terrain state
- * and rendering to `./engine.js` / `./renderer.js`.
+ * and rendering to `./engine.ts` / `./renderer.ts`.
  */
-import { createTerrainEditorEngine } from './engine.js';
-import { createTerrainEditorRenderer } from './renderer.js';
-import { eventToCell, updateHoverText, readCornAmount } from '../shared/terrainHitTest.js';
+import { createTerrainEditorEngine } from './engine.ts';
+import { createTerrainEditorRenderer } from './renderer.ts';
+import { eventToCell, updateHoverText, readCornAmount, type Cell } from '../shared/terrainHitTest.ts';
 
 /** The reference's New-territory dialog default. */
 const NEW_TERRAIN_WIDTH = 10;
@@ -14,11 +14,12 @@ const NEW_TERRAIN_HEIGHT = 10;
 
 export function bootstrap() {
     const vscodeApi = acquireVsCodeApi();
-    const canvas = /** @type {HTMLCanvasElement} */ (document.getElementById('terrain'));
-    const ctx = canvas.getContext('2d');
-    const mouthInput = /** @type {HTMLInputElement} */ (document.getElementById('hamster-mouth'));
-    const loadErrorEl = document.getElementById('load-error');
-    const canvasContainer = document.getElementById('canvas-container');
+    // The HTML shell in `terrainEditor.ts` always has these elements.
+    const canvas = document.getElementById('terrain') as HTMLCanvasElement;
+    const ctx = canvas.getContext('2d')!;
+    const mouthInput = document.getElementById('hamster-mouth') as HTMLInputElement | null;
+    const loadErrorEl = document.getElementById('load-error')!;
+    const canvasContainer = document.getElementById('canvas-container')!;
 
     const initialDataEl = document.getElementById('initial-data');
     const assetsUri = initialDataEl ? initialDataEl.getAttribute('data-assets-uri') : '';
@@ -36,8 +37,8 @@ export function bootstrap() {
      * then, so a stray click cannot overwrite the user's file with a default
      * terrain; only New replaces it deliberately.
      */
-    let loadError = null;
-    function setLoadError(message) {
+    let loadError: string | null = null;
+    function setLoadError(message: string | null) {
         loadError = message;
         loadErrorEl.textContent = message
             ? message + '. Fix it in the text editor (Reopen Editor With… → Text Editor), or press New to replace it.'
@@ -47,7 +48,7 @@ export function bootstrap() {
     }
 
     /** An empty document is a new file and gets a new terrain; anything else must parse. */
-    function loadDocument(text) {
+    function loadDocument(text: string | null) {
         if (!text || !text.trim()) {
             initEngine(NEW_TERRAIN_WIDTH, NEW_TERRAIN_HEIGHT);
             setLoadError(null);
@@ -57,7 +58,7 @@ export function bootstrap() {
             engine.loadTerrain(text);
             setLoadError(null);
         } catch (e) {
-            setLoadError(e.message || String(e));
+            setLoadError((e as Error).message || String(e));
         }
     }
 
@@ -72,11 +73,11 @@ export function bootstrap() {
     vscodeApi.postMessage({ type: 'ready' });
 
     // ── Terrain editing ──
-    let currentTool = 'wall';
+    let currentTool: string | undefined = 'wall';
     let isDragging = false;
-    let lastPaintCell = null;
-    const toolButtons = /** @type {NodeListOf<HTMLElement>} */ (document.querySelectorAll('[data-tool]'));
-    const cornInput = /** @type {HTMLInputElement} */ (document.getElementById('corn-amount'));
+    let lastPaintCell: Cell | null = null;
+    const toolButtons = document.querySelectorAll<HTMLElement>('[data-tool]');
+    const cornInput = document.getElementById('corn-amount') as HTMLInputElement | null;
     const hoverInfo = document.getElementById('hover-info');
 
     toolButtons.forEach(btn => {
@@ -86,9 +87,9 @@ export function bootstrap() {
         });
     });
 
-    document.getElementById('btn-new-terrain').addEventListener('click', () => {
-        const w = parseInt(/** @type {HTMLInputElement} */ (document.getElementById('ter-w')).value, 10);
-        const h = parseInt(/** @type {HTMLInputElement} */ (document.getElementById('ter-h')).value, 10);
+    document.getElementById('btn-new-terrain')!.addEventListener('click', () => {
+        const w = parseInt((document.getElementById('ter-w') as HTMLInputElement).value, 10);
+        const h = parseInt((document.getElementById('ter-h') as HTMLInputElement).value, 10);
         if (isNaN(w) || isNaN(h) || w < 1 || h < 1) return;
         initEngine(w, h);
         setLoadError(null);
@@ -110,7 +111,7 @@ export function bootstrap() {
         if (strokeDirty) { strokeDirty = false; notifyChanged(); }
     }
 
-    function applyTool(cell) {
+    function applyTool(cell: Cell | null) {
         if (loadError) return;
         let changed = false;
         try {

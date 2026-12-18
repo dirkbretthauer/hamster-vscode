@@ -270,7 +270,7 @@ A started hamster is its own cooperatively-scheduled thread, matching the refere
 
 ## Conventions
 
-- All `lang/*.ts` files use **ES module syntax** (`export`/`import`). The extension host bundles the parser through a static import. The simulator and terrain editor webviews load the same modules via a webpack-bundled `dist/webview/hamster-lang.js` script (built from `src/webview/langBundleEntry.js`), loaded with a nonce-protected `<script src>` tag rather than inlined/stripped copies.
+- All `lang/*.ts` files use **ES module syntax** (`export`/`import`). The extension host bundles the parser through a static import. The simulator and terrain editor webviews load the same modules via a webpack-bundled `dist/webview/hamster-lang.js` script (built from `src/webview/langBundleEntry.ts`), loaded with a nonce-protected `<script src>` tag rather than inlined/stripped copies.
 - Run `npm run watch` while editing `lang/*.ts` so extension-host diagnostics and debugger validation stay in sync with the webview's runtime-loaded scripts.
 - AST nodes are **plain objects** with a `type` string field and `loc: { line, column }` for source mapping. `hamster-parser.ts` types each one; checking `node.type` against `ASTNodeType` narrows a `Statement`, `Expression` or `AstNode` to that node.
 - The parser uses a **checkpoint/rollback** pattern (`tryParseFunction`) for speculative parsing. Use the same pattern when adding ambiguous constructs.

@@ -1,13 +1,13 @@
 /**
  * Simulator terrain + hamster state machine and built-in Hamster API
  * (`vor`, `nimm`, ...), moved out of `hamsterPanel.ts`'s inline script.
- * Mirrors the terrain editor's engine (`../terrainEditor/engine.js`) but
+ * Mirrors the terrain editor's engine (`../terrainEditor/engine.ts`) but
  * additionally tracks run/debug `state`, the instruction log, and terminal
  * input needed to actually execute `.ham` programs.
  */
 import {
     DX, DY, makeTerrain, cloneState, insideTerrain, isWallAt, findHamster,
-} from '../shared/terrainEngineState.js';
+} from '../shared/terrainEngineState.ts';
 
 /** "Auto" colour: the simulator picks the default; out-of-range colours fall back to it. */
 const AUTO_HAMSTER_COLOR = -1;

@@ -1,11 +1,12 @@
 /**
  * Canvas renderer for the terrain editor webview: terrain grid/corn (shared
- * with the simulator via `../shared/terrainCanvasRenderer.js`) plus hamster
+ * with the simulator via `../shared/terrainCanvasRenderer.ts`) plus hamster
  * sprites drawn as-is (no per-color tinting, unlike the simulator), with a
  * colored-circle fallback until the sprite image has loaded.
  */
-import { drawTerrainBase, drawMouthBubble, drawHamsterFallback } from '../shared/terrainCanvasRenderer.js';
-import { DIRECTION_ARROWS } from '../shared/terrainEngineState.js';
+import { drawTerrainBase, drawMouthBubble, drawHamsterFallback } from '../shared/terrainCanvasRenderer.ts';
+import { DIRECTION_ARROWS, type Hamster } from '../shared/terrainEngineState.ts';
+import type { TerrainEditorState } from './engine.ts';
 
 export const CELL = 48;
 
@@ -14,15 +15,18 @@ const HAMSTER_COLORS = [
     '#ff00ff', '#ffc800', '#ffafaf', '#808080', '#ffffff',
 ];
 
-/**
- * @param {object} deps
- * @param {HTMLCanvasElement} deps.canvas
- * @param {CanvasRenderingContext2D} deps.ctx
- * @param {string} deps.assetsUri
- * @param {() => object} deps.getEngineState
- * @param {HTMLInputElement} deps.mouthInput mirrors the default hamster's mouth content
- */
-export function createTerrainEditorRenderer({ canvas, ctx, assetsUri, getEngineState, mouthInput }) {
+interface TerrainEditorRendererDeps {
+    canvas: HTMLCanvasElement;
+    ctx: CanvasRenderingContext2D;
+    assetsUri: string | null;
+    getEngineState: () => TerrainEditorState | null;
+    /** Mirrors the default hamster's mouth content. */
+    mouthInput: HTMLInputElement | null;
+}
+
+export function createTerrainEditorRenderer(
+    { canvas, ctx, assetsUri, getEngineState, mouthInput }: TerrainEditorRendererDeps,
+) {
     const spriteNames = ['hamsternorth.png', 'hamstereast.png', 'hamstersouth.png', 'hamsterwest.png'];
     const sprites = spriteNames.map(name => {
         const img = new Image();
@@ -31,7 +35,7 @@ export function createTerrainEditorRenderer({ canvas, ctx, assetsUri, getEngineS
         return img;
     });
 
-    function drawHamster(h) {
+    function drawHamster(h: Hamster) {
         const dir = ((h.dir % 4) + 4) % 4;
         const sprite = sprites[dir];
         if (sprite && sprite.complete && sprite.naturalWidth > 0) {
