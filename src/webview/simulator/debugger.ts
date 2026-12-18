@@ -6,6 +6,17 @@
  * `dist/webview/hamster-lang.js` (lexer/parser/runner); this module only
  * drives it step-by-step and reports progress back to the host.
  */
+import type { SourceLocation } from '../../../lang/hamster-parser.ts';
+import type { SchedulerEvent } from '../../../lang/hamster-scheduler.ts';
+import type { SchedulerThread, SteppedYield, ThreadState } from '../../../lang/hamster-state.ts';
+import type { DebugHostToPanelMessage, DebugThreadInfo } from '../../webviewProtocol.ts';
+import type { VsCodeApi } from '../globals.d.ts';
+import type { SimulatorEngine, SimulatorState } from './engine.ts';
+
+type LaunchMessage = Extract<DebugHostToPanelMessage, { type: 'dbg:launch' }>;
+
+/** A runtime value as the debugger shows it: any Java value, so each check reads its shape first. */
+type DebugValue = any;
 
 const DEBUG_STEP_BATCH_SIZE = 100;
 const DEBUG_STEP_TIME_SLICE_MS = 8;
@@ -28,17 +39,17 @@ const MAIN_THREAD_ID = 1;
 /** Child references (array elements, object fields) start above every frame-derived reference. */
 const CHILD_REFERENCE_BASE = 100000000;
 
-function encodeFrameId(threadId, frameIndex) {
+function encodeFrameId(threadId: number, frameIndex: number) {
     return threadId * FRAME_ID_STRIDE + frameIndex + 1;
 }
 
-function decodeFrameId(frameId) {
+function decodeFrameId(frameId: number) {
     const id = Number(frameId) | 0;
     return { threadId: Math.floor(id / FRAME_ID_STRIDE), frameIndex: (id % FRAME_ID_STRIDE) - 1 };
 }
 
 /** Name/value pairs shown when a variable is expanded; null when the value has no children. */
-function dbgChildEntries(v) {
+function dbgChildEntries(v: DebugValue): [string, unknown][] | null {
     if (Array.isArray(v)) return v.map((element, index) => [String(index), element]);
     if (!v || typeof v !== 'object') return null;
     if (v.__kind === 'collection') return dbgCollectionEntries(v);
@@ -47,19 +58,19 @@ function dbgChildEntries(v) {
 }
 
 /** A library collection, or a user subclass of one: its own fields, then its elements or map entries. */
-function dbgCollectionEntries(collection) {
+function dbgCollectionEntries(collection: DebugValue): [string, unknown][] {
     const fieldEntries = Object.entries(collection.fields || {});
     const elementEntries = collection.collectionType === 'map'
-        ? collection.entries.map(entry => [dbgFormatValue(entry.key), entry.value])
-        : collection.values.map((value, index) => ['[' + index + ']', value]);
+        ? collection.entries.map((entry: { key: unknown; value: unknown }): [string, unknown] => [dbgFormatValue(entry.key), entry.value])
+        : collection.values.map((value: unknown, index: number): [string, unknown] => ['[' + index + ']', value]);
     return [...fieldEntries, ...elementEntries];
 }
 
-function dbgCollectionSize(collection) {
+function dbgCollectionSize(collection: DebugValue) {
     return collection.collectionType === 'map' ? collection.entries.length : collection.values.length;
 }
 
-function dbgFormatValue(v) {
+function dbgFormatValue(v: DebugValue): string {
     if (v === null || v === undefined) return String(v);
     if (Array.isArray(v)) return 'Array(' + v.length + ')';
     if (typeof v === 'object') {
@@ -78,38 +89,44 @@ function dbgFormatValue(v) {
     return String(v);
 }
 
-/**
- * @param {object} deps
- * @param {import('../globals').VsCodeApi} deps.vscodeApi
- * @param {object} deps.engine simulator built-in API (start/reset)
- * @param {() => void} deps.render re-renders the canvas from current engine state
- * @param {() => object} deps.getEngineState live engine state (for log flushing)
- * @param {() => object | null} deps.getRunnerState
- * @param {(state: object | null) => void} deps.setRunnerState
- * @param {() => boolean} deps.compileProgram compiles `currentSource`; returns success
- * @param {(text: string, isError?: boolean) => void} deps.appendLog
- * @param {(status: string) => void} deps.setStatus
- * @param {(prompt: string, resume: () => void) => void} deps.requestTerminalInput
- * @param {() => void} deps.cancelTerminalInput
- * @param {() => void} deps.stopRunLoop stops the simulator's own run loop
- * @param {() => void} deps.clearLog
- * @param {(source: string) => void} deps.setCurrentSource
- * @param {() => number} deps.getSpeedMs delay between hamster commands, in milliseconds
- */
+interface DebuggerDeps {
+    vscodeApi: VsCodeApi;
+    /** Simulator built-in API (start/reset). */
+    engine: SimulatorEngine;
+    /** Re-renders the canvas from current engine state. */
+    render: () => void;
+    /** Live engine state (for log flushing). */
+    getEngineState: () => SimulatorState | null;
+    getRunnerState: () => ThreadState | null;
+    setRunnerState: (state: ThreadState | null) => void;
+    /** Compiles `currentSource`; returns success. */
+    compileProgram: () => boolean;
+    appendLog: (text: string, isError?: boolean) => void;
+    setStatus: (status: string) => void;
+    requestTerminalInput: (prompt: string | undefined, resume: () => void) => void;
+    cancelTerminalInput: () => void;
+    /** Stops the simulator's own run loop. */
+    stopRunLoop: () => void;
+    clearLog: () => void;
+    setCurrentSource: (source: string) => void;
+    /** Delay between hamster commands, in milliseconds. */
+    getSpeedMs: () => number;
+}
+
 export function createDebuggerController({
     vscodeApi, engine, render, getEngineState, getRunnerState, setRunnerState,
     compileProgram, appendLog, setStatus, requestTerminalInput, cancelTerminalInput,
     stopRunLoop, clearLog, setCurrentSource, getSpeedMs,
-}) {
+}: DebuggerDeps) {
     let dbgActive = false;
     let dbgRunning = false;
-    let dbgBreakpoints = new Set();
-    let dbgTimerId = null;
+    let dbgBreakpoints = new Set<number>();
+    let dbgTimerId: ReturnType<typeof setTimeout> | null = null;
     let dbgOperationId = 0;
     /** Thread ids already announced to the host, so each is reported once. */
-    let announcedThreads = new Set();
+    let announcedThreads = new Set<number>();
     /** Expandable values handed out as `variablesReference`s; valid only until the program resumes (DAP). */
-    let childReferences = new Map();
+    let childReferences = new Map<number, unknown>();
 
     function scheduler() {
         const runnerState = getRunnerState();
@@ -119,24 +136,25 @@ export function createDebuggerController({
     }
 
     /** The runner state of one thread, falling back to the main state. */
-    function threadStateFor(threadId) {
+    function threadStateFor(threadId: number) {
         const thread = scheduler()?.threadById(threadId);
         return thread ? thread.state : null;
     }
 
-    function threadDetail(thread) {
+    function threadDetail(thread: SchedulerThread) {
         const blocked = thread.blockedOn;
         switch (thread.status) {
             case 'blocked': return 'waiting to enter a synchronized section';
             case 'waiting': return 'suspended in wait()';
             case 'timedWaiting': return 'in a timed wait';
-            case 'joining': return 'waiting for ' + (blocked?.name || 'another hamster');
+            // A joining thread waits on the thread it joins.
+            case 'joining': return 'waiting for ' + ((blocked as SchedulerThread | null)?.name || 'another hamster');
             default: return undefined;
         }
     }
 
     /** Announce threads that started or finished since the last report. */
-    function publishThreadEvents(events) {
+    function publishThreadEvents(events: SchedulerEvent[] | undefined) {
         for (const event of events || []) {
             if (event.kind === 'started' && !announcedThreads.has(event.threadId)) {
                 announcedThreads.add(event.threadId);
@@ -158,12 +176,12 @@ export function createDebuggerController({
         }
     }
 
-    function sendThreads(requestId) {
+    function sendThreads(requestId: number) {
         const live = scheduler()?.liveThreads() || [];
         vscodeApi.postMessage({
             type: 'dbg:threads',
             requestId,
-            threads: live.map(thread => ({
+            threads: live.map((thread): DebugThreadInfo => ({
                 id: thread.id,
                 name: thread.name,
                 status: thread.status,
@@ -191,17 +209,17 @@ export function createDebuggerController({
         cancelTerminalInput();
     }
 
-    function dbgFrameDepth(threadId) {
+    function dbgFrameDepth(threadId: number | null | undefined) {
         const state = threadId != null ? threadStateFor(threadId) : getRunnerState();
         return state && Array.isArray(state.frames) ? state.frames.length : 0;
     }
 
-    function dbgIsAtCallSite(threadId) {
+    function dbgIsAtCallSite(threadId: number | null | undefined) {
         const state = threadId != null ? threadStateFor(threadId) : getRunnerState();
         return Boolean(state && state.lastInstruction && state.lastInstruction.kind === 'call');
     }
 
-    function launch(msg) {
+    function launch(msg: LaunchMessage) {
         dbgCancelOperation();
         dbgActive = true;
         dbgBreakpoints = new Set((msg.breakpoints || []).map(n => n | 0));
@@ -226,7 +244,7 @@ export function createDebuggerController({
         }
     }
 
-    function setBreakpoints(lines) {
+    function setBreakpoints(lines: number[]) {
         dbgBreakpoints = new Set(lines.map(n => n | 0));
     }
 
@@ -236,7 +254,7 @@ export function createDebuggerController({
      * whole program, because execution is cooperative and a stop-the-world
      * snapshot is consistent across every hamster.
      */
-    function stepUntil(reason, shouldStop, stepThreadId) {
+    function stepUntil(reason: string, shouldStop: () => boolean, stepThreadId: number) {
         if (!dbgActive) return;
         const activeScheduler = scheduler();
         if (!activeScheduler || activeScheduler.isFinished()) {
@@ -250,7 +268,7 @@ export function createDebuggerController({
         let hasLeftStartingLine = false;
         dbgRunning = true;
 
-        function stop(stopReason, loc, threadId, text) {
+        function stop(stopReason: string, loc: SourceLocation | null | undefined, threadId: number | null, text?: string) {
             dbgRunning = false;
             render();
             vscodeApi.postMessage({
@@ -271,9 +289,10 @@ export function createDebuggerController({
                 let shouldRender = false;
                 while (batchSize < DEBUG_STEP_BATCH_SIZE &&
                        performance.now() - batchStartedAt < DEBUG_STEP_TIME_SLICE_MS) {
-                    const result = activeScheduler.step({ granularity: 'statement' });
+                    // Checked above; `advance` is a hoisted function, so TypeScript does not carry the check into it.
+                    const result = activeScheduler!.step({ granularity: 'statement' });
                     publishThreadEvents(result.events);
-                    const instruction = result.instruction || {};
+                    const instruction: Partial<SteppedYield> = result.instruction || {};
                     const loc = instruction.loc;
                     const actingThreadId = result.thread ? result.thread.id : null;
                     batchSize++;
@@ -320,7 +339,7 @@ export function createDebuggerController({
                 }
                 dbgTimerId = setTimeout(advance, 0);
             } catch (e) {
-                const m = 'Runtime error: ' + (e.message || e);
+                const m = 'Runtime error: ' + ((e as Error).message || e);
                 appendLog(m, true);
                 vscodeApi.postMessage({ type: 'dbg:output', category: 'stderr', output: m + '\n' });
                 vscodeApi.postMessage({
@@ -334,27 +353,27 @@ export function createDebuggerController({
         advance();
     }
 
-    function resolveStepThread(threadId) {
+    function resolveStepThread(threadId: number | undefined) {
         const id = Number(threadId);
         if (Number.isInteger(id) && scheduler()?.threadById(id)) return id;
         return scheduler()?.current()?.id || MAIN_THREAD_ID;
     }
 
-    function stepIn(reason = 'step', threadId) {
+    function stepIn(reason = 'step', threadId?: number) {
         const target = resolveStepThread(threadId);
         const startingDepth = dbgFrameDepth(target);
         stepUntil(reason,
             () => dbgFrameDepth(target) > startingDepth || !dbgIsAtCallSite(target), target);
     }
 
-    function next(threadId) {
+    function next(threadId: number) {
         const target = resolveStepThread(threadId);
         const startingDepth = dbgFrameDepth(target);
         stepUntil('step',
             () => dbgFrameDepth(target) <= startingDepth && !dbgIsAtCallSite(target), target);
     }
 
-    function stepOut(threadId) {
+    function stepOut(threadId: number) {
         const target = resolveStepThread(threadId);
         const startingDepth = dbgFrameDepth(target);
         // A spawned hamster's root frame is its `run()`, not `main`, so stepping
@@ -377,7 +396,7 @@ export function createDebuggerController({
             try {
                 const result = activeScheduler.step({ granularity: 'statement' });
                 publishThreadEvents(result.events);
-                const inst = result.instruction || {};
+                const inst: Partial<SteppedYield> = result.instruction || {};
                 const isHamster = inst.kind === 'instruction';
                 const actingThreadId = result.thread ? result.thread.id : MAIN_THREAD_ID;
                 if (isHamster) {
@@ -422,7 +441,7 @@ export function createDebuggerController({
                 const delay = isHamster ? (getSpeedMs() || 0) : 0;
                 dbgTimerId = setTimeout(tick, delay);
             } catch (e) {
-                const m = 'Runtime error: ' + (e.message || e);
+                const m = 'Runtime error: ' + ((e as Error).message || e);
                 appendLog(m, true);
                 vscodeApi.postMessage({ type: 'dbg:output', category: 'stderr', output: m + '\n' });
                 vscodeApi.postMessage({
@@ -463,8 +482,8 @@ export function createDebuggerController({
         setStatus('Debug session ended');
     }
 
-    function sendStackTrace(requestId, threadId) {
-        const frames = [];
+    function sendStackTrace(requestId: number, threadId: number) {
+        const frames: { id: number; name: string; line: number; column: number }[] = [];
         const id = Number(threadId) || MAIN_THREAD_ID;
         const state = threadStateFor(id);
         if (state && Array.isArray(state.frames) && state.frames.length > 0) {
@@ -489,7 +508,7 @@ export function createDebuggerController({
         vscodeApi.postMessage({ type: 'dbg:stackTrace', requestId, threadId: id, frames });
     }
 
-    function sendScopes(requestId, frameId) {
+    function sendScopes(requestId: number, frameId: number) {
         const scopes = [
             { name: 'Locals', variablesReference: LOCALS_BASE + (frameId | 0), expensive: false },
             { name: 'Globals', variablesReference: GLOBALS_VARIABLES_REFERENCE, expensive: false },
@@ -498,7 +517,7 @@ export function createDebuggerController({
     }
 
     /** Allocates a reference for an expandable value, or 0 for a leaf. */
-    function referenceFor(value) {
+    function referenceFor(value: unknown) {
         if (!dbgChildEntries(value)) return 0;
         for (const [reference, known] of childReferences) {
             if (known === value) return reference;
@@ -508,9 +527,9 @@ export function createDebuggerController({
         return reference;
     }
 
-    function sendVariables(requestId, variablesReference) {
-        const vars = [];
-        const push = (name, value) =>
+    function sendVariables(requestId: number, variablesReference: number) {
+        const vars: { name: string; value: string; variablesReference: number }[] = [];
+        const push = (name: string, value: unknown) =>
             vars.push({ name, value: dbgFormatValue(value), variablesReference: referenceFor(value) });
 
         if (variablesReference >= CHILD_REFERENCE_BASE) {
@@ -525,11 +544,11 @@ export function createDebuggerController({
             const state = threadStateFor(threadId);
             const frames = state?.frames || [];
             const frame = frames[frameIndex];
-            if (frame && Array.isArray(state.scopes)) {
+            if (frame && state && Array.isArray(state.scopes)) {
                 const start = frame.scopeIndex | 0;
                 const nextFrame = frames[frameIndex + 1];
                 const end = nextFrame ? (nextFrame.scopeIndex | 0) : state.scopes.length;
-                const seen = new Set();
+                const seen = new Set<string>();
                 for (let i = end - 1; i >= start; i--) {
                     const scope = state.scopes[i];
                     if (scope && typeof scope.forEach === 'function') {
@@ -543,7 +562,7 @@ export function createDebuggerController({
         vscodeApi.postMessage({ type: 'dbg:variables', requestId, variables: vars });
     }
 
-    function evaluate(requestId, expression, frameId) {
+    function evaluate(requestId: number, expression: string, frameId: number | undefined) {
         try {
             // The frame id names its own thread, so evaluation always resolves
             // against the selected hamster's frame, never a global one.
@@ -560,7 +579,8 @@ export function createDebuggerController({
             );
             vscodeApi.postMessage({ type: 'dbg:evaluate', requestId, result: dbgFormatValue(value) });
         } catch (error) {
-            vscodeApi.postMessage({ type: 'dbg:evaluate', requestId, error: error && error.message ? error.message : String(error) });
+            const failure = error as Error | null | undefined;
+            vscodeApi.postMessage({ type: 'dbg:evaluate', requestId, error: failure && failure.message ? failure.message : String(error) });
         }
     }
 

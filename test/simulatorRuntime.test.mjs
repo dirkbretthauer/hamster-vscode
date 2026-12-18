@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 async function loadSimulatorRuntime(options = {}) {
     const { createSimulatorEngine } = await import('../src/webview/simulator/engine.ts');
-    const { createHamsterRuntime } = await import('../src/webview/simulator/runtime.js');
+    const { createHamsterRuntime } = await import('../src/webview/simulator/runtime.ts');
     const { engine, initEngine, getEngineState } = createSimulatorEngine();
     initEngine(5, 5);
     return createHamsterRuntime({

@@ -42,7 +42,7 @@ Additional touchpoints when changing language features:
 |------|------|
 | `syntaxes/hamster.tmLanguage.json` | TextMate grammar for VS Code syntax highlighting |
 | `src/diagnostics.ts` | Runs the parser on-save for red-squiggle errors |
-| `src/hamsterPanel.ts` | Panel lifecycle/host integration; the webview runtime that actually bridges runner ↔ simulator UI lives in `src/webview/simulator/*.js` |
+| `src/hamsterPanel.ts` | Panel lifecycle/host integration; the webview runtime that actually bridges runner ↔ simulator UI lives in `src/webview/simulator/*.ts` |
 
 ## Reference Specification
 

@@ -24,7 +24,10 @@ export interface LogEntry {
 }
 
 /** What an instruction log line shows after ` : `. */
-type LoggedResult = string | number | boolean;
+export type LoggedResult = string | number | boolean;
+
+/** The built-in Hamster API the runtime adapter and debugger call. */
+export type SimulatorEngine = ReturnType<typeof createSimulatorEngine>['engine'];
 
 /** "Auto" colour: the simulator picks the default; out-of-range colours fall back to it. */
 const AUTO_HAMSTER_COLOR = -1;

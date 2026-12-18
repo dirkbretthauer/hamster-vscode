@@ -6,8 +6,9 @@
  * helpers and terminal I/O glue. Moved out of `hamsterPanel.ts`'s inline
  * script unchanged in behavior.
  */
-import { isWallAt, insideTerrain, findHamster } from '../shared/terrainEngineState.ts';
-import { hamsterError } from './engine.ts';
+import { isWallAt, insideTerrain, findHamster, type Terrain } from '../shared/terrainEngineState.ts';
+import { hamsterError, type LoggedResult, type SimulatorEngine, type SimulatorState } from './engine.ts';
+import type { RuntimeAdapter } from '../../../lang/hamster-state.ts';
 import {
     CALENDAR_CONSTANTS, TIME_METHOD_NOT_HANDLED,
     isDateClassName, isCalendarClassName, createJavaDate, createJavaCalendar,
@@ -17,6 +18,20 @@ import {
     JAVA_LANG_NOT_HANDLED, callStringMethod, callNumberMethod, callJavaLangStatic, javaLangConstant,
     createJavaLangObject, systemStream, callJavaLangObjectMethod,
 } from './javaLang.ts';
+
+/**
+ * A library object this adapter builds for the runner (collections, timers,
+ * locks, `Random`, …). Each class reads different fields, so they stay loosely
+ * typed, as in `lang/hamster-concurrency.ts`.
+ */
+type LibraryObject = Record<string, any>;
+
+/** A `Hamster` value; `id` is null until `init` places it on the territory. */
+interface HamsterRef {
+    __kind: 'hamster';
+    id: number | null;
+    className: string;
+}
 
 const TIMER_CLASS_NAMES = new Set(['Timer', 'java.util.Timer']);
 /** Top-level package names that may start a fully qualified class name such as `java.util.Calendar`. */
@@ -30,7 +45,7 @@ const ATOMIC_BOOLEAN_CLASS_NAMES = new Set([
     'AtomicBoolean', 'java.util.concurrent.atomic.AtomicBoolean',
 ]);
 
-function concurrentClassNames(simpleName) {
+function concurrentClassNames(simpleName: string) {
     return new Set([simpleName, 'java.util.concurrent.' + simpleName]);
 }
 
@@ -43,18 +58,18 @@ const SYNCHRONOUS_QUEUE_CLASS_NAMES = concurrentClassNames('SynchronousQueue');
 const FUTURE_TASK_CLASS_NAMES = concurrentClassNames('FutureTask');
 const THREAD_CLASS_NAMES = new Set(['Thread', 'java.lang.Thread']);
 
-function concurrentObject(className, properties = {}) {
+function concurrentObject(className: string, properties: Record<string, unknown> = {}): LibraryObject {
     return { __kind: 'object', className, ...properties, fields: Object.create(null) };
 }
 
-function requireIntegerArgument(value, isValid, typeName, message) {
+function requireIntegerArgument(value: unknown, isValid: (value: number) => boolean, typeName: string, message: string) {
     const number = Number(value);
     if (!Number.isInteger(number) || !isValid(number)) throw javaRuntimeException(typeName, message);
     return number;
 }
 
 /** `new Thread()`, `new Thread(target)`, `new Thread(name)` or `new Thread(target, name)`; the runner starts it. */
-function createJavaThread(className, args) {
+function createJavaThread(className: string, args: unknown[]) {
     if (args.length > 2) throw new Error('Thread constructor expects a Runnable and an optional name');
     const [first = null, second = null] = args;
     const isNameOnly = typeof first === 'string';
@@ -65,7 +80,7 @@ function createJavaThread(className, args) {
 }
 
 /** `new FutureTask(callable)` returns call()'s result; `new FutureTask(runnable, result)` returns `result`. */
-function createJavaFutureTask(className, args) {
+function createJavaFutureTask(className: string, args: unknown[]) {
     if (args.length < 1 || args.length > 2) {
         throw new Error('FutureTask constructor expects a Callable, or a Runnable and its result');
     }
@@ -78,7 +93,7 @@ function createJavaFutureTask(className, args) {
 }
 
 /** `Executors` factories; the pool size bounds how many tasks run at once. */
-function createJavaExecutor(methodName, args) {
+function createJavaExecutor(methodName: string, args: unknown[]) {
     switch (methodName) {
         case 'newFixedThreadPool': {
             if (args.length !== 1) throw new Error('Executors.newFixedThreadPool expects a thread count');
@@ -97,14 +112,14 @@ function createJavaExecutor(methodName, args) {
     }
 }
 
-function createJavaCountDownLatch(className, args) {
+function createJavaCountDownLatch(className: string, args: unknown[]) {
     if (args.length !== 1) throw new Error('CountDownLatch constructor expects one count argument');
     const count = requireIntegerArgument(args[0], value => value >= 0,
         'IllegalArgumentException', 'count < 0');
     return concurrentObject(className, { initialCount: count });
 }
 
-function createJavaCyclicBarrier(className, args) {
+function createJavaCyclicBarrier(className: string, args: unknown[]) {
     if (args.length < 1 || args.length > 2) {
         throw new Error('CyclicBarrier constructor expects parties and an optional barrier action');
     }
@@ -113,7 +128,7 @@ function createJavaCyclicBarrier(className, args) {
     return concurrentObject(className, { parties, barrierAction: args[1] ?? null });
 }
 
-function createJavaExchanger(className, args) {
+function createJavaExchanger(className: string, args: unknown[]) {
     if (args.length !== 0) throw new Error('Exchanger constructor expects no arguments');
     return concurrentObject(className);
 }
@@ -122,7 +137,7 @@ function createJavaExchanger(className, args) {
  * `new ArrayBlockingQueue(capacity[, fair])`, `new LinkedBlockingQueue([capacity])`,
  * and `new SynchronousQueue([fair])`, which has no capacity at all.
  */
-function createJavaBlockingQueue(className, args) {
+function createJavaBlockingQueue(className: string, args: unknown[]) {
     if (SYNCHRONOUS_QUEUE_CLASS_NAMES.has(className)) {
         if (args.length > 1) throw new Error('SynchronousQueue constructor expects at most one fairness flag');
         return concurrentObject(className, { capacity: 0 });
@@ -141,18 +156,18 @@ function createJavaBlockingQueue(className, args) {
     return concurrentObject(className, { capacity });
 }
 
-function isBlockingQueueClassName(className) {
+function isBlockingQueueClassName(className: string) {
     return ARRAY_BLOCKING_QUEUE_CLASS_NAMES.has(className) ||
         LINKED_BLOCKING_QUEUE_CLASS_NAMES.has(className) ||
         SYNCHRONOUS_QUEUE_CLASS_NAMES.has(className);
 }
 
-function simpleClassName(name) {
+function simpleClassName(name: string) {
     return name.slice(name.lastIndexOf('.') + 1);
 }
 
 /** `new Timer()`, `new Timer(isDaemon)`, `new Timer(name)` and `new Timer(name, isDaemon)`. */
-function createJavaTimer(args) {
+function createJavaTimer(args: unknown[]) {
     if (args.length > 2) throw new Error('Timer constructor expects at most two arguments');
     const [first, second] = args;
     const name = typeof first === 'string' ? first : null;
@@ -160,7 +175,7 @@ function createJavaTimer(args) {
     return { __kind: 'object', className: 'Timer', timerName: name, isDaemon, fields: Object.create(null) };
 }
 
-function createJavaSemaphore(className, args) {
+function createJavaSemaphore(className: string, args: unknown[]) {
     if (args.length < 1 || args.length > 2) {
         throw new Error('Semaphore constructor expects permits and an optional fairness flag');
     }
@@ -177,17 +192,17 @@ function createJavaSemaphore(className, args) {
     };
 }
 
-function createJavaReentrantLock(className, args) {
+function createJavaReentrantLock(className: string, args: unknown[]) {
     if (args.length > 1) throw new Error('ReentrantLock constructor expects at most one fairness flag');
     return { __kind: 'object', className, fair: Boolean(args[0]), fields: Object.create(null) };
 }
 
-function createJavaAtomicBoolean(className, args) {
+function createJavaAtomicBoolean(className: string, args: unknown[]) {
     if (args.length > 1) throw new Error('AtomicBoolean constructor expects at most one initial value');
     return { __kind: 'object', className, value: Boolean(args[0]), fields: Object.create(null) };
 }
 
-function callAtomicBooleanMethod(receiver, methodName, args) {
+function callAtomicBooleanMethod(receiver: LibraryObject, methodName: string, args: unknown[]) {
     switch (methodName) {
         case 'get':
             if (args.length !== 0) throw new Error('AtomicBoolean.get expects no arguments');
@@ -214,7 +229,7 @@ function callAtomicBooleanMethod(receiver, methodName, args) {
 }
 
 /** Aliases accepted by both the German and English Hamster APIs, normalized to the German canonical name. */
-const hamsterMethodAliases = Object.freeze({
+const hamsterMethodAliases: Readonly<Record<string, string>> = Object.freeze({
     move: 'vor',
     turnLeft: 'linksUm',
     pickGrain: 'nimm',
@@ -233,7 +248,7 @@ const hamsterMethodAliases = Object.freeze({
     liesString: 'liesZeichenkette',
 });
 
-function normalizeHamsterMethodName(name) {
+function normalizeHamsterMethodName(name: string) {
     // hasOwn: a bare lookup would resolve "toString" to Object.prototype.toString.
     return Object.hasOwn(hamsterMethodAliases, name) ? hamsterMethodAliases[name] : name;
 }
@@ -246,12 +261,12 @@ const JAVA_RANDOM_ADDEND = 0xBn;
 const JAVA_RANDOM_MASK = (1n << 48n) - 1n;
 
 /** Runtime-created placeholder objects stand in for Java library classes the simulator doesn't provide. */
-function unprovidedClassError(className, methodName) {
+function unprovidedClassError(className: string, methodName: string) {
     return new Error(`${className}.${methodName}: class ${className} is not provided by the Hamster simulator`);
 }
 
 /** An error the runner turns into a catchable Java exception of `typeName` (see `normalizeBuiltinFailure`). */
-function javaRuntimeException(typeName, message) {
+function javaRuntimeException(typeName: string, message: string) {
     const error = new Error(message);
     error.name = typeName;
     error.hamsterExceptionType = typeName;
@@ -259,7 +274,7 @@ function javaRuntimeException(typeName, message) {
 }
 
 /** `Territorium` query → the name its instruction log line uses (`hamster.*` labels in the reference). */
-const TERRITORY_LOG_NAMES = {
+const TERRITORY_LOG_NAMES: Record<string, string> = {
     getAnzahlReihen: 'getAnzahlReihen', getNumberOfRows: 'getAnzahlReihen',
     getAnzahlSpalten: 'getAnzahlSpalten', getNumberOfColumns: 'getAnzahlSpalten',
     mauerDa: 'Mauer', wall: 'Mauer',
@@ -271,21 +286,21 @@ const TERRITORY_LOG_NAMES = {
 const UNINITIALIZED_HAMSTER_TEXT = 'Hamster has not been initialized yet';
 const DIRECTION_NAMES = ['NORTH', 'EAST', 'SOUTH', 'WEST'];
 
-function describeHamster(terrain, id) {
+function describeHamster(terrain: Terrain, id: number) {
     const hamster = findHamster(terrain, id);
     if (!hamster) return UNINITIALIZED_HAMSTER_TEXT;
     return 'Hamster on tile (' + hamster.y + '/' + hamster.x + ') looking in direction ' +
         DIRECTION_NAMES[hamster.dir] + ' with ' + hamster.mouth + ' corn in its mouth';
 }
 
-function defaultHamsterId(args) {
+function defaultHamsterId(args: unknown[]) {
     if (!args || args.length === 0) return -1;
     const first = args[0];
-    if (first && typeof first === 'object' && first.__kind === 'hamster') return Number(first.id);
+    if (first && typeof first === 'object' && (first as HamsterRef).__kind === 'hamster') return Number((first as HamsterRef).id);
     return Number(first);
 }
 
-function createJavaRandom(seed) {
+function createJavaRandom(seed: unknown) {
     let numericSeed = Number(seed);
     if (!Number.isFinite(numericSeed) || !Number.isInteger(numericSeed)) {
         throw new Error('Random constructor seed must be an integer');
@@ -295,14 +310,14 @@ function createJavaRandom(seed) {
         __kind: 'object',
         className: 'Random',
         fields: Object.create(null),
-        nextRandomBits(bitCount) {
+        nextRandomBits(bitCount: number) {
             state = (state * JAVA_RANDOM_MULTIPLIER + JAVA_RANDOM_ADDEND) & JAVA_RANDOM_MASK;
             return Number(state >> BigInt(48 - bitCount));
         },
     };
 }
 
-function callJavaRandomMethod(receiver, methodName, args) {
+function callJavaRandomMethod(receiver: LibraryObject, methodName: string, args: unknown[]) {
     if (methodName !== 'nextInt') return RANDOM_METHOD_NOT_HANDLED;
     if (args.length !== 1) throw new Error('Random.nextInt expects exactly one bound');
 
@@ -315,8 +330,8 @@ function callJavaRandomMethod(receiver, methodName, args) {
         return Number((BigInt(bound) * BigInt(receiver.nextRandomBits(31))) >> 31n);
     }
 
-    let bits;
-    let value;
+    let bits: number;
+    let value: number;
     do {
         bits = receiver.nextRandomBits(31);
         value = bits % bound;
@@ -324,7 +339,7 @@ function callJavaRandomMethod(receiver, methodName, args) {
     return value;
 }
 
-function collectionClassType(className) {
+function collectionClassType(className: string) {
     switch (className.slice(className.lastIndexOf('.') + 1)) {
         case 'ArrayList':
         case 'Vector': return 'list';
@@ -336,30 +351,30 @@ function collectionClassType(className) {
     }
 }
 
-function requireCollectionArguments(className, methodName, args, expectedCount) {
+function requireCollectionArguments(className: string, methodName: string, args: unknown[], expectedCount: number) {
     if (args.length !== expectedCount) {
         throw new Error(`${className}.${methodName} expects ${expectedCount} argument${expectedCount === 1 ? '' : 's'}`);
     }
 }
 
-function collectionError(receiver, methodName) {
+function collectionError(receiver: LibraryObject, methodName: string) {
     return new Error(`${receiver.className}.${methodName}: unsupported collection method`);
 }
 
-function collectionKeyIndex(entries, key) {
+function collectionKeyIndex(entries: { key: unknown; value: unknown }[], key: unknown) {
     return entries.findIndex(entry => Object.is(entry.key, key));
 }
 
 /** Vector and its Stack subclass use `ArrayIndexOutOfBoundsException` for bad indices. */
-function indexOutOfBoundsTypeFor(className) {
+function indexOutOfBoundsTypeFor(className: string) {
     return ['Vector', 'Stack'].includes(className.slice(className.lastIndexOf('.') + 1))
         ? 'ArrayIndexOutOfBoundsException'
         : 'IndexOutOfBoundsException';
 }
 
-function requireCollectionIndex(receiver, index, isEndAllowed) {
+function requireCollectionIndex(receiver: LibraryObject, index: unknown, isEndAllowed: boolean) {
     const limit = isEndAllowed ? receiver.values.length : receiver.values.length - 1;
-    if (Number.isInteger(index) && index >= 0 && index <= limit) return;
+    if (Number.isInteger(index) && (index as number) >= 0 && (index as number) <= limit) return;
     throw javaRuntimeException(
         indexOutOfBoundsTypeFor(receiver.className),
         `Index ${index} out of bounds for length ${receiver.values.length}`
@@ -371,7 +386,7 @@ function requireCollectionIndex(receiver, index, isEndAllowed) {
  * itself with Java `equals` semantics; this identity-based version only serves
  * callers that use the runtime directly.
  */
-function callListValueMethod(values, methodName, value) {
+function callListValueMethod(values: unknown[], methodName: string, value: unknown) {
     const index = values.findIndex(candidate => Object.is(candidate, value));
     if (methodName === 'indexOf') return index;
     if (methodName === 'contains') return index >= 0;
@@ -380,13 +395,13 @@ function callListValueMethod(values, methodName, value) {
     return true;
 }
 
-function isListValueMethod(methodName, args) {
+function isListValueMethod(methodName: string, args: unknown[]) {
     if (args.length !== 1) return false;
     if (methodName === 'indexOf' || methodName === 'contains') return true;
     return methodName === 'remove' && typeof args[0] !== 'number';
 }
 
-function callStackMethod(receiver, methodName, args) {
+function callStackMethod(receiver: LibraryObject, methodName: string, args: unknown[]) {
     const values = receiver.values;
     const hasArgument = methodName === 'push' || methodName === 'search';
     requireCollectionArguments(receiver.className, methodName, args, hasArgument ? 1 : 0);
@@ -407,9 +422,9 @@ function callStackMethod(receiver, methodName, args) {
     return methodName === 'pop' ? values.pop() : values[values.length - 1];
 }
 
-function callCollectionMethod(receiver, methodName, args) {
-    const values = receiver.values;
-    const entries = receiver.entries;
+function callCollectionMethod(receiver: LibraryObject, methodName: string, args: unknown[]) {
+    const values: unknown[] = receiver.values;
+    const entries: { key: unknown; value: unknown }[] = receiver.entries;
     const className = receiver.className;
 
     if (receiver.__kind === 'collectionIterator') {
@@ -455,7 +470,7 @@ function callCollectionMethod(receiver, methodName, args) {
             if (receiver.collectionType !== 'queue' && methodName === 'add' && args.length === 2) {
                 const [index, value] = args;
                 requireCollectionIndex(receiver, index, true);
-                values.splice(index, 0, value);
+                values.splice(index as number, 0, value);
                 return undefined;
             }
             if (receiver.collectionType === 'queue' && args.length === 0) {
@@ -467,11 +482,11 @@ function callCollectionMethod(receiver, methodName, args) {
             }
             if (methodName === 'get' && args.length === 1) {
                 requireCollectionIndex(receiver, args[0], false);
-                return values[args[0]];
+                return values[args[0] as number];
             }
             if (methodName === 'remove' && args.length === 1) {
                 requireCollectionIndex(receiver, args[0], false);
-                return values.splice(args[0], 1)[0];
+                return values.splice(args[0] as number, 1)[0];
             }
             break;
         case 'set':
@@ -514,27 +529,32 @@ function callCollectionMethod(receiver, methodName, args) {
     throw collectionError(receiver, methodName);
 }
 
-/**
- * @param {object} deps
- * @param {object} deps.engine the simulator engine's built-in API (vor/nimm/...)
- * @param {() => object} deps.getEngineState live (non-cloned) engine state
- * @param {(text: string, isError?: boolean) => void} deps.appendLog writes `System.out`/`System.err`
- *   output to the on-screen log (hamster commands log through the engine)
- * @param {(kind: 'number'|'string', hamsterId: number, prompt: string) => (number|string)} deps.readTerminalValue
- * @param {() => number} [deps.currentTimeMillis] the simulation clock; wall-clock time when omitted
- */
-export function createHamsterRuntime({ engine, getEngineState, appendLog, readTerminalValue, currentTimeMillis }) {
+interface HamsterRuntimeDeps {
+    /** The simulator engine's built-in API (vor/nimm/...). */
+    engine: SimulatorEngine;
+    /** Live (non-cloned) engine state; the runtime only runs once the engine has one. */
+    getEngineState: () => SimulatorState | null;
+    /** Writes `System.out`/`System.err` output to the on-screen log (hamster commands log through the engine). */
+    appendLog: (text: string, isError?: boolean) => void;
+    readTerminalValue: (kind: 'number' | 'string', hamsterId: number, prompt: unknown) => number | string;
+    /** The simulation clock; wall-clock time when omitted. */
+    currentTimeMillis?: () => number;
+}
+
+export function createHamsterRuntime(
+    { engine, getEngineState, appendLog, readTerminalValue, currentTimeMillis }: HamsterRuntimeDeps,
+) {
     const wallClock = typeof currentTimeMillis === 'function' ? currentTimeMillis : () => Date.now();
     let clock = wallClock;
     /** Output and input for `System.out`/`System.err` and `Scanner(System.in)`, on the log and terminal. */
     const javaLangIo = {
-        print: (text, isError) => appendLog(text, isError),
-        read: kind => readTerminalValue(kind, -1, ''),
+        print: (text: string, isError: boolean) => appendLog(text, isError),
+        read: (kind: 'number' | 'string') => readTerminalValue(kind, -1, ''),
     };
     /** "row,col" → the tile's lock object (see `tileLock`). */
-    const tileLocks = new Map();
+    const tileLocks = new Map<string, LibraryObject>();
 
-    function createCalendarFromArgs(args) {
+    function createCalendarFromArgs(args: unknown[]) {
         const calendar = createJavaCalendar(clock());
         if (args.length === 0) return calendar;
         // Java's field constructors start from midnight, not from "now".
@@ -546,10 +566,10 @@ export function createHamsterRuntime({ engine, getEngineState, appendLog, readTe
     }
 
     /** Hamster handle whose toString makes string concatenation print the description, as in Java. */
-    function createHamsterRef(id, className) {
-        const ref = { __kind: 'hamster', id, className };
+    function createHamsterRef(id: number | null, className: string) {
+        const ref: HamsterRef = { __kind: 'hamster', id, className };
         Object.defineProperty(ref, 'toString', {
-            value: () => (ref.id === null ? UNINITIALIZED_HAMSTER_TEXT : describeHamster(getEngineState().terrain, ref.id)),
+            value: () => (ref.id === null ? UNINITIALIZED_HAMSTER_TEXT : describeHamster(getEngineState()!.terrain, ref.id)),
             enumerable: false,
         });
         return ref;
@@ -559,28 +579,29 @@ export function createHamsterRuntime({ engine, getEngineState, appendLog, readTe
      * Records which hamster a failed command ran on, for `HamsterException.getHamster()`.
      * An explicit receiver keeps its identity; implicit calls only know the engine's id.
      */
-    function withFailingHamster(receiver, action) {
+    function withFailingHamster<T>(receiver: LibraryObject | null, action: () => T): T {
         try {
             return action();
         } catch (error) {
-            if (error?.hamsterExceptionType && !error.hamsterRef) {
-                if (receiver) error.hamsterRef = receiver;
-                else if (error.hamsterId !== undefined) error.hamsterRef = createHamsterRef(error.hamsterId, 'Hamster');
+            const failure = error as Error | null | undefined;
+            if (failure?.hamsterExceptionType && !failure.hamsterRef) {
+                if (receiver) failure.hamsterRef = receiver;
+                else if (failure.hamsterId !== undefined) failure.hamsterRef = createHamsterRef(failure.hamsterId, 'Hamster');
             }
             throw error;
         }
     }
 
     /** `liesZahl`/`liesZeichenkette`, logged with the value once it was typed (Scanner reads are not logged). */
-    function readAndLog(kind, hamsterId, prompt) {
+    function readAndLog(kind: 'number' | 'string', hamsterId: number, prompt: unknown) {
         const value = readTerminalValue(kind, hamsterId, prompt);
         const call = (kind === 'number' ? 'liesZahl' : 'liesZeichenkette') + '("' + (prompt === undefined ? '' : String(prompt)) + '")';
         engine.logInstruction(hamsterId, call, value);
         return value;
     }
 
-    function territoryHamsters(args) {
-        let hamsters = getEngineState().terrain.hamsters;
+    function territoryHamsters(args: unknown[]) {
+        let hamsters = getEngineState()!.terrain.hamsters;
         if (args.length >= 2) {
             const row = Number(args[0]), col = Number(args[1]);
             hamsters = hamsters.filter(h => h.y === row && h.x === col);
@@ -595,7 +616,7 @@ export function createHamsterRuntime({ engine, getEngineState, appendLog, readTe
      * every call, so programs can `synchronized` on a tile. Like the
      * reference's tile array, a position outside the territory throws.
      */
-    function tileLock(terrain, row, col) {
+    function tileLock(terrain: Terrain, row: number, col: number) {
         if (!Number.isInteger(row) || !Number.isInteger(col) || !insideTerrain(terrain, col, row)) {
             throw javaRuntimeException('ArrayIndexOutOfBoundsException',
                 'Tile (' + row + ', ' + col + ') is outside the territory');
@@ -610,19 +631,20 @@ export function createHamsterRuntime({ engine, getEngineState, appendLog, readTe
      * reference writes for every query except `getKachel` (`Mauer` is its
      * log label for `mauerDa`). A call with a row and column names them.
      */
-    function callTerritoryBuiltin(methodName, args) {
+    function callTerritoryBuiltin(methodName: string, args: unknown[]) {
         const result = queryTerritory(methodName, args);
         const logName = TERRITORY_LOG_NAMES[methodName];
         if (logName) {
             const cell = args.length >= 2 ? Number(args[0]) + ', ' + Number(args[1]) : '';
             const logged = Array.isArray(result) ? '[' + result.map(h => h.id).join(', ') + ']' : result;
-            engine.logInstruction(null, logName + '(' + cell + ')', logged);
+            // Every logged query answers a number, a boolean or a list of hamsters.
+            engine.logInstruction(null, logName + '(' + cell + ')', logged as LoggedResult);
         }
         return result;
     }
 
-    function queryTerritory(methodName, args) {
-        const terrain = getEngineState().terrain;
+    function queryTerritory(methodName: string, args: unknown[]) {
+        const terrain = getEngineState()!.terrain;
         switch (methodName) {
             case 'getKachel':
             case 'getTile': return tileLock(terrain, Number(args[0]), Number(args[1]));
@@ -648,7 +670,7 @@ export function createHamsterRuntime({ engine, getEngineState, appendLog, readTe
         }
     }
 
-    function callHamsterInstanceMethod(hid, methodName, args) {
+    function callHamsterInstanceMethod(hid: number, methodName: string, args: unknown[]) {
         switch (methodName) {
             case 'vor': return engine.vor(hid);
             case 'linksUm': return engine.linksUm(hid);
@@ -665,7 +687,7 @@ export function createHamsterRuntime({ engine, getEngineState, appendLog, readTe
             case 'getAnzahlKoerner': return engine.getAnzahlKoerner(hid);
             case 'getColor':
             case 'getFarbe': return engine.getColor(hid);
-            case 'toString': return describeHamster(getEngineState().terrain, hid);
+            case 'toString': return describeHamster(getEngineState()!.terrain, hid);
             case 'schreib': engine.schreib(hid, String(args.length > 0 ? args[0] : '')); return undefined;
             case 'liesZahl': return readAndLog('number', hid, args[0]);
             case 'liesZeichenkette': return readAndLog('string', hid, args[0]);
@@ -681,19 +703,19 @@ export function createHamsterRuntime({ engine, getEngineState, appendLog, readTe
          * `System.currentTimeMillis()`. The runner passes the scheduler's
          * simulation clock; `null` restores the wall clock.
          */
-        setClock(source) {
+        setClock(source: (() => number) | null) {
             clock = typeof source === 'function' ? source : wallClock;
         },
         currentTimeMillis() {
             return clock();
         },
-        resolveIdentifier(name) {
+        resolveIdentifier(name: string) {
             if (name === 'Hamster') return { __kind: 'class', name: 'Hamster' };
             if (/^[A-Z][A-Za-z0-9_]*$/.test(name)) return { __kind: 'class', name };
             if (JAVA_PACKAGE_ROOTS.has(name)) return { __kind: 'package', name };
             return undefined;
         },
-        createObject(className, args) {
+        createObject(className: string, args: unknown[]) {
             if (SEMAPHORE_CLASS_NAMES.has(className)) return createJavaSemaphore(className, args);
             if (REENTRANT_LOCK_CLASS_NAMES.has(className)) return createJavaReentrantLock(className, args);
             if (ATOMIC_BOOLEAN_CLASS_NAMES.has(className)) return createJavaAtomicBoolean(className, args);
@@ -725,9 +747,10 @@ export function createHamsterRuntime({ engine, getEngineState, appendLog, readTe
                 if (args.length === 0) {
                     return createHamsterRef(null, className);
                 }
-                if (args.length === 1 && args[0]?.__kind === 'hamster') {
-                    if (args[0].id === null) return createHamsterRef(null, className);
-                    const source = findHamster(getEngineState().terrain, args[0].id);
+                const template = args[0] as HamsterRef | null | undefined;
+                if (args.length === 1 && template?.__kind === 'hamster') {
+                    if (template.id === null) return createHamsterRef(null, className);
+                    const source = findHamster(getEngineState()!.terrain, template.id);
                     if (!source) {
                         throw hamsterError('HamsterNotInitializedException', 'Hamster not initialised');
                     }
@@ -754,7 +777,8 @@ export function createHamsterRuntime({ engine, getEngineState, appendLog, readTe
             }
             return { __kind: 'object', className, fields: Object.create(null) };
         },
-        getMember(receiver, property) {
+        // The runner hands these any Java value; each branch checks `__kind` or `typeof` before reading it.
+        getMember(receiver: any, property: string) {
             if (receiver && receiver.__kind === 'package') {
                 // `java.util.Calendar` names the same class as an imported `Calendar`.
                 return /^[A-Z]/.test(property)
@@ -762,7 +786,7 @@ export function createHamsterRuntime({ engine, getEngineState, appendLog, readTe
                     : { __kind: 'package', name: receiver.name + '.' + property };
             }
             if (receiver && receiver.__kind === 'class' && receiver.name === 'Hamster') {
-                const constants = {
+                const constants: Record<string, number> = {
                     NORD: 0, NORTH: 0, OST: 1, EAST: 1, SUED: 2, SOUTH: 2, WEST: 3,
                     BLAU: 0, BLUE: 0, ROT: 1, RED: 1, GRUEN: 2, GREEN: 2,
                     GELB: 3, YELLOW: 3, CYAN: 4, MAGENTA: 5, ORANGE: 6, PINK: 7,
@@ -777,21 +801,21 @@ export function createHamsterRuntime({ engine, getEngineState, appendLog, readTe
             }
             if (receiver && receiver.__kind === 'class' && isCalendarClassName(receiver.name) &&
                 Object.prototype.hasOwnProperty.call(CALENDAR_CONSTANTS, property)) {
-                return CALENDAR_CONSTANTS[property];
+                return CALENDAR_CONSTANTS[property as keyof typeof CALENDAR_CONSTANTS];
             }
             if (receiver && (receiver.__kind === 'object' || receiver.__kind === 'collection')) {
                 return receiver.fields[property];
             }
             return undefined;
         },
-        setMember(receiver, property, value) {
+        setMember(receiver: any, property: string, value: unknown) {
             if (receiver && (receiver.__kind === 'object' || receiver.__kind === 'collection')) {
                 receiver.fields[property] = value;
                 return true;
             }
             return false;
         },
-        callMethod(receiver, methodName, args) {
+        callMethod(receiver: any, methodName: string, args: unknown[]): unknown {
             if (receiver && (receiver.__kind === 'collection' || receiver.__kind === 'collectionIterator')) {
                 return callCollectionMethod(receiver, methodName, args);
             }
@@ -850,10 +874,10 @@ export function createHamsterRuntime({ engine, getEngineState, appendLog, readTe
             }
             throw new Error('Unsupported method call: ' + methodName);
         },
-        callBuiltin(name, args) {
+        callBuiltin(name: string, args: unknown[]): unknown {
             return withFailingHamster(null, () => this.callBuiltinUnguarded(name, args));
         },
-        callBuiltinUnguarded(name, args) {
+        callBuiltinUnguarded(name: string, args: unknown[]): unknown {
             const separator = name.lastIndexOf('.');
             const receiverName = separator >= 0 ? name.slice(0, separator) : '';
             const rawMethodName = separator >= 0 ? name.slice(separator + 1) : name;

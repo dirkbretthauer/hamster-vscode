@@ -25,7 +25,7 @@ export function getWebviewLangScriptUri(webview: vscode.Webview, extensionUri: v
 /**
  * URI of the bundled simulator webview script (engine, runtime adapter,
  * debugger controller, renderer, and UI bootstrap) built from
- * `src/webview/simulator/index.js` into `dist/webview/hamster-simulator.js`.
+ * `src/webview/simulator/index.ts` into `dist/webview/hamster-simulator.js`.
  * Loaded by `hamsterPanel.ts`'s webview via a `<script src>` tag.
  */
 export function getWebviewSimulatorScriptUri(webview: vscode.Webview, extensionUri: vscode.Uri): vscode.Uri {

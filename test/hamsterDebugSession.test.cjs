@@ -12,7 +12,7 @@ const { HamsterDebugSession } = loadTsModule('src/hamsterDebugSession.ts');
 
 const RESPONSE_DEADLINE_MS = 1000;
 
-/** A simulator panel whose webview answers `dbg:threads` the way `debugger.js` does. */
+/** A simulator panel whose webview answers `dbg:threads` the way `debugger.ts` does. */
 function createFakePanel(threads) {
     let deliverToHost = () => {};
     const noDisposable = { dispose() {} };

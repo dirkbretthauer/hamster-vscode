@@ -65,7 +65,7 @@ programs (`.ham` files) with an integrated simulator webview, terrain editor, an
   - `extension.ts` – activation, commands (`hamster.openSimulator/compile/run/step/stop/reset`)
   - `hamsterPanel.ts` – webview *panel* lifecycle/host integration only (creates the panel, builds
     its HTML shell, wires `postMessage`) — the simulator's engine/runtime/debugger/renderer/UI
-    code itself lives in `src/webview/simulator/*.js` (see below), not in this file
+    code itself lives in `src/webview/simulator/*.ts` (see below), not in this file
   - `diagnostics.ts` – runs the parser on save/change for red-squiggle errors
   - `terrainEditor.ts` – custom editor *lifecycle/host integration* for `.ter` terrain files — its
     paint/drag/undo editor and canvas rendering live in `src/webview/terrainEditor/*.ts`
@@ -75,18 +75,18 @@ programs (`.ham` files) with an integrated simulator webview, terrain editor, an
     `dist/webview/*.js` script URIs)
   - `webviewProtocol.ts` – typed/validated host ⇄ webview `postMessage` message shapes and type
     guards; the single boundary contract both webviews and both host classes depend on
-- **`src/webview/`** – TypeScript ES modules, except the simulator's `runtime.js`, `debugger.js`
-  and `index.js`, which are still JavaScript (#119); no build step of their own — same convention as `lang/`. The actual webview runtime
+- **`src/webview/`** – TypeScript ES modules with no build step of their own — same convention
+  as `lang/`. The actual webview runtime
   implementations, bundled by webpack into `dist/webview/*.js` and loaded via `<script src>` from
   the HTML each host class emits:
   - `shared/` – terrain rendering/model/hit-test helpers used by *both* webviews (grid+corn+wall
     drawing, hamster sprite fallback drawing, cell hit-testing) — on top of `lang/hamster-terrain.ts`'s
     `.ter` codec (stage 1), which both bundles also depend on
   - `simulator/` – the simulator webview: `engine.ts` (terrain + hamster state machine, built-in
-    API), `runtime.js` (bridges `window.parseProgram`/`createRunnerState`/`executeRunnerStep` from
+    API), `runtime.ts` (bridges `window.parseProgram`/`createRunnerState`/`executeRunnerStep` from
     the `hamster-lang.js` bundle to the engine), `javaLang.ts` (`String`/`Math`/`Integer`/`StringBuilder`/`System.out`/`Scanner`), `javaTime.ts` (`java.util.Date`/`Calendar` on the
     simulation clock), `renderer.ts` (canvas rendering incl. sprite
-    tinting), `debugger.js` (breakpoints/step/continue/stack/scopes/variables/evaluate), `index.js`
+    tinting), `debugger.ts` (breakpoints/step/continue/stack/scopes/variables/evaluate), `index.ts`
     (DOM bootstrap, toolbar wiring, `window.addEventListener('message', ...)` dispatch, terminal
     input, zoom/speed controls) — bundled as `dist/webview/hamster-simulator.js`
   - `terrainEditor/` – the terrain editor webview: `engine.ts` (terrain edit state), `renderer.ts`
@@ -139,9 +139,9 @@ VS-Code-independent regression coverage: `scripts/language-smoke.cjs` (lexer/par
 `node --test` (unit suites under `test/` for terrain parse/serialize round trips, terrain-file
 resolution, host/webview message guards, and executable-line collection). After a change:
 1. `npm test`
-2. `npm run compile` and `npm run typecheck` (CI runs both). `lang/` and the webview TypeScript are
-   strict; the simulator webview JavaScript (#119 converts it next) is type-checked non-strict: describe shapes with JSDoc, webview globals in `src/webview/globals.d.ts`, and
-   fields added to `Error` in `lang/global.d.ts`
+2. `npm run compile` and `npm run typecheck` (CI runs both). `lang/` and `src/webview/` are strict
+   TypeScript. Webview globals are declared in `src/webview/globals.d.ts`, and fields added to
+   `Error` in `lang/global.d.ts`
 3. Press F5 in VS Code to launch the Extension Development Host
 4. Open a `.ham` file and verify syntax highlighting, parser diagnostics (Problems panel), and
    correct simulator behavior for the changed feature

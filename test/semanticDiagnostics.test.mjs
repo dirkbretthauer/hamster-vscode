@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { readFileSync } from 'node:fs';
+import { stripTypeScriptTypes } from 'node:module';
 import { collectDiagnostics } from '../lang/hamster-semantics.ts';
 
 const messagesFor = source =>
@@ -257,10 +258,10 @@ test('the simulator compile command reports diagnostics without rejecting valid 
             export function updateHoverText() {}
             export function readCornAmount() {}
         `);
-        let simulator = readFileSync(
-            new URL('../src/webview/simulator/index.js', import.meta.url), 'utf8');
+        let simulator = stripTypeScriptTypes(readFileSync(
+            new URL('../src/webview/simulator/index.ts', import.meta.url), 'utf8'));
         for (const specifier of [
-            './engine.ts', './runtime.js', './renderer.ts', './debugger.js',
+            './engine.ts', './runtime.ts', './renderer.ts', './debugger.ts',
             '../shared/terrainHitTest.ts',
         ]) {
             simulator = simulator.replace(`'${specifier}'`, JSON.stringify(stubUrl));
