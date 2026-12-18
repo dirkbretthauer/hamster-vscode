@@ -6,6 +6,14 @@
  * time zone, as `Calendar.getInstance()` does in the reference.
  */
 
+/** A `Date` or `Calendar`: an absolute instant in epoch milliseconds. */
+interface JavaInstant {
+    __kind: 'object';
+    className: string;
+    __epochMillis: number;
+    fields: Record<string, unknown>;
+}
+
 /** Sentinel returned when a method is not part of the supported subset. */
 export const TIME_METHOD_NOT_HANDLED = Symbol('timeMethodNotHandled');
 
@@ -23,8 +31,8 @@ export const CALENDAR_CONSTANTS = Object.freeze({
 const C = CALENDAR_CONSTANTS;
 const MILLIS_PER_DAY = 24 * 60 * 60 * 1000;
 const FIELD_NAMES = Object.freeze(Object.fromEntries(
-    ['YEAR', 'MONTH', 'WEEK_OF_YEAR', 'WEEK_OF_MONTH', 'DAY_OF_MONTH', 'DAY_OF_YEAR', 'DAY_OF_WEEK',
-        'DAY_OF_WEEK_IN_MONTH', 'AM_PM', 'HOUR', 'HOUR_OF_DAY', 'MINUTE', 'SECOND', 'MILLISECOND', 'ERA']
+    (['YEAR', 'MONTH', 'WEEK_OF_YEAR', 'WEEK_OF_MONTH', 'DAY_OF_MONTH', 'DAY_OF_YEAR', 'DAY_OF_WEEK',
+        'DAY_OF_WEEK_IN_MONTH', 'AM_PM', 'HOUR', 'HOUR_OF_DAY', 'MINUTE', 'SECOND', 'MILLISECOND', 'ERA'] as const)
         .map(name => [C[name], name])));
 
 const DATE_CLASS_NAMES = new Set(['Date', 'java.util.Date']);
@@ -32,31 +40,31 @@ const CALENDAR_CLASS_NAMES = new Set([
     'Calendar', 'java.util.Calendar', 'GregorianCalendar', 'java.util.GregorianCalendar',
 ]);
 
-export function isDateClassName(className) {
+export function isDateClassName(className: string) {
     return DATE_CLASS_NAMES.has(className);
 }
 
-export function isCalendarClassName(className) {
+export function isCalendarClassName(className: string) {
     return CALENDAR_CLASS_NAMES.has(className);
 }
 
 /** True for any runtime value carrying an absolute instant (`Date` or `Calendar`). */
-export function hasEpochMillis(value) {
-    return Boolean(value) && typeof value === 'object' && typeof value.__epochMillis === 'number';
+export function hasEpochMillis(value: unknown): value is JavaInstant {
+    return Boolean(value) && typeof value === 'object' && typeof (value as JavaInstant).__epochMillis === 'number';
 }
 
-function requireMillis(value, what) {
+function requireMillis(value: unknown, what: string) {
     const millis = Number(value);
     if (!Number.isFinite(millis)) throw new Error(what + ' expects a time in milliseconds');
     return Math.trunc(millis);
 }
 
-function requireInstant(value, what) {
+function requireInstant(value: unknown, what: string) {
     if (!hasEpochMillis(value)) throw new Error(what + ' expects a Date or Calendar');
     return value.__epochMillis;
 }
 
-export function createJavaDate(epochMillis) {
+export function createJavaDate(epochMillis: unknown): JavaInstant {
     return {
         __kind: 'object',
         className: 'Date',
@@ -65,7 +73,7 @@ export function createJavaDate(epochMillis) {
     };
 }
 
-export function createJavaCalendar(epochMillis) {
+export function createJavaCalendar(epochMillis: unknown): JavaInstant {
     return {
         __kind: 'object',
         className: 'Calendar',
@@ -74,11 +82,11 @@ export function createJavaCalendar(epochMillis) {
     };
 }
 
-function compareInstants(left, right) {
+function compareInstants(left: number, right: number) {
     return Math.sign(left - right);
 }
 
-function callInstantComparison(receiver, methodName, args) {
+function callInstantComparison(receiver: JavaInstant, methodName: string, args: unknown[]) {
     switch (methodName) {
         case 'before': return hasEpochMillis(args[0]) && receiver.__epochMillis < args[0].__epochMillis;
         case 'after': return hasEpochMillis(args[0]) && receiver.__epochMillis > args[0].__epochMillis;
@@ -93,7 +101,7 @@ function callInstantComparison(receiver, methodName, args) {
     }
 }
 
-export function callJavaDateMethod(receiver, methodName, args) {
+export function callJavaDateMethod(receiver: JavaInstant, methodName: string, args: unknown[]) {
     switch (methodName) {
         case 'getTime': return receiver.__epochMillis;
         case 'setTime':
@@ -103,18 +111,18 @@ export function callJavaDateMethod(receiver, methodName, args) {
     }
 }
 
-function dayOfYear(date) {
+function dayOfYear(date: Date) {
     const startOfYear = new Date(date.getFullYear(), 0, 1);
     const startOfDay = new Date(date.getFullYear(), date.getMonth(), date.getDate());
     return Math.round((startOfDay.getTime() - startOfYear.getTime()) / MILLIS_PER_DAY) + 1;
 }
 
-function unsupportedField(methodName, field) {
+function unsupportedField(methodName: string, field: number) {
     return new Error('Calendar.' + methodName + ': field ' + (FIELD_NAMES[field] || field) +
         ' is not supported by the Hamster simulator');
 }
 
-function getCalendarField(date, field) {
+function getCalendarField(date: Date, field: number) {
     switch (field) {
         case C.ERA: return 1;
         case C.YEAR: return date.getFullYear();
@@ -134,7 +142,7 @@ function getCalendarField(date, field) {
 }
 
 /** Lenient like Java's default calendar: out-of-range values roll into the next unit. */
-function setCalendarField(date, field, value) {
+function setCalendarField(date: Date, field: number, value: number) {
     switch (field) {
         case C.YEAR: date.setFullYear(value); return;
         case C.MONTH: date.setMonth(value); return;
@@ -151,19 +159,19 @@ function setCalendarField(date, field, value) {
     }
 }
 
-function daysInMonth(year, month) {
+function daysInMonth(year: number, month: number) {
     return new Date(year, month + 1, 0).getDate();
 }
 
 /** Like Java, adding months/years keeps the day of month but clamps it to the target month's length. */
-function addMonths(date, months) {
+function addMonths(date: Date, months: number) {
     const day = date.getDate();
     date.setDate(1);
     date.setMonth(date.getMonth() + months);
     date.setDate(Math.min(day, daysInMonth(date.getFullYear(), date.getMonth())));
 }
 
-function addCalendarField(date, field, amount) {
+function addCalendarField(date: Date, field: number, amount: number) {
     switch (field) {
         case C.YEAR: addMonths(date, amount * 12); return;
         case C.MONTH: addMonths(date, amount); return;
@@ -182,20 +190,20 @@ function addCalendarField(date, field, amount) {
     }
 }
 
-function requireInteger(value, what) {
+function requireInteger(value: unknown, what: string) {
     const number = Number(value);
     if (!Number.isInteger(number)) throw new Error(what + ' expects integer arguments');
     return number;
 }
 
-function updateCalendar(receiver, mutate) {
+function updateCalendar(receiver: JavaInstant, mutate: (date: Date) => void) {
     const date = new Date(receiver.__epochMillis);
     mutate(date);
     receiver.__epochMillis = date.getTime();
 }
 
 /** `set(year, month, date[, hourOfDay, minute[, second]])` leaves unspecified fields unchanged. */
-function setCalendarDate(receiver, args) {
+function setCalendarDate(receiver: JavaInstant, args: unknown[]) {
     const values = args.map(arg => requireInteger(arg, 'Calendar.set'));
     updateCalendar(receiver, date => {
         date.setFullYear(values[0], values[1], values[2]);
@@ -204,7 +212,7 @@ function setCalendarDate(receiver, args) {
     });
 }
 
-export function callJavaCalendarMethod(receiver, methodName, args) {
+export function callJavaCalendarMethod(receiver: JavaInstant, methodName: string, args: unknown[]) {
     switch (methodName) {
         case 'get':
             return getCalendarField(new Date(receiver.__epochMillis), requireInteger(args[0], 'Calendar.get'));

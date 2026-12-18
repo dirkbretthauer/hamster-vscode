@@ -60,7 +60,7 @@ programs (`.ham` files) with an integrated simulator webview, terrain editor, an
   - `hamster-terrain.ts` – pure `.ter` terrain file parser/serializer, shared by the simulator
     webview (`src/webview/simulator/`) and the terrain editor webview (`src/webview/terrainEditor/`)
   - `hamster-char.ts` – Java `char` values (interned `{ __kind: 'char', code }` objects, shared
-    across bundles through a `globalThis` registry), used by the runner and `javaLang.js`
+    across bundles through a `globalThis` registry), used by the runner and `javaLang.ts`
 - **`src/`** – TypeScript, the VS Code extension host:
   - `extension.ts` – activation, commands (`hamster.openSimulator/compile/run/step/stop/reset`)
   - `hamsterPanel.ts` – webview *panel* lifecycle/host integration only (creates the panel, builds
@@ -75,17 +75,17 @@ programs (`.ham` files) with an integrated simulator webview, terrain editor, an
     `dist/webview/*.js` script URIs)
   - `webviewProtocol.ts` – typed/validated host ⇄ webview `postMessage` message shapes and type
     guards; the single boundary contract both webviews and both host classes depend on
-- **`src/webview/`** – TypeScript ES modules, except the simulator, which is still JavaScript
-  (#119); no build step of their own — same convention as `lang/`. The actual webview runtime
+- **`src/webview/`** – TypeScript ES modules, except the simulator's `runtime.js`, `debugger.js`
+  and `index.js`, which are still JavaScript (#119); no build step of their own — same convention as `lang/`. The actual webview runtime
   implementations, bundled by webpack into `dist/webview/*.js` and loaded via `<script src>` from
   the HTML each host class emits:
   - `shared/` – terrain rendering/model/hit-test helpers used by *both* webviews (grid+corn+wall
     drawing, hamster sprite fallback drawing, cell hit-testing) — on top of `lang/hamster-terrain.ts`'s
     `.ter` codec (stage 1), which both bundles also depend on
-  - `simulator/` – the simulator webview: `engine.js` (terrain + hamster state machine, built-in
+  - `simulator/` – the simulator webview: `engine.ts` (terrain + hamster state machine, built-in
     API), `runtime.js` (bridges `window.parseProgram`/`createRunnerState`/`executeRunnerStep` from
-    the `hamster-lang.js` bundle to the engine), `javaLang.js` (`String`/`Math`/`Integer`/`StringBuilder`/`System.out`/`Scanner`), `javaTime.js` (`java.util.Date`/`Calendar` on the
-    simulation clock), `renderer.js` (canvas rendering incl. sprite
+    the `hamster-lang.js` bundle to the engine), `javaLang.ts` (`String`/`Math`/`Integer`/`StringBuilder`/`System.out`/`Scanner`), `javaTime.ts` (`java.util.Date`/`Calendar` on the
+    simulation clock), `renderer.ts` (canvas rendering incl. sprite
     tinting), `debugger.js` (breakpoints/step/continue/stack/scopes/variables/evaluate), `index.js`
     (DOM bootstrap, toolbar wiring, `window.addEventListener('message', ...)` dispatch, terminal
     input, zoom/speed controls) — bundled as `dist/webview/hamster-simulator.js`

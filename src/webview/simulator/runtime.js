@@ -7,16 +7,16 @@
  * script unchanged in behavior.
  */
 import { isWallAt, insideTerrain, findHamster } from '../shared/terrainEngineState.ts';
-import { hamsterError } from './engine.js';
+import { hamsterError } from './engine.ts';
 import {
     CALENDAR_CONSTANTS, TIME_METHOD_NOT_HANDLED,
     isDateClassName, isCalendarClassName, createJavaDate, createJavaCalendar,
     callJavaDateMethod, callJavaCalendarMethod,
-} from './javaTime.js';
+} from './javaTime.ts';
 import {
     JAVA_LANG_NOT_HANDLED, callStringMethod, callNumberMethod, callJavaLangStatic, javaLangConstant,
     createJavaLangObject, systemStream, callJavaLangObjectMethod,
-} from './javaLang.js';
+} from './javaLang.ts';
 
 const TIMER_CLASS_NAMES = new Set(['Timer', 'java.util.Timer']);
 /** Top-level package names that may start a fully qualified class name such as `java.util.Calendar`. */

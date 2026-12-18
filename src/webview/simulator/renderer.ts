@@ -5,7 +5,8 @@
  * sprite image has loaded. Also owns the zoom level.
  */
 import { drawTerrainBase, drawMouthBubble, drawHamsterFallback } from '../shared/terrainCanvasRenderer.ts';
-import { DIRECTION_ARROWS } from '../shared/terrainEngineState.ts';
+import { DIRECTION_ARROWS, type Hamster } from '../shared/terrainEngineState.ts';
+import type { SimulatorState } from './engine.ts';
 
 export const DEFAULT_CELL_SIZE = 32;
 /** Like the reference, zooming out stops at 4 px and zooming in has no limit. */
@@ -27,7 +28,7 @@ const DARKER_FACTOR = 0.7;
  * the colour after its id (the first created hamster is red), and colours
  * above white clamp to white. The default hamster is blue.
  */
-export function hamsterColorIndex(hamster) {
+export function hamsterColorIndex(hamster: Pick<Hamster, 'id' | 'color'>) {
     const color = Math.trunc(Number(hamster.color));
     const index = Number.isFinite(color) && color >= 0 ? color : hamster.id + 1;
     return Math.min(Math.max(index, 0), MAX_COLOR_INDEX);
@@ -37,26 +38,31 @@ export function hamsterColorIndex(hamster) {
  * CSS colour of a hamster's log lines, as in the reference's `LogPanel`: its
  * drawing colour made darker, except blue, which stays as it is.
  */
-export function hamsterLogColor(hamster) {
+export function hamsterLogColor(hamster: Pick<Hamster, 'id' | 'color'>) {
     const index = hamsterColorIndex(hamster);
     const rgb = index === 0 ? HAMSTER_RGB[0] : HAMSTER_RGB[index].map(channel => Math.floor(channel * DARKER_FACTOR));
     return 'rgb(' + rgb.join(', ') + ')';
 }
 
-/**
- * @param {object} deps
- * @param {HTMLCanvasElement} deps.canvas
- * @param {CanvasRenderingContext2D} deps.ctx
- * @param {string} deps.assetsUri webview URI of the `assets/` folder, for sprite images
- * @param {() => object} deps.getEngineState
- * @param {() => number | null} [deps.getActiveHamsterId] the hamster whose thread runs now
- * @param {HTMLElement} deps.zoomValueEl
- * @param {HTMLButtonElement} deps.zoomOutButton
- * @param {HTMLInputElement} deps.mouthInput mirrors the default hamster's mouth content
- */
-export function createSimulatorRenderer({ canvas, ctx, assetsUri, getEngineState, getActiveHamsterId, zoomValueEl, zoomOutButton, mouthInput }) {
+interface SimulatorRendererDeps {
+    canvas: HTMLCanvasElement;
+    ctx: CanvasRenderingContext2D;
+    /** Webview URI of the `assets/` folder, for sprite images. */
+    assetsUri: string | null;
+    getEngineState: () => SimulatorState | null;
+    /** The hamster whose thread runs now. */
+    getActiveHamsterId?: () => number | null;
+    zoomValueEl: HTMLElement;
+    zoomOutButton: HTMLButtonElement;
+    /** Mirrors the default hamster's mouth content. */
+    mouthInput: HTMLInputElement;
+}
+
+export function createSimulatorRenderer(
+    { canvas, ctx, assetsUri, getEngineState, getActiveHamsterId, zoomValueEl, zoomOutButton, mouthInput }: SimulatorRendererDeps,
+) {
     let cellSize = DEFAULT_CELL_SIZE;
-    const tintedSprites = new Map();
+    const tintedSprites = new Map<string, HTMLCanvasElement | HTMLImageElement>();
     const spriteNames = ['hamsternorth.png', 'hamstereast.png', 'hamstersouth.png', 'hamsterwest.png'];
     const sprites = spriteNames.map(name => {
         const img = new Image();
@@ -69,7 +75,7 @@ export function createSimulatorRenderer({ canvas, ctx, assetsUri, getEngineState
         return img;
     });
 
-    function getTintedSprite(sprite, dir, colorIndex) {
+    function getTintedSprite(sprite: HTMLImageElement, dir: number, colorIndex: number) {
         const cacheKey = dir + ':' + colorIndex;
         const cached = tintedSprites.get(cacheKey);
         if (cached) return cached;
@@ -106,7 +112,7 @@ export function createSimulatorRenderer({ canvas, ctx, assetsUri, getEngineState
      * Ring around the hamster that performed the most recent action, so a
      * student watching several hamsters can tell which one just acted.
      */
-    function drawActiveMarker(h) {
+    function drawActiveMarker(h: Hamster) {
         const x = h.x * cellSize, y = h.y * cellSize;
         const inset = Math.max(1, Math.floor(cellSize * 0.04));
         ctx.save();
@@ -117,7 +123,7 @@ export function createSimulatorRenderer({ canvas, ctx, assetsUri, getEngineState
         ctx.restore();
     }
 
-    function drawHamster(h) {
+    function drawHamster(h: Hamster) {
         const dir = ((h.dir % 4) + 4) % 4;
         const sprite = sprites[dir];
         const colorIndex = hamsterColorIndex(h);
@@ -145,7 +151,7 @@ export function createSimulatorRenderer({ canvas, ctx, assetsUri, getEngineState
         }
     }
 
-    function setZoom(nextCellSize) {
+    function setZoom(nextCellSize: number) {
         cellSize = Math.max(MIN_CELL_SIZE, nextCellSize);
         zoomValueEl.textContent = cellSize + ' px';
         zoomOutButton.disabled = cellSize === MIN_CELL_SIZE;

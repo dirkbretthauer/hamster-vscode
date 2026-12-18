@@ -6,9 +6,9 @@
  * runtime adapter, renderer, and debugger controller modules for everything
  * else.
  */
-import { createSimulatorEngine } from './engine.js';
+import { createSimulatorEngine } from './engine.ts';
 import { createHamsterRuntime } from './runtime.js';
-import { createSimulatorRenderer, hamsterLogColor, DEFAULT_CELL_SIZE, ZOOM_STEP } from './renderer.js';
+import { createSimulatorRenderer, hamsterLogColor, DEFAULT_CELL_SIZE, ZOOM_STEP } from './renderer.ts';
 import { createDebuggerController } from './debugger.js';
 import { eventToCell, updateHoverText, readCornAmount } from '../shared/terrainHitTest.ts';
 
