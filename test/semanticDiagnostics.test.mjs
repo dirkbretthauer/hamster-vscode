@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { readFileSync } from 'node:fs';
-import { collectDiagnostics } from '../lang/hamster-semantics.js';
+import { collectDiagnostics } from '../lang/hamster-semantics.ts';
 
 const messagesFor = source =>
     collectDiagnostics(source, { requireMain: false }).map(error => error.message.replace(/ \(line.*$/, ''));

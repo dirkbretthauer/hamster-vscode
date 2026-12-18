@@ -34,7 +34,7 @@ function loadSimulatorStack() {
         globalThis.serializeTerrainFile = terrainModule.serializeTerrainFile;
 
         return {
-            parser: await import('../../lang/hamster-parser.js'),
+            parser: await import('../../lang/hamster-parser.ts'),
             runner: await import('../../lang/hamster-runner.js'),
             scheduler: await import('../../lang/hamster-scheduler.js'),
             terrain: terrainModule,

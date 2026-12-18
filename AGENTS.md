@@ -7,11 +7,11 @@ programs (`.ham` files) with an integrated simulator webview, terrain editor, an
 
 - **`lang/`** – JavaScript and TypeScript ES modules (moving to TypeScript, #119), no build step
   of their own, loaded by webpack both for the
-  extension host (`src/diagnostics.ts` statically imports `hamster-parser.js`) and for the
+  extension host (`src/diagnostics.ts` statically imports `hamster-parser.ts`) and for the
   webviews, which load a bundled `dist/webview/hamster-lang.js` (built from
   `src/webview/langBundleEntry.js`) via `<script src>` instead of inlined copies:
-  - `hamster-lexer.js` – tokenizes `.ham` source
-  - `hamster-parser.js` – recursive-descent parser producing a plain-object AST (two entry points:
+  - `hamster-lexer.ts` – tokenizes `.ham` source
+  - `hamster-parser.ts` – recursive-descent parser producing a plain-object AST (two entry points:
     normal `parseProgram` for imperative Band-1 programs, and `parseCompatibilityProgram` for
     "flattened" OO programs)
   - `hamster-runner.js` – generator-based (`function*`) interpreter that walks the AST and yields
@@ -110,12 +110,15 @@ Gaps" backlog list. Keep that gap list in sync with reality: if a fix closes a g
 description turns out to be wrong, e.g. dead code paths), update the skill file too.
 
 Key conventions:
-- AST nodes are plain objects: `{ type, ...fields, loc: { line, column } }`.
+- AST nodes are plain objects: `{ type, ...fields, loc: { line, column } }`, typed in
+  `hamster-parser.ts` as one interface per node in the `Statement`/`Expression` unions, so a
+  check of `node.type` against `ASTNodeType` narrows the node.
 - The runner must `yield*` when delegating to sub-generators (cooperative multitasking with the UI).
 - The parser uses a checkpoint/rollback pattern (`tryParseFunction`) for speculative parsing of
   ambiguous constructs — follow the same pattern for new ambiguous grammar.
-- Every new AST node type needs a `case` in the parser's `ASTNodeType` set *and* a matching
-  `case` in `hamster-runner.js`'s `executeStatementGen`/`evalExpressionGen`.
+- Every new AST node type needs an `ASTNodeType` constant and an interface in the parser's
+  `Statement` or `Expression` union *and* a matching `case` in `hamster-runner.js`'s
+  `executeStatementGen`/`evalExpressionGen`.
 
 ## Build & test
 

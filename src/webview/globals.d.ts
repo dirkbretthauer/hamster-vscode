@@ -2,8 +2,8 @@
  * Globals the webview scripts read. `langBundleEntry.js` copies every export of
  * the language modules onto `window`, and VS Code provides `acquireVsCodeApi`.
  */
-type Parser = typeof import('../../lang/hamster-parser.js');
-type Semantics = typeof import('../../lang/hamster-semantics.js');
+type Parser = typeof import('../../lang/hamster-parser.ts');
+type Semantics = typeof import('../../lang/hamster-semantics.ts');
 type Runner = typeof import('../../lang/hamster-runner.js');
 type Scheduler = typeof import('../../lang/hamster-scheduler.js');
 type Terrain = typeof import('../../lang/hamster-terrain.ts');

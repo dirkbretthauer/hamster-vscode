@@ -10,8 +10,8 @@ description: "Guides lexer, parser, runner, and syntax-highlighting changes for 
 The language pipeline lives in `lang/` as JavaScript and TypeScript ES modules with no build step of their own (see AGENTS.md for the TypeScript rules: erasable syntax only, imports with their `.ts` extension):
 
 ```
-lang/hamster-lexer.js   → tokenizes .ham source into a flat token array
-lang/hamster-parser.js  → recursive-descent parser producing an AST
+lang/hamster-lexer.ts   → tokenizes .ham source into a flat token array
+lang/hamster-parser.ts  → recursive-descent parser producing an AST
 lang/hamster-runner.js  → generator-based interpreter: program/thread state, step API, statements, expressions
 lang/hamster-calls.js → method calls and dispatchLibraryMethodGen (factory: createCalls)
 lang/hamster-construction.js → new, constructors, static initialization (factory: createConstruction)
@@ -52,7 +52,7 @@ Always read this file before implementing a feature to check exact grammar rules
 
 ## Step-by-Step: Adding a Language Feature
 
-### 1. Lexer (`lang/hamster-lexer.js`)
+### 1. Lexer (`lang/hamster-lexer.ts`)
 
 **When to change:** Adding new keywords, operators, or token types.
 
@@ -64,13 +64,13 @@ Always read this file before implementing a feature to check exact grammar rules
 
 **Multi-char operator ordering matters.** The lexer tries the two-character match (`maybeTwoChar`) before falling back to single-character. If you add a three-character operator, you must extend `scanToken()` to try three chars first.
 
-### 2. Parser (`lang/hamster-parser.js`)
+### 2. Parser (`lang/hamster-parser.ts`)
 
 **When to change:** Adding new statements, expressions, or declaration forms.
 
 #### Adding a new statement (e.g., `switch`, `try/catch`, `break`, `throw`)
 
-1. Add an `ASTNodeType` constant (e.g., `SwitchStatement: 'SwitchStatement'`).
+1. Add an `ASTNodeType` constant (e.g., `SwitchStatement: 'SwitchStatement'`), and an interface for the node (`interface SwitchStatement extends NodeBase<NodeTypes['SwitchStatement']>`) added to the `Statement` or `Expression` union.
 2. In `parseStatement()`, add a `checkKeyword('...')` branch **before** the fallthrough to `parseExpressionStatement()`.
 3. Write a `parseSwitchStatement()` (or similar) method following the pattern of `parseIfStatement()` / `parseWhileStatement()`.
 4. The parser returns plain objects `{ type, ...fields, loc }`. Keep `loc: locationFrom(token)` for diagnostics.
@@ -271,7 +271,7 @@ A started hamster is its own cooperatively-scheduled thread, matching the refere
 
 - All `lang/*.js` files use **ES module syntax** (`export`/`import`). The extension host bundles the parser through a static import. The simulator and terrain editor webviews load the same modules via a webpack-bundled `dist/webview/hamster-lang.js` script (built from `src/webview/langBundleEntry.js`), loaded with a nonce-protected `<script src>` tag rather than inlined/stripped copies.
 - Run `npm run watch` while editing `lang/*.js` so extension-host diagnostics and debugger validation stay in sync with the webview's runtime-loaded scripts.
-- AST nodes are **plain objects** with a `type` string field and `loc: { line, column }` for source mapping.
+- AST nodes are **plain objects** with a `type` string field and `loc: { line, column }` for source mapping. `hamster-parser.ts` types each one; checking `node.type` against `ASTNodeType` narrows a `Statement`, `Expression` or `AstNode` to that node.
 - The parser uses a **checkpoint/rollback** pattern (`tryParseFunction`) for speculative parsing. Use the same pattern when adding ambiguous constructs.
 - Token helpers: `matchKeyword(v)`, `matchSymbol(s)`, `matchOperator(op)`, `checkKeyword(v)`, `checkSymbol(s)`, `checkOperator(op)`, `consumeKeyword(v, msg)`, `consumeSymbol(s, msg)`, `consumeOperator(op, msg)`.
 - The runner uses **JavaScript generators** (`function*`) for cooperative multitasking with the UI. Every code path in statement/expression execution must use `yield*` when delegating to sub-generators.

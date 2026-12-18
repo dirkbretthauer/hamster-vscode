@@ -7,7 +7,7 @@
  * Running constructors and static initializers executes user code, so that
  * stays in the runner, which imports this module.
  */
-import { ASTNodeType } from './hamster-parser.js';
+import { ASTNodeType } from './hamster-parser.ts';
 import { BUILTIN_EXCEPTION_SUPERTYPES, javaException } from './hamster-exceptions.ts';
 
 // ── Declarations ────────────────────────────────────────────────────────────

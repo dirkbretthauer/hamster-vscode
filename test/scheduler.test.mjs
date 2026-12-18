@@ -13,7 +13,7 @@ let modulesPromise = null;
 function loadModules() {
     if (!modulesPromise) {
         modulesPromise = (async () => ({
-            parser: await import('../lang/hamster-parser.js'),
+            parser: await import('../lang/hamster-parser.ts'),
             runner: await import('../lang/hamster-runner.js'),
             scheduler: await import('../lang/hamster-scheduler.js'),
         }))();

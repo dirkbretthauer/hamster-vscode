@@ -4,7 +4,7 @@
  * and static initialization on first use. The runner passes its evaluators to
  * `createConstruction`, so this module does not import the runner.
  */
-import { ASTNodeType } from './hamster-parser.js';
+import { ASTNodeType } from './hamster-parser.ts';
 import {
     BUILTIN_EXCEPTION_SUPERTYPES,
     createExceptionValue,

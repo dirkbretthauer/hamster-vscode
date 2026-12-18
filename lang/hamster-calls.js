@@ -5,7 +5,7 @@
  * adapter calls. The runner passes its evaluators to `createCalls`, so this
  * module does not import the runner.
  */
-import { ASTNodeType } from './hamster-parser.js';
+import { ASTNodeType } from './hamster-parser.ts';
 import {
     exceptionMatchesType,
     invokeExceptionMethod,

@@ -4,7 +4,9 @@
  * compound assignment operators, and array creation and index bounds.
  * No user code runs here.
  */
-import { ASTNodeType } from './hamster-parser.js';
+import {
+    ASTNodeType, type CastExpression, type Literal, type SourceLocation, type VariableInitializer,
+} from './hamster-parser.ts';
 import { isJavaChar, javaChar, javaCharAt } from './hamster-char.ts';
 import {
     HamsterLanguageException, createExceptionValue, javaArithmeticException,
@@ -12,21 +14,6 @@ import {
 import {
     isAssignableToType, isKnownReferenceType, runtimeTypeName, simpleTypeName,
 } from './hamster-classes.js';
-
-type SourceLocation = { line: number; column: number };
-
-/** The parts of AST nodes this module reads; the AST gets precise types with the parser (#119). */
-interface CastNode {
-    targetType: string;
-    arrayDimensions?: number;
-}
-
-interface InitializerNode {
-    type: string;
-    literalType?: string;
-    value?: unknown;
-    elements?: InitializerNode[];
-}
 
 /** Types a `char` widens to: its code, not its character. */
 const CHAR_WIDENING_TYPES = new Set(['int', 'long', 'short', 'byte', 'float', 'double']);
@@ -79,8 +66,8 @@ function toJavaInt(value: unknown): number {
     return Math.trunc(Math.min(JAVA_INT_MAX, Math.max(JAVA_INT_MIN, number)));
 }
 
-export function castValue(value: unknown, node: CastNode, state: object): unknown {
-    if ((node.arrayDimensions ?? 0) > 0 || value == null) return value;
+export function castValue(value: unknown, node: CastExpression, state: object): unknown {
+    if (node.arrayDimensions > 0 || value == null) return value;
     if (node.targetType === 'int') return toJavaInt(value);
     if (node.targetType === 'char') return javaChar(toJavaInt(value));
     if (node.targetType === 'boolean') return value;
@@ -112,8 +99,8 @@ export function truthy(value: unknown): boolean {
     return !!value;
 }
 
-export function literalValue(node: InitializerNode): unknown {
-    return node.literalType === 'char' ? javaCharAt(node.value as string, 0) : node.value;
+export function literalValue(node: Literal): unknown {
+    return node.literalType === 'char' ? javaCharAt(node.value, 0) : node.value;
 }
 
 export function defaultValueForType(typeName: string | null | undefined): unknown {
@@ -135,7 +122,7 @@ export function convertForDeclaredType(typeName: string | null | undefined, valu
  * evaluated before `main` runs without executing any program code.
  */
 export function constantInitializerValue(
-    initializer: InitializerNode | null | undefined,
+    initializer: VariableInitializer | null | undefined,
 ): { isConstant: true; value: unknown } | { isConstant: false } {
     if (initializer?.type === ASTNodeType.Literal) {
         return { isConstant: true, value: literalValue(initializer) };
@@ -144,7 +131,7 @@ export function constantInitializerValue(
         return { isConstant: false };
     }
     const values: unknown[] = [];
-    for (const element of initializer.elements!) {
+    for (const element of initializer.elements) {
         const constant = constantInitializerValue(element);
         if (!constant.isConstant) return { isConstant: false };
         values.push(constant.value);

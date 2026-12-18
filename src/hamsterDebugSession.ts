@@ -3,7 +3,7 @@ import {
     collectExecutableLines,
     findExecutableLineAtOrAfter,
     parseProgram,
-} from '../lang/hamster-parser.js';
+} from '../lang/hamster-parser.ts';
 import type { HamsterPanel } from './hamsterPanel';
 import { resolveTerrain } from './terrainResolver';
 import { resolveHamsterClassSources } from './hamsterClassResolver';

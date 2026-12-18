@@ -3,7 +3,7 @@
  * and static fields behind a bare name or a member access, and the dotted
  * name a call or `new` expression refers to. No user code runs here.
  */
-import { ASTNodeType } from './hamster-parser.js';
+import { ASTNodeType, type Expression } from './hamster-parser.ts';
 import { nullPointerException } from './hamster-exceptions.ts';
 import { findInstanceFieldOwner, findStaticFieldOwner } from './hamster-classes.js';
 
@@ -35,7 +35,7 @@ export interface RuntimeObject {
 }
 
 /** The callee of a call or `new`: a name, or an identifier or member access node. */
-type CalleeNode = string | { type: string; name?: string; object?: CalleeNode; property?: string } | null | undefined;
+type CalleeNode = string | Expression | null | undefined;
 
 export function declareVariable(state: ScopeState, name: string, value: unknown): void {
     const scope = state.scopes[state.scopes.length - 1];
@@ -180,8 +180,7 @@ export function resolveCalleeName(calleeNode: CalleeNode): string | null {
         return calleeNode;
     }
     if (calleeNode.type === ASTNodeType.Identifier) {
-        // Identifier nodes always carry a name; the AST gets precise types with the parser (#119).
-        return calleeNode.name!;
+        return calleeNode.name;
     }
     if (calleeNode.type === ASTNodeType.MemberExpression) {
         const objectName = resolveCalleeName(calleeNode.object);

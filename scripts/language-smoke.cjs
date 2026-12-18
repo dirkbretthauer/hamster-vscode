@@ -2,7 +2,7 @@ const assert = require('node:assert/strict');
 
 async function loadLanguageModules() {
     return {
-        parser: await import('../lang/hamster-parser.js'),
+        parser: await import('../lang/hamster-parser.ts'),
         runner: await import('../lang/hamster-runner.js'),
     };
 }

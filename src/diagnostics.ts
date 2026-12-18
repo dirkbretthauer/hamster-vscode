@@ -1,6 +1,6 @@
 import * as vscode from 'vscode';
-import type { HamsterLanguageError } from '../lang/hamster-parser.js';
-import { collectDiagnostics } from '../lang/hamster-semantics.js';
+import type { HamsterLanguageError } from '../lang/hamster-parser.ts';
+import { collectDiagnostics } from '../lang/hamster-semantics.ts';
 
 export class HamsterDiagnostics implements vscode.Disposable {
     private collection: vscode.DiagnosticCollection;
