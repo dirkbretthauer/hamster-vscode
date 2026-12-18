@@ -9,7 +9,7 @@ programs (`.ham` files) with an integrated simulator webview, terrain editor, an
   of their own, loaded by webpack both for the
   extension host (`src/diagnostics.ts` statically imports `hamster-parser.ts`) and for the
   webviews, which load a bundled `dist/webview/hamster-lang.js` (built from
-  `src/webview/langBundleEntry.js`) via `<script src>` instead of inlined copies:
+  `src/webview/langBundleEntry.ts`) via `<script src>` instead of inlined copies:
   - `hamster-lexer.ts` – tokenizes `.ham` source
   - `hamster-parser.ts` – recursive-descent parser producing a plain-object AST (two entry points:
     normal `parseProgram` for imperative Band-1 programs, and `parseCompatibilityProgram` for
@@ -68,16 +68,17 @@ programs (`.ham` files) with an integrated simulator webview, terrain editor, an
     code itself lives in `src/webview/simulator/*.js` (see below), not in this file
   - `diagnostics.ts` – runs the parser on save/change for red-squiggle errors
   - `terrainEditor.ts` – custom editor *lifecycle/host integration* for `.ter` terrain files — its
-    paint/drag/undo editor and canvas rendering live in `src/webview/terrainEditor/*.js`
+    paint/drag/undo editor and canvas rendering live in `src/webview/terrainEditor/*.ts`
   - `hamsterDebugSession.ts` – Debug Adapter Protocol implementation for step debugging
   - `utils.ts` – shared webview helpers (nonce generation, `getWebviewLangScriptUri`/
     `getWebviewSimulatorScriptUri`/`getWebviewTerrainEditorScriptUri` for resolving the bundled
     `dist/webview/*.js` script URIs)
   - `webviewProtocol.ts` – typed/validated host ⇄ webview `postMessage` message shapes and type
     guards; the single boundary contract both webviews and both host classes depend on
-- **`src/webview/`** – Plain JavaScript (ES modules, no build step of their own — same convention
-  as `lang/`), the actual webview runtime implementations, bundled by webpack into
-  `dist/webview/*.js` and loaded via `<script src>` from the HTML each host class emits:
+- **`src/webview/`** – TypeScript ES modules, except the simulator, which is still JavaScript
+  (#119); no build step of their own — same convention as `lang/`. The actual webview runtime
+  implementations, bundled by webpack into `dist/webview/*.js` and loaded via `<script src>` from
+  the HTML each host class emits:
   - `shared/` – terrain rendering/model/hit-test helpers used by *both* webviews (grid+corn+wall
     drawing, hamster sprite fallback drawing, cell hit-testing) — on top of `lang/hamster-terrain.ts`'s
     `.ter` codec (stage 1), which both bundles also depend on
@@ -88,10 +89,10 @@ programs (`.ham` files) with an integrated simulator webview, terrain editor, an
     tinting), `debugger.js` (breakpoints/step/continue/stack/scopes/variables/evaluate), `index.js`
     (DOM bootstrap, toolbar wiring, `window.addEventListener('message', ...)` dispatch, terminal
     input, zoom/speed controls) — bundled as `dist/webview/hamster-simulator.js`
-  - `terrainEditor/` – the terrain editor webview: `engine.js` (terrain edit state), `renderer.js`
-    (untinted canvas rendering), `index.js` (paint/drag/undo bootstrap, stroke coalescing) —
+  - `terrainEditor/` – the terrain editor webview: `engine.ts` (terrain edit state), `renderer.ts`
+    (untinted canvas rendering), `index.ts` (paint/drag/undo bootstrap, stroke coalescing) —
     bundled as `dist/webview/hamster-terrain-editor.js`
-  - `langBundleEntry.js` – re-exports `lang/*.ts` as globals (stage 2); bundled as
+  - `langBundleEntry.ts` – re-exports `lang/*.ts` as globals (stage 2); bundled as
     `dist/webview/hamster-lang.js` and shared by both webviews
 - **`syntaxes/hamster.tmLanguage.json`** – TextMate grammar for syntax highlighting
 - **`spec/`** – Local copies of the reference language spec
@@ -138,8 +139,8 @@ VS-Code-independent regression coverage: `scripts/language-smoke.cjs` (lexer/par
 `node --test` (unit suites under `test/` for terrain parse/serialize round trips, terrain-file
 resolution, host/webview message guards, and executable-line collection). After a change:
 1. `npm test`
-2. `npm run compile` and `npm run typecheck` (CI runs both). `lang/` is strict TypeScript; the
-   webview JavaScript (#119 converts it next) is type-checked non-strict: describe shapes with JSDoc, webview globals in `src/webview/globals.d.ts`, and
+2. `npm run compile` and `npm run typecheck` (CI runs both). `lang/` and the webview TypeScript are
+   strict; the simulator webview JavaScript (#119 converts it next) is type-checked non-strict: describe shapes with JSDoc, webview globals in `src/webview/globals.d.ts`, and
    fields added to `Error` in `lang/global.d.ts`
 3. Press F5 in VS Code to launch the Extension Development Host
 4. Open a `.ham` file and verify syntax highlighting, parser diagnostics (Problems panel), and
@@ -196,7 +197,7 @@ touched code over large unrelated reformatting.
 
 ## VS Code extension best practices
 
-General guidance for `src/` (extension host) and `src/webview/**/*.js` (webview runtime code):
+General guidance for `src/` (extension host) and `src/webview/` (webview runtime code):
 
 - **Dispose everything** – Every listener/subscription/panel must be pushed to
   `context.subscriptions` or the panel's own `disposables` array (already done for `HamsterPanel`)

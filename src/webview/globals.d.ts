@@ -1,5 +1,5 @@
 /**
- * Globals the webview scripts read. `langBundleEntry.js` copies every export of
+ * Globals the webview scripts read. `langBundleEntry.ts` copies every export of
  * the language modules onto `window`, and VS Code provides `acquireVsCodeApi`.
  */
 type Parser = typeof import('../../lang/hamster-parser.ts');

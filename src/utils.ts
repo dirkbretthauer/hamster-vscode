@@ -11,7 +11,7 @@ export function getNonce(): string {
 
 /**
  * URI of the bundled language-tools script (lexer, parser, runner, terrain
- * codec) built from `src/webview/langBundleEntry.js` into
+ * codec) built from `src/webview/langBundleEntry.ts` into
  * `dist/webview/hamster-lang.js`. Loaded by the simulator and terrain editor
  * webviews via a `<script src>` tag so they share one real module bundle
  * instead of each inlining a separately re-read, stripped copy of the source.
@@ -36,7 +36,7 @@ export function getWebviewSimulatorScriptUri(webview: vscode.Webview, extensionU
 
 /**
  * URI of the bundled terrain editor webview script (engine, renderer, and
- * UI bootstrap) built from `src/webview/terrainEditor/index.js` into
+ * UI bootstrap) built from `src/webview/terrainEditor/index.ts` into
  * `dist/webview/hamster-terrain-editor.js`. Loaded by `terrainEditor.ts`'s
  * webview via a `<script src>` tag.
  */

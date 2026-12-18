@@ -6,9 +6,10 @@
  * tints sprites per hamster color, the terrain editor draws them as-is), so
  * that part stays in each webview's own renderer module.
  */
+import type { Hamster, Terrain } from './terrainEngineState.ts';
 
 /** Draws the grid background, wall tiles, and corn piles for a terrain at the given cell size. */
-export function drawTerrainBase(ctx, canvas, terrain, cell) {
+export function drawTerrainBase(ctx: CanvasRenderingContext2D, canvas: HTMLCanvasElement, terrain: Terrain, cell: number) {
     const { width, height, walls, corn } = terrain;
     canvas.width = width * cell;
     canvas.height = height * cell;
@@ -49,14 +50,14 @@ export function drawTerrainBase(ctx, canvas, terrain, cell) {
                 ctx.font = 'bold ' + (cell * 0.28) + 'px sans-serif';
                 ctx.textAlign = 'center';
                 ctx.textBaseline = 'middle';
-                ctx.fillText(cornCount, px + cell / 2, py + cell / 2);
+                ctx.fillText(String(cornCount), px + cell / 2, py + cell / 2);
             }
         }
     }
 }
 
 /** Draws the mouth-content bubble shown over a hamster when its mouth isn't empty. */
-export function drawMouthBubble(ctx, x, y, cell, mouth) {
+export function drawMouthBubble(ctx: CanvasRenderingContext2D, x: number, y: number, cell: number, mouth: number) {
     ctx.fillStyle = '#e74c3c';
     ctx.beginPath();
     ctx.arc(x, y, cell * 0.18, 0, Math.PI * 2);
@@ -65,11 +66,13 @@ export function drawMouthBubble(ctx, x, y, cell, mouth) {
     ctx.font = 'bold ' + (cell * 0.22) + 'px sans-serif';
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    ctx.fillText(mouth, x, y);
+    ctx.fillText(String(mouth), x, y);
 }
 
 /** Fallback hamster drawing (colored circle + direction arrow) used until/unless the sprite image is ready. */
-export function drawHamsterFallback(ctx, h, cell, cssColor, dirArrow) {
+export function drawHamsterFallback(
+    ctx: CanvasRenderingContext2D, h: Hamster, cell: number, cssColor: string, dirArrow: string,
+) {
     const px = h.x * cell + cell / 2;
     const py = h.y * cell + cell / 2;
     const r = cell * 0.36;

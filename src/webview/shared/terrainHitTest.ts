@@ -3,9 +3,15 @@
  * simulator's terrain-edit toolbar and the terrain editor webview — both
  * paint onto a terrain canvas with the same cell math and hover label.
  */
+import type { Terrain } from './terrainEngineState.ts';
+
+export interface Cell {
+    x: number;
+    y: number;
+}
 
 /** Converts a mouse event over `canvas` into a terrain cell, or `null` if outside the terrain. */
-export function eventToCell(evt, canvas, terrain) {
+export function eventToCell(evt: MouseEvent, canvas: HTMLCanvasElement, terrain: Terrain | null | undefined): Cell | null {
     if (!terrain) return null;
     const rect = canvas.getBoundingClientRect();
     const px = (evt.clientX - rect.left) * (canvas.width / rect.width);
@@ -19,7 +25,7 @@ export function eventToCell(evt, canvas, terrain) {
 }
 
 /** Updates the hover-info label with the wall/corn/hamster contents of `cell`. */
-export function updateHoverText(hoverInfoEl, terrain, cell) {
+export function updateHoverText(hoverInfoEl: HTMLElement | null, terrain: Terrain | null | undefined, cell: Cell | null) {
     if (!hoverInfoEl) return;
     if (!cell || !terrain) {
         hoverInfoEl.textContent = 'Row -, Col -';
@@ -36,7 +42,7 @@ export function updateHoverText(hoverInfoEl, terrain, cell) {
 }
 
 /** Reads the non-negative corn amount configured in the edit toolbar's number input. */
-export function readCornAmount(cornInputEl) {
+export function readCornAmount(cornInputEl: HTMLInputElement | null) {
     const value = parseInt(cornInputEl?.value ?? '0', 10);
     return Number.isNaN(value) ? 0 : Math.max(0, value);
 }

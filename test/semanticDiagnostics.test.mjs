@@ -229,7 +229,7 @@ test('the simulator compile command reports diagnostics without rejecting valid 
     globalThis.acquireVsCodeApi = () => ({ postMessage: message => messages.push(message) });
 
     try {
-        await import('../src/webview/langBundleEntry.js');
+        await import('../src/webview/langBundleEntry.ts');
         let runnerSetups = 0;
         const createRunnerState = window.createRunnerState;
         window.createRunnerState = (...args) => {
@@ -261,7 +261,7 @@ test('the simulator compile command reports diagnostics without rejecting valid 
             new URL('../src/webview/simulator/index.js', import.meta.url), 'utf8');
         for (const specifier of [
             './engine.js', './runtime.js', './renderer.js', './debugger.js',
-            '../shared/terrainHitTest.js',
+            '../shared/terrainHitTest.ts',
         ]) {
             simulator = simulator.replace(`'${specifier}'`, JSON.stringify(stubUrl));
         }

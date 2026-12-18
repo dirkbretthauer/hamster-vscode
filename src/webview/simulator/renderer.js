@@ -1,11 +1,11 @@
 /**
  * Canvas renderer for the simulator webview: terrain grid/corn (shared with
- * the terrain editor via `../shared/terrainCanvasRenderer.js`) plus hamster
+ * the terrain editor via `../shared/terrainCanvasRenderer.ts`) plus hamster
  * sprites tinted per hamster color, with a colored-circle fallback until the
  * sprite image has loaded. Also owns the zoom level.
  */
-import { drawTerrainBase, drawMouthBubble, drawHamsterFallback } from '../shared/terrainCanvasRenderer.js';
-import { DIRECTION_ARROWS } from '../shared/terrainEngineState.js';
+import { drawTerrainBase, drawMouthBubble, drawHamsterFallback } from '../shared/terrainCanvasRenderer.ts';
+import { DIRECTION_ARROWS } from '../shared/terrainEngineState.ts';
 
 export const DEFAULT_CELL_SIZE = 32;
 /** Like the reference, zooming out stops at 4 px and zooming in has no limit. */
