@@ -191,7 +191,7 @@ code from `UnsupportedConstruct`; `npm run conformance` reports such programs se
 - Numbers are untyped: `javaArithmetic` treats two int-range integer operands as Java `int` (32-bit
   wrap, truncating division, `ArithmeticException` on `/ 0` and `% 0`) and anything else as `double`.
   The `java.lang` subset (`String`, `Math`, `Integer`, `StringBuilder`, `System.out`/`err`,
-  `Scanner(System.in)`) lives in `src/webview/simulator/javaLang.js`.
+  `Scanner(System.in)`) lives in `src/webview/simulator/javaLang.ts`.
 - Java library support includes `java.util.Random`'s no-argument/seeded constructors and
   `nextInt(bound)`, and the sample-used subset of `ArrayList`/`Vector`, `Stack`, `LinkedList`, `HashSet`,
   and `HashMap` (see `spec/vscode-port-status.md`). Equality-sensitive collection operations run in

@@ -11,6 +11,8 @@ interface Error {
     hamsterStack?: { name: string; line: number | null }[];
     /** The hamster object a failed hamster command belongs to, for `getHamster()`. */
     hamsterRef?: unknown;
+    /** Id of the hamster whose command failed, set by the simulator engine. */
+    hamsterId?: number;
     loc?: { line: number; column: number } | null;
     line?: number;
     column?: number;

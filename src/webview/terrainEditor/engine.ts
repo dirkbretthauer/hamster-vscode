@@ -1,6 +1,6 @@
 /**
  * Terrain + hamster state machine for the terrain editor webview. Mirrors
- * the simulator's engine (`../simulator/engine.js`) but only exposes the
+ * the simulator's engine (`../simulator/engine.ts`) but only exposes the
  * editing operations the `.ter` editor needs (no run/debug state, no
  * built-in Hamster API for program execution).
  */

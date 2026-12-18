@@ -260,7 +260,7 @@ test('the simulator compile command reports diagnostics without rejecting valid 
         let simulator = readFileSync(
             new URL('../src/webview/simulator/index.js', import.meta.url), 'utf8');
         for (const specifier of [
-            './engine.js', './runtime.js', './renderer.js', './debugger.js',
+            './engine.ts', './runtime.js', './renderer.ts', './debugger.js',
             '../shared/terrainHitTest.ts',
         ]) {
             simulator = simulator.replace(`'${specifier}'`, JSON.stringify(stubUrl));

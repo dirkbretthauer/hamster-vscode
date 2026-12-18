@@ -26,7 +26,7 @@ let stackPromise = null;
 function loadSimulatorStack() {
     if (stackPromise) return stackPromise;
     stackPromise = (async () => {
-        // `engine.js` reaches `parseTerrainFile` as a webview global, published by
+        // `engine.ts` reaches `parseTerrainFile` as a webview global, published by
         // `src/webview/langBundleEntry.ts` (`Object.assign(window, …)`). Headlessly
         // there is no bundle, so the same globals are installed by hand.
         const terrainModule = await import('../../lang/hamster-terrain.ts');
@@ -38,7 +38,7 @@ function loadSimulatorStack() {
             runner: await import('../../lang/hamster-runner.ts'),
             scheduler: await import('../../lang/hamster-scheduler.ts'),
             terrain: terrainModule,
-            engine: await import('../../src/webview/simulator/engine.js'),
+            engine: await import('../../src/webview/simulator/engine.ts'),
             runtime: await import('../../src/webview/simulator/runtime.js'),
         };
     })();

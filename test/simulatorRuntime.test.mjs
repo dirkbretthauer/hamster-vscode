@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 async function loadSimulatorRuntime(options = {}) {
-    const { createSimulatorEngine } = await import('../src/webview/simulator/engine.js');
+    const { createSimulatorEngine } = await import('../src/webview/simulator/engine.ts');
     const { createHamsterRuntime } = await import('../src/webview/simulator/runtime.js');
     const { engine, initEngine, getEngineState } = createSimulatorEngine();
     initEngine(5, 5);
@@ -649,7 +649,7 @@ test('Hamster.toString, bare rechtsUm and standard-hamster-last ordering match t
 });
 
 test('Reset restores the territory saved at the run start once, and grain is never put on a wall', async () => {
-    const { createSimulatorEngine } = await import('../src/webview/simulator/engine.js');
+    const { createSimulatorEngine } = await import('../src/webview/simulator/engine.ts');
     const { engine, initEngine, getEngineState } = createSimulatorEngine();
     initEngine(4, 2);
     const terrain = () => getEngineState().terrain;
@@ -677,7 +677,7 @@ test('Reset restores the territory saved at the run start once, and grain is nev
 });
 
 test('hamster colours follow the reference: auto colour is id + 1, clamped to the last colour; log lines are darker except blue', async () => {
-    const { hamsterColorIndex, hamsterLogColor } = await import('../src/webview/simulator/renderer.js');
+    const { hamsterColorIndex, hamsterLogColor } = await import('../src/webview/simulator/renderer.ts');
     assert.equal(hamsterColorIndex({ id: -1, color: -1 }), 0);
     assert.equal(hamsterColorIndex({ id: 0, color: -1 }), 1);
     assert.equal(hamsterColorIndex({ id: 12, color: -1 }), 9);
