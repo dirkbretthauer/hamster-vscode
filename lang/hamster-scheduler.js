@@ -12,7 +12,7 @@
  */
 import {
     createThreadState, createNativeThreadState, executeRunnerStep, RunnerPause,
-} from './hamster-runner.js';
+} from './hamster-runner.ts';
 import {
     ThreadStatus, BLOCKED_YIELD, park, interruptedError, schedulerError,
 } from './hamster-parking.ts';

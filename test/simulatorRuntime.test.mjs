@@ -17,7 +17,7 @@ async function loadSimulatorRuntime(options = {}) {
 async function loadLanguageRunner() {
     return {
         parser: await import('../lang/hamster-parser.ts'),
-        runner: await import('../lang/hamster-runner.js'),
+        runner: await import('../lang/hamster-runner.ts'),
     };
 }
 

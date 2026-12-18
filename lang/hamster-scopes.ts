@@ -5,23 +5,8 @@
  */
 import { ASTNodeType, type Expression } from './hamster-parser.ts';
 import { nullPointerException } from './hamster-exceptions.ts';
-import { findInstanceFieldOwner, findStaticFieldOwner } from './hamster-classes.js';
-
-/**
- * The fields of a runner thread state that name lookup reads. The full state
- * gets its own type when the runner moves to TypeScript.
- */
-export interface ScopeState {
-    scopes: Map<string, unknown>[];
-    frames: { scopeIndex?: number; className?: string | null }[];
-    staticFields: Map<string, Map<string, unknown>>;
-    classes: Map<string, unknown>;
-    functions: unknown;
-    runtime: {
-        resolveIdentifier?(name: string, functions: unknown): unknown;
-        getMember?(receiver: unknown, property: string, functions: unknown): unknown;
-    };
-}
+import { findInstanceFieldOwner, findStaticFieldOwner } from './hamster-classes.ts';
+import type { ThreadState } from './hamster-state.ts';
 
 /** A Java object as the runner stores it: a user instance, a class reference, or a library object. */
 export interface RuntimeObject {
@@ -37,7 +22,7 @@ export interface RuntimeObject {
 /** The callee of a call or `new`: a name, or an identifier or member access node. */
 type CalleeNode = string | Expression | null | undefined;
 
-export function declareVariable(state: ScopeState, name: string, value: unknown): void {
+export function declareVariable(state: ThreadState, name: string, value: unknown): void {
     const scope = state.scopes[state.scopes.length - 1];
     if (scope.has(name)) {
         throw new Error('Variable already declared: ' + name);
@@ -45,7 +30,7 @@ export function declareVariable(state: ScopeState, name: string, value: unknown)
     scope.set(name, value);
 }
 
-export function assignVariable(state: ScopeState, name: string, value: unknown): void {
+export function assignVariable(state: ThreadState, name: string, value: unknown): void {
     for (const i of visibleScopeIndices(state)) {
         const scope = state.scopes[i];
         if (scope.has(name)) {
@@ -56,7 +41,7 @@ export function assignVariable(state: ScopeState, name: string, value: unknown):
     throw new Error('Unknown variable: ' + name);
 }
 
-export function getVariable(state: ScopeState, name: string): unknown {
+export function getVariable(state: ThreadState, name: string): unknown {
     for (const i of visibleScopeIndices(state)) {
         const scope = state.scopes[i];
         if (scope.has(name)) {
@@ -66,7 +51,7 @@ export function getVariable(state: ScopeState, name: string): unknown {
     throw new Error('Unknown variable: ' + name);
 }
 
-export function tryGetVariable(state: ScopeState, name: string): unknown {
+export function tryGetVariable(state: ThreadState, name: string): unknown {
     for (const i of visibleScopeIndices(state)) {
         if (state.scopes[i].has(name)) {
             return state.scopes[i].get(name);
@@ -75,15 +60,15 @@ export function tryGetVariable(state: ScopeState, name: string): unknown {
     return undefined;
 }
 
-export function hasLocalVariable(state: ScopeState, name: string): boolean {
+export function hasLocalVariable(state: ThreadState, name: string): boolean {
     return localScopeIndices(state).some(index => state.scopes[index].has(name));
 }
 
-function localScopeIndices(state: ScopeState): number[] {
+function localScopeIndices(state: ThreadState): number[] {
     return visibleScopeIndices(state).filter(index => index !== 0);
 }
 
-function visibleScopeIndices(state: ScopeState): number[] {
+function visibleScopeIndices(state: ThreadState): number[] {
     const frame = state.frames[state.frames.length - 1];
     const firstLocalScope = frame?.scopeIndex ?? 1;
     const indices: number[] = [];
@@ -96,7 +81,7 @@ function visibleScopeIndices(state: ScopeState): number[] {
     return indices;
 }
 
-export function resolveIdentifierValue(state: ScopeState, name: string): unknown {
+export function resolveIdentifierValue(state: ThreadState, name: string): unknown {
     for (const index of localScopeIndices(state)) {
         if (state.scopes[index].has(name)) {
             return state.scopes[index].get(name);
@@ -128,12 +113,12 @@ export function resolveIdentifierValue(state: ScopeState, name: string): unknown
     throw new Error('Unknown variable: ' + name);
 }
 
-export function currentClassName(state: ScopeState): string | null {
+export function currentClassName(state: ThreadState): string | null {
     return state.frames[state.frames.length - 1]?.className || null;
 }
 
 export function readMemberValue(
-    state: ScopeState,
+    state: ThreadState,
     value: unknown,
     property: string,
     startClass: string | null = null,

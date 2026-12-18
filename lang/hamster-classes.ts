@@ -7,15 +7,40 @@
  * Running constructors and static initializers executes user code, so that
  * stays in the runner, which imports this module.
  */
-import { ASTNodeType } from './hamster-parser.ts';
+import {
+    ASTNodeType, type ClassDeclaration, type ClassLikeDeclaration, type ConstructorDeclaration,
+    type Expression, type FunctionDeclaration, type InstanceofExpression, type Parameter,
+    type SourceLocation, type Statement,
+} from './hamster-parser.ts';
 import { BUILTIN_EXCEPTION_SUPERTYPES, javaException } from './hamster-exceptions.ts';
+import type { RuntimeObject } from './hamster-scopes.ts';
+import type { ClassLiteralValue, ProgramState } from './hamster-state.ts';
+
+/** A frozen singleton per enum constant. */
+export interface EnumConstant {
+    readonly __kind: 'enum';
+    readonly __className: string;
+    readonly name: string;
+    readonly ordinal: number;
+    toString(): string;
+}
+
+/** A method or constructor: what overload choice and argument binding read. */
+type Callable = FunctionDeclaration | ConstructorDeclaration;
+
+/** `this(...)` or `super(...)` as a constructor's first statement. */
+export interface ConstructorChainingCall {
+    kind: 'this' | 'super';
+    arguments: Expression[];
+    loc: SourceLocation;
+}
 
 // ── Declarations ────────────────────────────────────────────────────────────
 
 const NATIVE_HAMSTER_CLASS = 'Hamster';
 
-export function flattenClassDeclarations(declarations) {
-    const result = [];
+export function flattenClassDeclarations(declarations: ClassLikeDeclaration[]): ClassLikeDeclaration[] {
+    const result: ClassLikeDeclaration[] = [];
     for (const declaration of declarations) {
         result.push(declaration);
         result.push(...flattenClassDeclarations(declaration.nestedClasses || []));
@@ -23,7 +48,7 @@ export function flattenClassDeclarations(declarations) {
     return result;
 }
 
-export function selectMainFunction(candidates) {
+export function selectMainFunction(candidates: FunctionDeclaration[]): FunctionDeclaration {
     const runnable = candidates.filter(candidate =>
         candidate.body &&
         candidate.returnType === 'void' &&
@@ -57,18 +82,18 @@ export function selectMainFunction(candidates) {
 
 // ── Method lookup and argument binding ──────────────────────────────────────
 
-function isVarargsCallable(callable) {
+function isVarargsCallable(callable: Callable): boolean {
     const parameters = callable.parameters || [];
     return parameters.length > 0 && parameters[parameters.length - 1].isVarargs === true;
 }
 
-export function acceptsArgumentCount(callable, count) {
+export function acceptsArgumentCount(callable: Callable, count: number): boolean {
     const parameterCount = (callable.parameters || []).length;
     return isVarargsCallable(callable) ? count >= parameterCount - 1 : count === parameterCount;
 }
 
 /** Like Java, an exact-arity candidate wins over one that needs varargs packing. */
-export function selectByArity(candidates, count) {
+export function selectByArity<Candidate extends Callable>(candidates: Candidate[], count: number): Candidate | null {
     return candidates.find(candidate =>
         !isVarargsCallable(candidate) && (candidate.parameters || []).length === count
     ) ?? candidates.find(candidate =>
@@ -80,7 +105,7 @@ export function selectByArity(candidates, count) {
  * Packs trailing arguments into the varargs array. An array (or null) passed
  * directly in the varargs position is used as the array itself, as in Java.
  */
-export function bindArguments(parameters, args) {
+export function bindArguments(parameters: Parameter[], args: unknown[]): unknown[] {
     if (!parameters[parameters.length - 1]?.isVarargs) return args;
     const fixedCount = parameters.length - 1;
     const varargsValue = args[fixedCount];
@@ -89,9 +114,15 @@ export function bindArguments(parameters, args) {
     return passesArrayDirectly ? args : [...args.slice(0, fixedCount), args.slice(fixedCount)];
 }
 
-export function findMethod(state, className, methodName, argumentCount, requireStatic) {
+export function findMethod(
+    state: ProgramState,
+    className: string | null | undefined,
+    methodName: string,
+    argumentCount: number,
+    requireStatic: boolean
+): FunctionDeclaration | null {
     let current = className;
-    const visited = new Set();
+    const visited = new Set<string>();
     while (current && !visited.has(current)) {
         visited.add(current);
         const declaration = state.classes.get(current);
@@ -114,9 +145,13 @@ export function findMethod(state, className, methodName, argumentCount, requireS
 
 // ── Fields ──────────────────────────────────────────────────────────────────
 
-export function findStaticFieldOwner(state, className, fieldName) {
+export function findStaticFieldOwner(
+    state: ProgramState,
+    className: string | null | undefined,
+    fieldName: string
+): string | null {
     let current = className;
-    const visited = new Set();
+    const visited = new Set<string>();
     while (current && !visited.has(current)) {
         visited.add(current);
         if (state.staticFields.get(current)?.has(fieldName)) {
@@ -127,9 +162,13 @@ export function findStaticFieldOwner(state, className, fieldName) {
     return null;
 }
 
-export function findInstanceFieldOwner(state, className, fieldName) {
+export function findInstanceFieldOwner(
+    state: ProgramState,
+    className: string | null | undefined,
+    fieldName: string
+): string | null {
     let current = className;
-    const visited = new Set();
+    const visited = new Set<string>();
     while (current && !visited.has(current)) {
         visited.add(current);
         const declaration = state.classes.get(current);
@@ -147,21 +186,21 @@ export function findInstanceFieldOwner(state, className, fieldName) {
  * `Semaphore`, `ArrayList`, `Thread`, `Hamster` or an exception, so it may have
  * methods no user class declares.
  */
-export function classHasLibraryBase(state, className) {
-    let current = className;
-    const visited = new Set();
+export function classHasLibraryBase(state: ProgramState, className: string): boolean {
+    let current: string | null | undefined = className;
+    const visited = new Set<string>();
     while (current && !visited.has(current)) {
         visited.add(current);
-        const superClass = state.classes.get(current)?.superClass;
+        const superClass: string | null | undefined = state.classes.get(current)?.superClass;
         if (superClass && superClass !== 'Object' && !state.classes.has(superClass)) return true;
         current = superClass;
     }
     return false;
 }
 
-export function classHasNativeHamsterBase(state, className) {
-    let current = className;
-    const visited = new Set();
+export function classHasNativeHamsterBase(state: ProgramState, className: string): boolean {
+    let current: string | null | undefined = className;
+    const visited = new Set<string>();
     while (current && !visited.has(current)) {
         visited.add(current);
         if (current.endsWith('Hamster') && !state.classes.has(current)) {
@@ -174,12 +213,13 @@ export function classHasNativeHamsterBase(state, className) {
 
 // ── Constructors ────────────────────────────────────────────────────────────
 
-export function isHamsterCreation(className, args) {
+export function isHamsterCreation(className: string, args: unknown[]): boolean {
+    const first = args[0] as RuntimeObject | null | undefined;
     return className.endsWith('Hamster') && (args.length >= 4 ||
-        (args.length === 1 && args[0]?.__kind === 'hamster' && args[0].id !== null));
+        (args.length === 1 && first?.__kind === 'hamster' && first.id !== null));
 }
 
-export function getConstructorChainingCall(statement) {
+export function getConstructorChainingCall(statement: Statement | undefined): ConstructorChainingCall | null {
     const call = statement?.type === ASTNodeType.ExpressionStmt ? statement.expression : null;
     if (call?.type !== ASTNodeType.CallExpression) {
         return null;
@@ -195,24 +235,26 @@ export function getConstructorChainingCall(statement) {
 
 // ── Types ───────────────────────────────────────────────────────────────────
 
-export function classLiteralFor(state, name) {
+export function classLiteralFor(state: ProgramState, name: string): ClassLiteralValue {
     let literal = state.classLiterals.get(name);
     if (!literal) {
-        literal = Object.freeze({ __kind: 'classLiteral', name, toString: () => 'class ' + name });
+        literal = Object.freeze({ __kind: 'classLiteral' as const, name, toString: () => 'class ' + name });
         state.classLiterals.set(name, literal);
     }
     return literal;
 }
 
-export function simpleTypeName(typeName) {
+export function simpleTypeName(typeName: string): string {
     return typeName.slice(typeName.lastIndexOf('.') + 1);
 }
 
 /** Type name of a runner/runtime object value, or null for primitives, arrays, and class references. */
-export function runtimeTypeName(value) {
+export function runtimeTypeName(value: unknown): string | null {
     if (typeof value !== 'object' || Array.isArray(value)) return null;
-    if (typeof value.__className === 'string') return value.__className;
-    if (value.__kind === 'hamster') return value.className || 'Hamster';
+    // Callers rule out null, which would fail on the first property read.
+    const object = value as RuntimeObject;
+    if (typeof object.__className === 'string') return object.__className;
+    if (object.__kind === 'hamster') return (object.className as string) || 'Hamster';
     return null;
 }
 
@@ -221,17 +263,17 @@ export function runtimeTypeName(value) {
  * anything else (e.g. `Integer`, library types) pass through unchanged
  * rather than failing on a hierarchy we can't see.
  */
-export function isKnownReferenceType(state, typeName) {
+export function isKnownReferenceType(state: ProgramState, typeName: string): boolean {
     return state.classes.has(typeName) ||
         BUILTIN_EXCEPTION_SUPERTYPES.has(typeName) ||
         typeName === NATIVE_HAMSTER_CLASS;
 }
 
-export function isAssignableToType(state, typeName, targetType) {
+export function isAssignableToType(state: ProgramState, typeName: string, targetType: string): boolean {
     const pending = [typeName];
-    const visited = new Set();
+    const visited = new Set<string>();
     while (pending.length > 0) {
-        const current = pending.pop();
+        const current = pending.pop()!; // the loop runs only while pending is non-empty
         if (current === targetType || targetType === 'Object') return true;
         if (visited.has(current)) continue;
         visited.add(current);
@@ -240,7 +282,7 @@ export function isAssignableToType(state, typeName, targetType) {
     return false;
 }
 
-function directSupertypes(state, typeName) {
+function directSupertypes(state: ProgramState, typeName: string): string[] {
     const declaration = state.classes.get(typeName);
     if (declaration) {
         const interfaces = (declaration.interfaces || []).map(simpleTypeName);
@@ -249,7 +291,7 @@ function directSupertypes(state, typeName) {
             : interfaces;
     }
     if (BUILTIN_EXCEPTION_SUPERTYPES.has(typeName)) {
-        return [BUILTIN_EXCEPTION_SUPERTYPES.get(typeName)];
+        return [BUILTIN_EXCEPTION_SUPERTYPES.get(typeName)!];
     }
     // The runtime creates native objects for any `*Hamster` class name it doesn't know.
     if (typeName !== NATIVE_HAMSTER_CLASS && typeName.endsWith(NATIVE_HAMSTER_CLASS)) {
@@ -258,7 +300,7 @@ function directSupertypes(state, typeName) {
     return [];
 }
 
-export function isInstanceOf(value, node, state) {
+export function isInstanceOf(value: unknown, node: InstanceofExpression, state: ProgramState): boolean {
     if (value == null) return false;
     if (node.arrayDimensions > 0) return Array.isArray(value);
     const targetType = simpleTypeName(node.targetType);
@@ -271,9 +313,10 @@ export function isInstanceOf(value, node, state) {
 // ── Enums ───────────────────────────────────────────────────────────────────
 
 /** Frozen singleton per constant; `toString` makes string concatenation print the name, as in Java. */
-export function createEnumConstants(declaration) {
-    return declaration.enumConstants.map((name, ordinal) => Object.freeze({
-        __kind: 'enum',
+export function createEnumConstants(declaration: ClassDeclaration): EnumConstant[] {
+    // Called only for enums, whose declaration always lists its constants.
+    return declaration.enumConstants!.map((name, ordinal) => Object.freeze({
+        __kind: 'enum' as const,
         __className: declaration.name,
         name,
         ordinal,
@@ -281,32 +324,35 @@ export function createEnumConstants(declaration) {
     }));
 }
 
-export function enumConstantNamed(state, enumName, constantName) {
-    const constant = state.enumConstants.get(enumName).find(candidate => candidate.name === constantName);
+export function enumConstantNamed(state: ProgramState, enumName: string, constantName: string): EnumConstant {
+    // Callers pass the name of a declared enum, whose constants exist from program start.
+    const constant = state.enumConstants.get(enumName)!.find(candidate => candidate.name === constantName);
     if (!constant) {
         throw new Error('No enum constant ' + enumName + '.' + constantName);
     }
     return constant;
 }
 
-export function invokeEnumMethod(constant, methodName, args) {
+export function invokeEnumMethod(constant: EnumConstant, methodName: string, args: unknown[]): unknown {
     switch (methodName) {
         case 'name':
         case 'toString': return constant.name;
         case 'ordinal':
         case 'hashCode': return constant.ordinal;
         case 'equals': return args[0] === constant;
-        case 'compareTo': return constant.ordinal - args[0].ordinal;
+        case 'compareTo': return constant.ordinal - (args[0] as EnumConstant).ordinal;
         default: throw new Error('Unknown method ' + constant.__className + '.' + methodName);
     }
 }
 
-export function invokeEnumStaticMethod(state, enumName, methodName, args) {
+export function invokeEnumStaticMethod(state: ProgramState, enumName: string, methodName: string, args: unknown[]): unknown {
+    // Callers check that enumName is a declared enum.
+    const constants = state.enumConstants.get(enumName)!;
     switch (methodName) {
-        case 'values': return [...state.enumConstants.get(enumName)];
+        case 'values': return [...constants];
         case 'valueOf': {
             const name = String(args[0]);
-            if (!state.enumConstants.get(enumName).some(constant => constant.name === name)) {
+            if (!constants.some(constant => constant.name === name)) {
                 throw javaException('IllegalArgumentException', 'No enum constant ' + enumName + '.' + name);
             }
             return enumConstantNamed(state, enumName, name);

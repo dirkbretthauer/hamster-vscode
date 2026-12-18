@@ -14,10 +14,13 @@ programs (`.ham` files) with an integrated simulator webview, terrain editor, an
   - `hamster-parser.ts` – recursive-descent parser producing a plain-object AST (two entry points:
     normal `parseProgram` for imperative Band-1 programs, and `parseCompatibilityProgram` for
     "flattened" OO programs)
-  - `hamster-runner.js` – generator-based (`function*`) interpreter that walks the AST and yields
+  - `hamster-runner.ts` – generator-based (`function*`) interpreter that walks the AST and yields
     `{ kind: 'instruction', ... }` / `{ kind: 'needsInput', ... }` steps for the UI. It keeps
     program and thread state, the public step API, and statement and expression evaluation
-  - `hamster-calls.js`, `hamster-construction.js`, `hamster-assignment.js` – the interpreter parts
+  - `hamster-state.ts` – types only: `ProgramState`, `ThreadState`, the `RunnerYield` union the
+    generators yield, `RunnerGenerator<T>` for their signatures, and the `Interpreter` the runner
+    hands its factories. The factories import these instead of the runner
+  - `hamster-calls.ts`, `hamster-construction.ts`, `hamster-assignment.ts` – the interpreter parts
     that evaluate code themselves: method calls and the one library dispatch path
     (`dispatchLibraryMethodGen`); `new`, constructors and static initialization; assignment
     targets. Each exports a factory (`createCalls`, …) the runner calls once with its
@@ -34,13 +37,13 @@ programs (`.ham` files) with an integrated simulator webview, terrain editor, an
   - `hamster-concurrency.js` – thread, monitor, `java.util.concurrent` and `Timer` operations the
     runner intercepts before the runtime adapter, because they block by yielding to the scheduler;
     java.util.concurrent calls dispatch through its `CONCURRENT_METHODS` table
-  - `hamster-classes.js` – the class model's lookups: `main` selection, method lookup and overload
+  - `hamster-classes.ts` – the class model's lookups: `main` selection, method lookup and overload
     choice by argument count, field owners, subtype checks, class literals and enum constants.
-    Running constructors and static initializers is in `hamster-construction.js`
-  - `hamster-collections.js` – collection lookups Java decides with user `equals`/`hashCode`
+    Running constructors and static initializers is in `hamster-construction.ts`
+  - `hamster-collections.ts` – collection lookups Java decides with user `equals`/`hashCode`
     (`contains`, `indexOf`, `Set.add`, `Map.get/put/remove`, …) and for-each elements; the runner
     passes its `invokeInstanceMethodGen` in the lookup context to run those methods
-  - `hamster-evaluation.js` – debugger evaluation support: the read-only check, the copy of the
+  - `hamster-evaluation.ts` – debugger evaluation support: the read-only check, the copy of the
     state an evaluation runs against, and its step budget (`evaluateExpression` itself stays in
     the runner)
   - Imports among these `lang/` modules go one way: the runner imports the modules above, and
@@ -117,7 +120,7 @@ Key conventions:
 - The parser uses a checkpoint/rollback pattern (`tryParseFunction`) for speculative parsing of
   ambiguous constructs — follow the same pattern for new ambiguous grammar.
 - Every new AST node type needs an `ASTNodeType` constant and an interface in the parser's
-  `Statement` or `Expression` union *and* a matching `case` in `hamster-runner.js`'s
+  `Statement` or `Expression` union *and* a matching `case` in `hamster-runner.ts`'s
   `executeStatementGen`/`evalExpressionGen`.
 
 ## Build & test
