@@ -2,7 +2,7 @@
  * `java.util.Timer` and `TimerTask` for the cooperative scheduler, on the
  * simulation clock.
  */
-import { createNativeThreadState, invokeObjectMethodGen } from './hamster-runner.js';
+import { createNativeThreadState, invokeObjectMethodGen } from './hamster-runner.ts';
 import { ThreadStatus, park, javaException } from './hamster-parking.ts';
 
 /**

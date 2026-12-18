@@ -3,7 +3,7 @@
  * barriers, exchangers, blocking queues, FutureTasks and thread pools. Each is
  * a record keyed by its runtime object whose waiters park in `parkWaiter`.
  */
-import { createNativeThreadState } from './hamster-runner.js';
+import { createNativeThreadState } from './hamster-runner.ts';
 import {
     ThreadStatus, BLOCKED_YIELD, parkWaiter, wakeWaiter, removeWaiter, throwIfInterrupted,
     interruptedError, javaException,

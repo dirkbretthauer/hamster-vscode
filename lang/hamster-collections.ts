@@ -7,10 +7,37 @@
  * User methods run through the `invokeInstanceMethodGen` the runner passes in
  * the lookup context, so this module does not import the runner.
  */
-import { findMethod, runtimeTypeName } from './hamster-classes.js';
+import { findMethod, runtimeTypeName } from './hamster-classes.ts';
 import { javaException } from './hamster-exceptions.ts';
+import type { SourceLocation } from './hamster-parser.ts';
+import type { RuntimeObject } from './hamster-scopes.ts';
+import type { InvokeInstanceMethodGen, RunnerGenerator, ThreadState } from './hamster-state.ts';
 
 export const COLLECTION_METHOD_NOT_HANDLED = Symbol('collectionMethodNotHandled');
+
+/** A `java.util` collection as the runtime adapter creates it; maps keep `entries`, the others `values`. */
+export interface JavaCollection extends RuntimeObject {
+    __kind: 'collection';
+    className: string;
+    collectionType: string;
+    values: unknown[];
+    entries: MapEntry[];
+}
+
+interface MapEntry {
+    key: unknown;
+    value: unknown;
+}
+
+/** What a lookup needs to run user `equals`/`hashCode` methods. */
+interface LookupContext {
+    state: ThreadState;
+    callDepth: number;
+    loc: SourceLocation | null | undefined;
+    invokeInstanceMethodGen: InvokeInstanceMethodGen;
+}
+
+type CollectionMatch<Item> = { found: true; item: Item } | { found: false; item: undefined };
 
 /**
  * Collection operations that compare elements or keys run here rather than in
@@ -19,23 +46,29 @@ export const COLLECTION_METHOD_NOT_HANDLED = Symbol('collectionMethodNotHandled'
  * runner state, the caller's call depth and location, and the runner's
  * `invokeInstanceMethodGen`, which runs those user methods.
  */
-export function* tryCollectionMethodGen(receiver, methodName, args, context) {
-    if (receiver?.__kind !== 'collection') return COLLECTION_METHOD_NOT_HANDLED;
-    switch (receiver.collectionType) {
+export function* tryCollectionMethodGen(
+    receiver: unknown,
+    methodName: string,
+    args: unknown[],
+    context: LookupContext
+): RunnerGenerator<unknown> {
+    const collection = receiver as JavaCollection | null | undefined;
+    if (collection?.__kind !== 'collection') return COLLECTION_METHOD_NOT_HANDLED;
+    switch (collection.collectionType) {
         case 'stack':
             if (methodName === 'search' && args.length === 1) {
-                return yield* searchStackGen(receiver.values, args[0], context);
+                return yield* searchStackGen(collection.values, args[0], context);
             }
-            return yield* tryListMethodGen(receiver.values, methodName, args, context);
-        case 'set': return yield* trySetMethodGen(receiver.values, methodName, args, context);
-        case 'map': return yield* tryMapMethodGen(receiver.entries, methodName, args, context);
+            return yield* tryListMethodGen(collection.values, methodName, args, context);
+        case 'set': return yield* trySetMethodGen(collection.values, methodName, args, context);
+        case 'map': return yield* tryMapMethodGen(collection.entries, methodName, args, context);
         case 'list':
-        case 'queue': return yield* tryListMethodGen(receiver.values, methodName, args, context);
+        case 'queue': return yield* tryListMethodGen(collection.values, methodName, args, context);
         default: return COLLECTION_METHOD_NOT_HANDLED;
     }
 }
 
-function* searchStackGen(values, wanted, context) {
+function* searchStackGen(values: unknown[], wanted: unknown, context: LookupContext): RunnerGenerator<number> {
     for (let index = values.length - 1; index >= 0; index--) {
         if (yield* javaValuesEqualGen(wanted, values[index], false, context)) {
             return values.length - index;
@@ -44,7 +77,12 @@ function* searchStackGen(values, wanted, context) {
     return -1;
 }
 
-function* trySetMethodGen(values, methodName, args, context) {
+function* trySetMethodGen(
+    values: unknown[],
+    methodName: string,
+    args: unknown[],
+    context: LookupContext
+): RunnerGenerator<unknown> {
     if (args.length !== 1 || !['add', 'contains', 'remove'].includes(methodName)) {
         return COLLECTION_METHOD_NOT_HANDLED;
     }
@@ -56,7 +94,12 @@ function* trySetMethodGen(values, methodName, args, context) {
     return true;
 }
 
-function* tryMapMethodGen(entries, methodName, args, context) {
+function* tryMapMethodGen(
+    entries: MapEntry[],
+    methodName: string,
+    args: unknown[],
+    context: LookupContext
+): RunnerGenerator<unknown> {
     const isKeyLookup = args.length === 1 && ['get', 'containsKey', 'remove'].includes(methodName);
     const isPut = args.length === 2 && methodName === 'put';
     if (!isKeyLookup && !isPut) return COLLECTION_METHOD_NOT_HANDLED;
@@ -64,7 +107,8 @@ function* tryMapMethodGen(entries, methodName, args, context) {
     const match = yield* findCollectionMatchGen(entries, entry => entry.key, args[0], true, context);
     if (methodName === 'containsKey') return match.found;
     if (methodName === 'get') return match.found ? match.item.value : null;
-    if (methodName === 'remove') return removeCollectionItem(entries, match) ? match.item.value : null;
+    // removeCollectionItem only succeeds for a found match.
+    if (methodName === 'remove') return removeCollectionItem(entries, match) ? match.item!.value : null;
     if (!match.found) {
         entries.push({ key: args[0], value: args[1] });
         return null;
@@ -75,7 +119,12 @@ function* tryMapMethodGen(entries, methodName, args, context) {
 }
 
 /** `remove(int)` keeps going to the runtime by index; a non-int argument means `remove(Object)`, as Java's overloads resolve it. */
-function* tryListMethodGen(values, methodName, args, context) {
+function* tryListMethodGen(
+    values: unknown[],
+    methodName: string,
+    args: unknown[],
+    context: LookupContext
+): RunnerGenerator<unknown> {
     const isValueMethod = args.length === 1 && (methodName === 'indexOf' || methodName === 'contains' ||
         (methodName === 'remove' && typeof args[0] !== 'number'));
     if (!isValueMethod) return COLLECTION_METHOD_NOT_HANDLED;
@@ -86,7 +135,13 @@ function* tryListMethodGen(values, methodName, args, context) {
     return match.found ? values.indexOf(match.item) : -1;
 }
 
-function* findCollectionMatchGen(items, keyOf, wanted, isHashBased, context) {
+function* findCollectionMatchGen<Item>(
+    items: Item[],
+    keyOf: (item: Item) => unknown,
+    wanted: unknown,
+    isHashBased: boolean,
+    context: LookupContext
+): RunnerGenerator<CollectionMatch<Item>> {
     for (const item of items) {
         if (yield* javaValuesEqualGen(wanted, keyOf(item), isHashBased, context)) {
             return { found: true, item };
@@ -96,7 +151,7 @@ function* findCollectionMatchGen(items, keyOf, wanted, isHashBased, context) {
 }
 
 /** Re-locates the match by identity: a user `equals` may yield to other threads that change the collection. */
-function removeCollectionItem(items, match) {
+function removeCollectionItem<Item>(items: Item[], match: CollectionMatch<Item>): boolean {
     const index = match.found ? items.indexOf(match.item) : -1;
     if (index < 0) return false;
     items.splice(index, 1);
@@ -109,7 +164,12 @@ function removeCollectionItem(items, match) {
  * hashes agree; without a user `hashCode`, Java uses identity hashes, so
  * distinct instances never match.
  */
-function* javaValuesEqualGen(wanted, existing, isHashBased, { state, callDepth, loc, invokeInstanceMethodGen }) {
+function* javaValuesEqualGen(
+    wanted: unknown,
+    existing: unknown,
+    isHashBased: boolean,
+    { state, callDepth, loc, invokeInstanceMethodGen }: LookupContext
+): RunnerGenerator<boolean> {
     if (Object.is(wanted, existing)) return true;
     if (wanted == null || existing == null || typeof wanted !== 'object') return false;
 
@@ -136,14 +196,15 @@ function* javaValuesEqualGen(wanted, existing, isHashBased, { state, callDepth, 
 
 // ── For-each ────────────────────────────────────────────────────────────────
 
-export function forEachElements(value) {
+export function forEachElements(value: unknown): unknown[] {
     if (value == null) {
         throw javaException('NullPointerException', 'Cannot iterate over null');
     }
     if (Array.isArray(value)) return value;
-    if (value.__kind === 'collection' && value.collectionType !== 'map') {
-        return value.values;
+    const object = value as RuntimeObject;
+    if (object.__kind === 'collection' && object.collectionType !== 'map') {
+        return (object as JavaCollection).values;
     }
-    const typeName = runtimeTypeName(value) ?? value.className ?? typeof value;
+    const typeName = runtimeTypeName(value) ?? object.className ?? typeof value;
     throw new Error(`for-each over ${typeName} is not supported (arrays and collections only)`);
 }

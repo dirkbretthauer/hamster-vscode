@@ -4,7 +4,7 @@
  */
 type Parser = typeof import('../../lang/hamster-parser.ts');
 type Semantics = typeof import('../../lang/hamster-semantics.ts');
-type Runner = typeof import('../../lang/hamster-runner.js');
+type Runner = typeof import('../../lang/hamster-runner.ts');
 type Scheduler = typeof import('../../lang/hamster-scheduler.js');
 type Terrain = typeof import('../../lang/hamster-terrain.ts');
 

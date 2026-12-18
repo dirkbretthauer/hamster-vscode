@@ -5,11 +5,12 @@
  * itself, because that needs the interpreter.
  */
 import { ASTNodeType } from './hamster-parser.ts';
+import type { RunnerGenerator, RunnerYield, ThreadState } from './hamster-state.ts';
 
 const DEBUG_EVALUATION_STEP_LIMIT = 10000;
 
 /** Runs a debugger evaluation to its value, rejecting terminal input, hamster instructions and runaway loops. */
-export function runEvaluationGenerator(generator) {
+export function runEvaluationGenerator<Result>(generator: RunnerGenerator<Result>): Result {
     let yieldedSteps = 0;
     try {
         while (true) {
@@ -20,21 +21,25 @@ export function runEvaluationGenerator(generator) {
             if (result.done) {
                 return result.value;
             }
-            if (result.value?.kind === 'needsInput') {
+            // Not done, so a yield; the cast also serves the non-strict checkJs pass, which cannot narrow by `done`.
+            const step = result.value as RunnerYield;
+            if (step?.kind === 'needsInput') {
                 throw new Error('Debugger evaluation cannot request terminal input');
             }
-            if (result.value?.kind === 'instruction') {
+            if (step?.kind === 'instruction') {
                 throw new Error('Debugger evaluation cannot execute hamster instructions');
             }
         }
     } finally {
         if (typeof generator.return === 'function') {
-            generator.return();
+            // Closes the generator; the value it would return is discarded.
+            generator.return(undefined as Result);
         }
     }
 }
 
-export function stateForEvaluation(state, frameId) {
+/** `frameId` counts frames from 1, outermost first; the innermost frame by default. */
+export function stateForEvaluation(state: ThreadState, frameId?: number | string | null): ThreadState {
     let frameIndex = state.frames.length - 1;
     if (frameId != null) {
         frameIndex = Number(frameId) - 1;
@@ -44,7 +49,7 @@ export function stateForEvaluation(state, frameId) {
     }
     const nextFrame = state.frames[frameIndex + 1];
     const scopeEnd = nextFrame ? nextFrame.scopeIndex : state.scopes.length;
-    const seen = new Map();
+    const seen = new Map<object, unknown>();
     return {
         ...state,
         scopes: state.scopes.slice(0, scopeEnd).map(scope => cloneEvaluationValue(scope, seen)),
@@ -56,12 +61,13 @@ export function stateForEvaluation(state, frameId) {
     };
 }
 
-function cloneEvaluationValue(value, seen) {
+/** A deep copy that keeps prototypes and shared references. */
+function cloneEvaluationValue<Value>(value: Value, seen: Map<object, unknown>): Value {
     if (value == null || typeof value !== 'object') {
         return value;
     }
     if (seen.has(value)) {
-        return seen.get(value);
+        return seen.get(value) as Value;
     }
     if (value instanceof Map) {
         const clone = new Map();
@@ -69,45 +75,48 @@ function cloneEvaluationValue(value, seen) {
         for (const [key, entry] of value) {
             clone.set(key, cloneEvaluationValue(entry, seen));
         }
-        return clone;
+        return clone as Value;
     }
     if (Array.isArray(value)) {
-        const clone = [];
+        const clone: unknown[] = [];
         seen.set(value, clone);
         for (const entry of value) {
             clone.push(cloneEvaluationValue(entry, seen));
         }
-        return clone;
+        return clone as Value;
     }
-    const clone = Object.create(Object.getPrototypeOf(value));
+    const source = value as Record<string, unknown>;
+    const clone: Record<string, unknown> = Object.create(Object.getPrototypeOf(value));
     seen.set(value, clone);
-    for (const key of Object.keys(value)) {
-        clone[key] = cloneEvaluationValue(value[key], seen);
+    for (const key of Object.keys(source)) {
+        clone[key] = cloneEvaluationValue(source[key], seen);
     }
-    return clone;
+    return clone as Value;
 }
 
-export function validateDebuggerExpression(node) {
+/** Walks any node or node field; values that are not nodes pass. */
+export function validateDebuggerExpression(node: unknown): void {
     if (!node || typeof node !== 'object') return;
-    if (node.type === ASTNodeType.PrefixExpression ||
-        node.type === ASTNodeType.PostfixExpression ||
-        node.type === ASTNodeType.NewExpression) {
+    const type = (node as { type?: unknown }).type;
+    if (type === ASTNodeType.PrefixExpression ||
+        type === ASTNodeType.PostfixExpression ||
+        type === ASTNodeType.NewExpression) {
         throw new Error('Debugger evaluation only supports read-only expressions');
     }
     for (const value of Object.values(node)) {
         if (Array.isArray(value)) {
             value.forEach(validateDebuggerExpression);
-        } else if (value && typeof value === 'object' && value.type) {
+        } else if (value && typeof value === 'object' && (value as { type?: unknown }).type) {
             validateDebuggerExpression(value);
         }
     }
 }
 
-export function isDebuggerEvaluation(state) {
+export function isDebuggerEvaluation(state: ThreadState): state is ThreadState & { evaluationStepsRemaining: number } {
     return state.evaluationStepsRemaining != null;
 }
 
-export function consumeEvaluationStep(state) {
+export function consumeEvaluationStep(state: ThreadState): void {
     if (!isDebuggerEvaluation(state)) return;
     state.evaluationStepsRemaining -= 1;
     if (state.evaluationStepsRemaining < 0) {

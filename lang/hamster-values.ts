@@ -13,7 +13,8 @@ import {
 } from './hamster-exceptions.ts';
 import {
     isAssignableToType, isKnownReferenceType, runtimeTypeName, simpleTypeName,
-} from './hamster-classes.js';
+} from './hamster-classes.ts';
+import type { ProgramState } from './hamster-state.ts';
 
 /** Types a `char` widens to: its code, not its character. */
 const CHAR_WIDENING_TYPES = new Set(['int', 'long', 'short', 'byte', 'float', 'double']);
@@ -66,7 +67,7 @@ function toJavaInt(value: unknown): number {
     return Math.trunc(Math.min(JAVA_INT_MAX, Math.max(JAVA_INT_MIN, number)));
 }
 
-export function castValue(value: unknown, node: CastExpression, state: object): unknown {
+export function castValue(value: unknown, node: CastExpression, state: ProgramState): unknown {
     if (node.arrayDimensions > 0 || value == null) return value;
     if (node.targetType === 'int') return toJavaInt(value);
     if (node.targetType === 'char') return javaChar(toJavaInt(value));

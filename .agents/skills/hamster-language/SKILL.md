@@ -12,18 +12,19 @@ The language pipeline lives in `lang/` as JavaScript and TypeScript ES modules w
 ```
 lang/hamster-lexer.ts   → tokenizes .ham source into a flat token array
 lang/hamster-parser.ts  → recursive-descent parser producing an AST
-lang/hamster-runner.js  → generator-based interpreter: program/thread state, step API, statements, expressions
-lang/hamster-calls.js → method calls and dispatchLibraryMethodGen (factory: createCalls)
-lang/hamster-construction.js → new, constructors, static initialization (factory: createConstruction)
-lang/hamster-assignment.js → assignment targets for =, compound assignment, ++/-- (factory: createAssignment)
+lang/hamster-runner.ts  → generator-based interpreter: program/thread state, step API, statements, expressions
+lang/hamster-state.ts → types only: ProgramState, ThreadState, RunnerYield, RunnerGenerator<T>, Interpreter
+lang/hamster-calls.ts → method calls and dispatchLibraryMethodGen (factory: createCalls)
+lang/hamster-construction.ts → new, constructors, static initialization (factory: createConstruction)
+lang/hamster-assignment.ts → assignment targets for =, compound assignment, ++/-- (factory: createAssignment)
 lang/hamster-values.ts → Java value semantics: int arithmetic, casts, equality, defaults, arrays
 lang/hamster-scopes.ts → variable, field and callee-name lookup
 lang/hamster-signals.ts → RunnerPause, return/break/continue signals, uncaught-error stack
 lang/hamster-exceptions.ts → Java exception model the runner imports (values, hierarchy, catch matching)
 lang/hamster-concurrency.js → thread, monitor, java.util.concurrent and Timer operations the runner intercepts
-lang/hamster-classes.js → class model lookups (methods, overloads, fields, subtypes, enums); no user code runs here
-lang/hamster-collections.js → equals/hashCode-based collection lookups and for-each elements
-lang/hamster-evaluation.js → debugger evaluation: read-only check, state copy, step budget
+lang/hamster-classes.ts → class model lookups (methods, overloads, fields, subtypes, enums); no user code runs here
+lang/hamster-collections.ts → equals/hashCode-based collection lookups and for-each elements
+lang/hamster-evaluation.ts → debugger evaluation: read-only check, state copy, step budget
 lang/hamster-scheduler.js → cooperative scheduler: threads, life cycle, clock, deadlocks, step()
 lang/hamster-locks.js → monitors, ReentrantLock, Condition, Semaphore (scheduler module)
 lang/hamster-coordinators.js → latches, barriers, exchangers, queues, FutureTasks, pools (scheduler module)
@@ -124,20 +125,20 @@ The parser currently only supports `=`. To add compound assignment:
 3. Store the operator in the `Assignment` AST node so the runner can apply the correct semantics.
 4. Update `isAssignmentAhead()` to also look for `+=` and `-=` tokens.
 
-### 3. Runner (`lang/hamster-runner.js`)
+### 3. Runner (`lang/hamster-runner.ts`)
 
 **When to change:** Any new AST node type needs an execution handler.
 
 - **Statements** – Add a `case ASTNodeType.XxxStatement:` in `executeStatementGen()`. Follow the generator pattern: use `yield*` to delegate to sub-expressions and `yield` to emit hamster instructions.
 - **Expressions** – Add a `case ASTNodeType.XxxExpression:` in `evalExpressionGen()`.
-- **Calls, construction and assignment** live in `hamster-calls.js`, `hamster-construction.js` and
-  `hamster-assignment.js`. They need the interpreter but must not import the runner, so each
+- **Calls, construction and assignment** live in `hamster-calls.ts`, `hamster-construction.ts` and
+  `hamster-assignment.ts`. They need the interpreter but must not import the runner, so each
   exports a factory that the runner calls once at load time with `evalExpressionGen` and
   `executeStatementGen` (and `initializeClassGen`); a new generator that evaluates code goes into
   one of them the same way. Leaf helpers go in `hamster-values.ts` or `hamster-scopes.ts`.
 - **Library methods** – `receiver.m()` and `super.m()` look for a user method first, then both call `dispatchLibraryMethodGen()`, which tries threads, java.util.concurrent, timers, collections, enums, exceptions and `getClass()` before the runtime adapter. Bare calls such as `availablePermits()` in an instance method of a class that extends an undeclared type (`Semaphore`, `ArrayList`, `Thread`, `Hamster`, an exception) reach it too, unless the name is a known built-in like `schreib` or a top-level function of the program. Add library handling there, not in one caller, so the paths cannot drift apart again. Runtime adapter calls go through `callRuntimeWithInputGen()`, which handles terminal input pauses.
 - **Global variables** – `createRunnerState()` iterates `ast.globals[]` and pre-populates the root scope. Currently only literal initializers are evaluated eagerly; complex initializers would need generator-based evaluation.
-- **`for` loops already work** – `parseForStatement()` always desugars into `BlockStatement`/`WhileStatement` nodes (the update goes in `WhileStatement.update`), so the runner's `case ASTNodeType.ForStatement:` handler (which throws) is unreachable dead code, not an active gap.
+- **`for` loops already work** – `parseForStatement()` always desugars into `BlockStatement`/`WhileStatement` nodes (the update goes in `WhileStatement.update`), so the runner has no `ForStatement` case and `ASTNodeType.ForStatement` names no node type.
 - **Compound assignment** – Modify the `case ASTNodeType.Assignment:` handler to read the current value, apply the operator, then assign.
 - **String concatenation** – The `+` operator in `evalBinaryExpressionGen` performs numeric addition unless either operand is a string, in which case it concatenates their string representations.
 
@@ -194,7 +195,7 @@ code from `UnsupportedConstruct`; `npm run conformance` reports such programs se
 - Java library support includes `java.util.Random`'s no-argument/seeded constructors and
   `nextInt(bound)`, and the sample-used subset of `ArrayList`/`Vector`, `Stack`, `LinkedList`, `HashSet`,
   and `HashMap` (see `spec/vscode-port-status.md`). Equality-sensitive collection operations run in
-  `lang/hamster-collections.js` (`tryCollectionMethodGen`), called by the runner with its
+  `lang/hamster-collections.ts` (`tryCollectionMethodGen`), called by the runner with its
   `invokeInstanceMethodGen` in the context, so they can call user `equals`/`hashCode`; runtime failures
   carry `hamsterExceptionType` so they are catchable. `Stack` supports `push`/`pop`/`peek`,
   `empty`/`isEmpty`, `size`, equals-based top-relative `search`, inherited list operations,
@@ -274,7 +275,7 @@ A started hamster is its own cooperatively-scheduled thread, matching the refere
 - AST nodes are **plain objects** with a `type` string field and `loc: { line, column }` for source mapping. `hamster-parser.ts` types each one; checking `node.type` against `ASTNodeType` narrows a `Statement`, `Expression` or `AstNode` to that node.
 - The parser uses a **checkpoint/rollback** pattern (`tryParseFunction`) for speculative parsing. Use the same pattern when adding ambiguous constructs.
 - Token helpers: `matchKeyword(v)`, `matchSymbol(s)`, `matchOperator(op)`, `checkKeyword(v)`, `checkSymbol(s)`, `checkOperator(op)`, `consumeKeyword(v, msg)`, `consumeSymbol(s, msg)`, `consumeOperator(op, msg)`.
-- The runner uses **JavaScript generators** (`function*`) for cooperative multitasking with the UI. Every code path in statement/expression execution must use `yield*` when delegating to sub-generators.
+- The runner uses **JavaScript generators** (`function*`) for cooperative multitasking with the UI. Every code path in statement/expression execution must use `yield*` when delegating to sub-generators. Type a new generator as `RunnerGenerator<T>` (`hamster-state.ts`), and add a new yield kind to its `RunnerYield` union.
 
 ## Testing
 

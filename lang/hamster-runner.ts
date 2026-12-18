@@ -1,4 +1,9 @@
-import { ASTNodeType } from './hamster-parser.ts';
+import {
+    ASTNodeType, type BinaryExpression, type CatchClause, type ClassDeclaration, type ClassLikeDeclaration,
+    type Expression,
+    type FunctionDeclaration, type IndexExpression, type MemberExpression, type Program,
+    type Statement, type TryStatement, type VariableInitializer,
+} from './hamster-parser.ts';
 import { isJavaChar } from './hamster-char.ts';
 import { HamsterLanguageException, exceptionMatchesType, javaException } from './hamster-exceptions.ts';
 import {
@@ -10,20 +15,22 @@ import {
     flattenClassDeclarations,
     isInstanceOf,
     selectMainFunction,
-} from './hamster-classes.js';
-import { forEachElements } from './hamster-collections.js';
+    type EnumConstant,
+} from './hamster-classes.ts';
+import { forEachElements } from './hamster-collections.ts';
 import {
     consumeEvaluationStep,
     runEvaluationGenerator,
     stateForEvaluation,
     validateDebuggerExpression,
-} from './hamster-evaluation.js';
+} from './hamster-evaluation.ts';
 import {
     currentClassName,
     declareVariable,
     getVariable,
     readMemberValue,
     resolveIdentifierValue,
+    type RuntimeObject,
 } from './hamster-scopes.ts';
 import {
     applyAssignmentOperator,
@@ -45,10 +52,30 @@ import {
     RunnerPause,
     isControlSignal,
     recordErrorStack,
+    type ControlSignal,
 } from './hamster-signals.ts';
-import { createConstruction } from './hamster-construction.js';
-import { createCalls } from './hamster-calls.js';
-import { createAssignment } from './hamster-assignment.js';
+import { createConstruction } from './hamster-construction.ts';
+import { createCalls } from './hamster-calls.ts';
+import { createAssignment } from './hamster-assignment.ts';
+import type {
+    ClassInitialization, ClassInitializer, ProgramState, RunnerGenerator, RunnerYield, RuntimeAdapter,
+    SteppedYield, ThreadState,
+} from './hamster-state.ts';
+
+export type * from './hamster-state.ts';
+
+export interface RunnerOptions {
+    /** Defaults to the `createScheduler` global the webview bundle installs. */
+    createScheduler?: (programState: ProgramState, options?: unknown) => { registerMain(state: ThreadState): unknown };
+    schedulerOptions?: unknown;
+}
+
+export interface StepOptions {
+    granularity?: 'instruction' | 'statement';
+}
+
+/** How a generator ended: with a value, or by throwing. */
+type Outcome<T> = { threw: false; value: T; error?: undefined } | { threw: true; error: unknown; value?: undefined };
 
 export { HamsterLanguageException, RunnerPause };
 
@@ -68,14 +95,14 @@ const { resolveAssignmentTargetGen } = createAssignment({ evalExpressionGen, ini
  */
 const LOOP_PROGRESS_LIMIT = 100000;
 
-function consumeLoopProgress(state) {
+function consumeLoopProgress(state: ThreadState): void {
     state.loopProgress = (state.loopProgress || 0) + 1;
     if (state.loopProgress > LOOP_PROGRESS_LIMIT) {
         throw new Error('Loop iteration limit exceeded');
     }
 }
 
-function markThreadProgress(state) {
+function markThreadProgress(state: ThreadState): void {
     state.loopProgress = 0;
 }
 
@@ -83,20 +110,24 @@ function markThreadProgress(state) {
 // Public API – createRunnerState / executeRunnerStep
 // ═══════════════════════════════════════════════════════════════════════════
 
-export function createProgramState(ast, runtime, classModules = []) {
-    const functions = new Map();
+export function createProgramState(
+    ast: Program,
+    runtime: RuntimeAdapter,
+    classModules: Program[] = []
+): { programState: ProgramState; main: FunctionDeclaration } {
+    const functions = new Map<string, FunctionDeclaration[]>();
     for (const fn of ast.functions || []) {
         if (!functions.has(fn.name)) {
             functions.set(fn.name, []);
         }
-        functions.get(fn.name).push(fn);
+        functions.get(fn.name)!.push(fn); // created just above
     }
-    const classes = new Map();
-    const staticFields = new Map();
-    const staticInitializers = [];
-    const staticInitializersByClass = new Map();
-    const classInitialization = new Map();
-    const enumConstants = new Map();
+    const classes = new Map<string, ClassLikeDeclaration>();
+    const staticFields = new Map<string, Map<string, unknown>>();
+    const staticInitializers: ClassInitializer[] = [];
+    const staticInitializersByClass = new Map<string, ClassInitializer[]>();
+    const classInitialization = new Map<string, ClassInitialization>();
+    const enumConstants = new Map<string, EnumConstant[]>();
     const declarations = [
         ...(ast.classes || []),
         ...classModules.flatMap(moduleAst => moduleAst.classes || []),
@@ -107,8 +138,8 @@ export function createProgramState(ast, runtime, classModules = []) {
         }
         classes.set(declaration.name, declaration);
         classInitialization.set(declaration.name, { status: 'uninitialized', error: null });
-        const classFields = new Map();
-        const classStaticInitializers = [];
+        const classFields = new Map<string, unknown>();
+        const classStaticInitializers: ClassInitializer[] = [];
         for (const field of declaration.fields || []) {
             if ((field.modifiers || []).includes('static')) {
                 classFields.set(field.name, defaultValueForType(field.varType));
@@ -116,7 +147,8 @@ export function createProgramState(ast, runtime, classModules = []) {
                     classStaticInitializers.push({
                         className: declaration.name,
                         kind: 'field',
-                        order: field.order,
+                        // The parser numbers every field of a class body.
+                        order: field.order!,
                         field,
                     });
                 }
@@ -124,7 +156,8 @@ export function createProgramState(ast, runtime, classModules = []) {
         }
         if (declaration.isEnum) {
             // Enum constants are fixed singletons, created eagerly as their static fields.
-            const constants = createEnumConstants(declaration);
+            // Only class declarations are enums.
+            const constants = createEnumConstants(declaration as ClassDeclaration);
             enumConstants.set(declaration.name, constants);
             constants.forEach(constant => classFields.set(constant.name, constant));
         }
@@ -148,7 +181,7 @@ export function createProgramState(ast, runtime, classModules = []) {
         throw new Error('Runner runtime must provide callBuiltin(name, args, functions)');
     }
 
-    const programState = {
+    const programState: ProgramState = {
         ast,
         functions,
         classes,
@@ -186,7 +219,7 @@ export function createProgramState(ast, runtime, classModules = []) {
 }
 
 /** Fields every thread reads from the one shared program state. */
-const SHARED_STATE_FIELDS = [
+const SHARED_STATE_FIELDS: (keyof ProgramState)[] = [
     'ast', 'functions', 'classes', 'staticFields', 'staticInitializers',
     'staticInitializersByClass', 'classInitialization', 'runtime',
     'classLiterals', 'enumConstants', 'globalScope', 'monitors', 'scheduler', 'invokeObjectMethodGen',
@@ -201,8 +234,9 @@ const SHARED_STATE_FIELDS = [
  * `scopes[0]` is the *same* Map as `programState.globalScope` — copying it
  * would silently fork the globals.
  */
-function makeThreadState(programState) {
-    const state = {};
+function makeThreadState(programState: ProgramState): ThreadState {
+    // The shared fields are defined as getters just below; the thread's own fields follow.
+    const state = {} as ThreadState;
     for (const field of SHARED_STATE_FIELDS) {
         Object.defineProperty(state, field, {
             get: () => programState[field],
@@ -225,17 +259,26 @@ function makeThreadState(programState) {
  * Create the thread state for a started hamster. `runMethod` may be null, in
  * which case the thread finishes immediately without error.
  */
-export function createThreadState(programState, runMethod, receiver) {
+export function createThreadState(
+    programState: ProgramState,
+    runMethod: FunctionDeclaration | null,
+    receiver: unknown
+): ThreadState {
     const state = makeThreadState(programState);
     state.generator = threadBodyGenerator(state, runMethod, receiver);
     return state;
 }
 
-function* threadBodyGenerator(state, runMethod, receiver) {
+function* threadBodyGenerator(
+    state: ThreadState,
+    runMethod: FunctionDeclaration | null,
+    receiver: unknown
+): RunnerGenerator<void> {
     try {
         if (runMethod) {
             yield* invokeUserFunctionGen(
-                runMethod, [], state, 1, receiver, runMethod.owner || receiver?.__className || null
+                runMethod, [], state, 1, receiver,
+                runMethod.owner || (receiver as RuntimeObject | null | undefined)?.__className || null
             );
         }
     } finally {
@@ -248,7 +291,10 @@ function* threadBodyGenerator(state, runMethod, receiver) {
  * `run()` method — the scheduler uses it for `java.util.Timer` workers.
  * `makeBody(state)` receives the new thread's own state.
  */
-export function createNativeThreadState(programState, makeBody) {
+export function createNativeThreadState(
+    programState: ProgramState,
+    makeBody: (state: ThreadState) => RunnerGenerator<unknown>
+): ThreadState {
     const state = makeThreadState(programState);
     state.generator = (function* nativeThreadBody() {
         try {
@@ -261,10 +307,16 @@ export function createNativeThreadState(programState, makeBody) {
 }
 
 /** Call `receiver.methodName(...args)` on behalf of host code such as a timer worker. */
-export function* invokeObjectMethodGen(receiver, methodName, args, state) {
-    const className = receiver?.__className;
+export function* invokeObjectMethodGen(
+    receiver: unknown,
+    methodName: string,
+    args: unknown[],
+    state: ThreadState
+): RunnerGenerator<unknown> {
+    const object = receiver as RuntimeObject | null | undefined;
+    const className = object?.__className;
     if (!className || !findMethod(state, className, methodName, args.length, false)) {
-        throw new Error((className || receiver?.className || 'object') + ' does not implement ' +
+        throw new Error((className || object?.className || 'object') + ' does not implement ' +
             methodName + '()');
     }
     return yield* invokeInstanceMethodGen(receiver, methodName, args, state, 0, className, null);
@@ -278,12 +330,19 @@ export function* invokeObjectMethodGen(receiver, methodName, args, state) {
  * test) so the runner never has to import the scheduler, keeping the module
  * dependency one-directional.
  */
-export function createRunnerState(ast, runtime, classModules = [], options = {}) {
+export function createRunnerState(
+    ast: Program,
+    runtime: RuntimeAdapter,
+    classModules: Program[] = [],
+    options: RunnerOptions = {}
+): ThreadState {
     const { programState, main } = createProgramState(ast, runtime, classModules);
     const state = makeThreadState(programState);
     state.generator = programGenerator(state, main);
     const factory = options.createScheduler ||
-        (typeof globalThis !== 'undefined' ? globalThis.createScheduler : null);
+        (typeof globalThis !== 'undefined'
+            ? (globalThis as { createScheduler?: RunnerOptions['createScheduler'] }).createScheduler
+            : null);
     if (typeof factory === 'function') {
         factory(programState, options.schedulerOptions).registerMain(state);
     }
@@ -306,7 +365,7 @@ export function createRunnerState(ast, runtime, classModules = [], options = {})
  * Returns `true` if the program has more work, `false` when finished.
  * Throws `RunnerPause` when the program needs terminal input.
  */
-export function executeRunnerStep(state, opts) {
+export function executeRunnerStep(state: ThreadState, opts?: StepOptions): boolean {
     if (state.finished || !state.generator) return false;
     const granularity = (opts && opts.granularity) || 'instruction';
 
@@ -317,7 +376,8 @@ export function executeRunnerStep(state, opts) {
             return false;
         }
 
-        const yielded = result.value;
+        // Not done, so a yield; the cast serves the non-strict checkJs pass, which cannot narrow by `done`.
+        const yielded = result.value as RunnerYield;
         if (yielded && yielded.kind === 'needsInput') {
             markThreadProgress(state);
             throw new RunnerPause(yielded.message || 'Waiting for input');
@@ -340,23 +400,25 @@ export function executeRunnerStep(state, opts) {
             markThreadProgress(state);
         }
 
-        state.lastInstruction = yielded || null;
+        // needsInput and blocked returned above; non-strict checkJs cannot see that narrowing.
+        state.lastInstruction = (yielded as SteppedYield) || null;
         return true;
     }
 }
 
-export function evaluateExpression(node, state, frameId) {
+export function evaluateExpression(node: Expression, state: ThreadState, frameId?: number | string | null): unknown {
     validateDebuggerExpression(node);
     const evaluationState = stateForEvaluation(state, frameId);
     return runEvaluationGenerator(evalExpressionGen(node, evaluationState, 0));
 }
 
-function* programGenerator(state, mainFn) {
+function* programGenerator(state: ThreadState, mainFn: FunctionDeclaration): RunnerGenerator<void> {
     const isInstanceMain = mainFn.owner && !(mainFn.modifiers || []).includes('static');
     if (isInstanceMain) {
         try {
+            // isInstanceMain checked that the method has an owner class.
             const receiver = yield* instantiateClassGen(
-                mainFn.owner, [], state, 0, mainFn.loc || null
+                mainFn.owner!, [], state, 0, mainFn.loc || null
             );
             yield* invokeUserFunctionGen(mainFn, [], state, 1, receiver, mainFn.owner);
         } finally {
@@ -383,9 +445,9 @@ function* programGenerator(state, mainFn) {
 }
 
 /** The uncaught-error text the simulator log shows: the exception, then one `at` line per frame. */
-export function formatUncaughtError(error) {
+export function formatUncaughtError(error: unknown): string {
     const text = error instanceof Error ? error.message : String(error);
-    const frames = error?.hamsterStack || [];
+    const frames = (error as Error | null | undefined)?.hamsterStack || [];
     return [text, ...frames.map(frame =>
         '    at ' + frame.name + (frame.line ? ' (line ' + frame.line + ')' : ''))].join('\n');
 }
@@ -393,7 +455,11 @@ export function formatUncaughtError(error) {
 // ---------------------------------------------------------------------------
 // Statement generator – returns undefined or ReturnSignal
 // ---------------------------------------------------------------------------
-function* executeStatementGen(node, state, callDepth) {
+function* executeStatementGen(
+    node: Statement | null | undefined,
+    state: ThreadState,
+    callDepth: number
+): RunnerGenerator<ControlSignal | undefined> {
     if (!node) return undefined;
     consumeEvaluationStep(state);
     if (node.type !== ASTNodeType.Block && node.loc) {
@@ -458,7 +524,7 @@ function* executeStatementGen(node, state, callDepth) {
             const elements = forEachElements(yield* evalExpressionGen(node.iterable, state, callDepth));
             for (let i = 0; i < elements.length; i++) {
                 state.scopes.push(new Map([[node.name, elements[i]]]));
-                let result;
+                let result: ControlSignal | undefined;
                 try {
                     result = yield* executeStatementGen(node.body, state, callDepth);
                 } finally {
@@ -469,9 +535,6 @@ function* executeStatementGen(node, state, callDepth) {
             }
             return undefined;
         }
-
-        case ASTNodeType.ForStatement:
-            throw new Error('For statements are not supported at runtime');
 
         case ASTNodeType.SwitchStatement: {
             const discriminant = yield* evalExpressionGen(node.discriminant, state, callDepth);
@@ -484,9 +547,9 @@ function* executeStatementGen(node, state, callDepth) {
                     continue;
                 }
                 // Java writes enum case labels unqualified (`case NORD:`), resolved against the switched enum.
-                const caseValue = discriminant?.__kind === 'enum' &&
+                const caseValue = (discriminant as RuntimeObject | null | undefined)?.__kind === 'enum' &&
                     switchCase.test.type === ASTNodeType.Identifier
-                    ? enumConstantNamed(state, discriminant.__className, switchCase.test.name)
+                    ? enumConstantNamed(state, (discriminant as EnumConstant).__className, switchCase.test.name)
                     : yield* evalExpressionGen(switchCase.test, state, callDepth);
                 if (javaEquals(discriminant, caseValue)) {
                     startIndex = i;
@@ -581,7 +644,7 @@ function* executeStatementGen(node, state, callDepth) {
         }
 
         default:
-            throw new Error('Unsupported statement type: ' + node.type);
+            throw new Error('Unsupported statement type: ' + (node as Statement).type);
     }
 }
 
@@ -591,11 +654,16 @@ function* executeStatementGen(node, state, callDepth) {
  * (e.g. when the debugger cleans up an evaluation) would otherwise run the
  * program's own finally blocks.
  */
-function* executeTryStatementGen(node, state, callDepth) {
+function* executeTryStatementGen(
+    node: TryStatement,
+    state: ThreadState,
+    callDepth: number
+): RunnerGenerator<ControlSignal | undefined> {
     let outcome = yield* captureOutcomeGen(executeStatementGen(node.block, state, callDepth));
     if (outcome.threw && outcome.error instanceof HamsterLanguageException) {
         const handler = node.handlers.find(candidate =>
-            exceptionMatchesType(outcome.error.value, candidate.paramType, state)
+            // Checked just above; the callback cannot see that narrowing of a reassigned variable.
+            exceptionMatchesType((outcome.error as HamsterLanguageException).value, candidate.paramType, state)
         );
         if (handler) {
             outcome = yield* captureOutcomeGen(
@@ -615,15 +683,20 @@ function* executeTryStatementGen(node, state, callDepth) {
     return outcome.value;
 }
 
-function* captureOutcomeGen(generator) {
+function* captureOutcomeGen<T>(generator: RunnerGenerator<T>): RunnerGenerator<Outcome<T>> {
     try {
-        return { threw: false, value: yield* generator };
+        return { threw: false as const, value: yield* generator };
     } catch (error) {
-        return { threw: true, error };
+        return { threw: true as const, error };
     }
 }
 
-function* executeCatchClauseGen(handler, exceptionValue, state, callDepth) {
+function* executeCatchClauseGen(
+    handler: CatchClause,
+    exceptionValue: unknown,
+    state: ThreadState,
+    callDepth: number
+): RunnerGenerator<ControlSignal | undefined> {
     state.scopes.push(new Map([[handler.paramName, exceptionValue]]));
     try {
         return yield* executeStatementGen(handler.body, state, callDepth);
@@ -636,7 +709,7 @@ function* executeCatchClauseGen(handler, exceptionValue, state, callDepth) {
 // Expression generator – returns the evaluated value.
 // Yields only when a hamster instruction is encountered inside a call.
 // ---------------------------------------------------------------------------
-function* evalExpressionGen(node, state, callDepth) {
+function* evalExpressionGen(node: VariableInitializer, state: ThreadState, callDepth: number): RunnerGenerator<unknown> {
     consumeEvaluationStep(state);
     switch (node.type) {
         case ASTNodeType.Literal:
@@ -693,7 +766,7 @@ function* evalExpressionGen(node, state, callDepth) {
             return isInstanceOf(yield* evalExpressionGen(node.argument, state, callDepth), node, state);
 
         case ASTNodeType.ArrayInitializer: {
-            const elements = [];
+            const elements: unknown[] = [];
             for (const element of node.elements) {
                 elements.push(yield* evalExpressionGen(element, state, callDepth));
             }
@@ -720,14 +793,14 @@ function* evalExpressionGen(node, state, callDepth) {
             return yield* evalCallExpressionGen(node, state, callDepth);
 
         default:
-            throw new Error('Unsupported expression type: ' + node.type);
+            throw new Error('Unsupported expression type: ' + (node as VariableInitializer).type);
     }
 }
 
 // ---------------------------------------------------------------------------
 // Binary expression generator
 // ---------------------------------------------------------------------------
-function* evalBinaryExpressionGen(node, state, callDepth) {
+function* evalBinaryExpressionGen(node: BinaryExpression, state: ThreadState, callDepth: number): RunnerGenerator<unknown> {
     const op = node.operator;
     if (op === '&&') {
         const left = truthy(yield* evalExpressionGen(node.left, state, callDepth));
@@ -767,24 +840,25 @@ function* evalBinaryExpressionGen(node, state, callDepth) {
 // ---------------------------------------------------------------------------
 // Member / index / new expression generators
 // ---------------------------------------------------------------------------
-function* evalMemberExpressionGen(node, state, callDepth) {
+function* evalMemberExpressionGen(node: MemberExpression, state: ThreadState, callDepth: number): RunnerGenerator<unknown> {
     if (node.object?.type === ASTNodeType.SuperExpression) {
         const receiver = getVariable(state, 'this');
-        const superClass = state.classes.get(currentClassName(state))?.superClass;
+        // Outside a class the name is null, which the map simply does not contain.
+        const superClass = state.classes.get(currentClassName(state)!)?.superClass;
         return readMemberValue(state, receiver, node.property, superClass);
     }
     const receiver = yield* evalExpressionGen(node.object, state, callDepth);
     const lexicalClass = node.object?.type === ASTNodeType.ThisExpression
         ? currentClassName(state)
         : null;
-    if (receiver?.__kind === 'class') {
-        const owner = findStaticFieldOwner(state, receiver.name, node.property);
+    if ((receiver as RuntimeObject | null | undefined)?.__kind === 'class') {
+        const owner = findStaticFieldOwner(state, (receiver as RuntimeObject).name, node.property);
         if (owner) yield* initializeClassGen(state, owner, callDepth, node.loc);
     }
     return readMemberValue(state, receiver, node.property, lexicalClass);
 }
 
-function* evalIndexExpressionGen(node, state, callDepth) {
+function* evalIndexExpressionGen(node: IndexExpression, state: ThreadState, callDepth: number): RunnerGenerator<unknown> {
     const target = yield* evalExpressionGen(node.object, state, callDepth);
     const index = Number(yield* evalExpressionGen(node.index, state, callDepth));
     return readIndexValue(target, index, node.loc);

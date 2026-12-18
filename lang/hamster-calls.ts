@@ -5,7 +5,9 @@
  * adapter calls. The runner passes its evaluators to `createCalls`, so this
  * module does not import the runner.
  */
-import { ASTNodeType } from './hamster-parser.ts';
+import {
+    ASTNodeType, type CallExpression, type FunctionDeclaration, type SourceLocation,
+} from './hamster-parser.ts';
 import {
     exceptionMatchesType,
     invokeExceptionMethod,
@@ -33,8 +35,9 @@ import {
     invokeEnumStaticMethod,
     runtimeTypeName,
     selectByArity,
-} from './hamster-classes.js';
-import { COLLECTION_METHOD_NOT_HANDLED, tryCollectionMethodGen } from './hamster-collections.js';
+    type EnumConstant,
+} from './hamster-classes.ts';
+import { COLLECTION_METHOD_NOT_HANDLED, tryCollectionMethodGen } from './hamster-collections.ts';
 import { recordErrorStack, ReturnSignal, RunnerPause } from './hamster-signals.ts';
 import { convertForDeclaredType, defaultValueForType } from './hamster-values.ts';
 import {
@@ -42,12 +45,15 @@ import {
     getVariable,
     resolveCalleeName,
     tryGetVariable,
+    type RuntimeObject,
 } from './hamster-scopes.ts';
+import type { ExceptionValue } from './hamster-exceptions.ts';
+import type { Interpreter, ProgramState, RunnerGenerator, ThreadState } from './hamster-state.ts';
 // ---------------------------------------------------------------------------
 // Hamster instructions that constitute breakpoints (mode A1/B).
 // One step = one hamster instruction.  Everything else executes invisibly.
 // ---------------------------------------------------------------------------
-const HAMSTER_INSTRUCTIONS = new Set([
+const HAMSTER_INSTRUCTIONS = new Set<string>([
     'vor', 'linksUm', 'nimm', 'gib',
     'vornFrei', 'kornDa', 'maulLeer',
     'move', 'turnLeft', 'pickGrain', 'putGrain',
@@ -63,11 +69,11 @@ const HAMSTER_INSTRUCTIONS = new Set([
     'rechtsUm',
 ]);
 
-function isHamsterInstruction(name) {
+function isHamsterInstruction(name: string): boolean {
     return HAMSTER_INSTRUCTIONS.has(name);
 }
 
-const KNOWN_BUILTINS = new Set([
+const KNOWN_BUILTINS = new Set<string>([
     'vor',
     'linksUm',
     'nimm',
@@ -104,17 +110,17 @@ const KNOWN_BUILTINS = new Set([
     'readString',
 ]);
 
-function isKnownBuiltinName(name) {
+function isKnownBuiltinName(name: string): boolean {
     if (KNOWN_BUILTINS.has(name)) return true;
     if (name === 'Math.random') return true;
     return false;
 }
 
-function topLevelFunctions(state, name) {
+function topLevelFunctions(state: ProgramState, name: string): FunctionDeclaration[] {
     return (state.functions.get(name) || []).filter(candidate => candidate.body && !candidate.owner);
 }
 
-function hasTopLevelFunction(state, name) {
+function hasTopLevelFunction(state: ProgramState, name: string): boolean {
     return topLevelFunctions(state, name).length > 0;
 }
 
@@ -123,7 +129,7 @@ function hasTopLevelFunction(state, name) {
  * needs terminal input, yields `needsInput` and retries once resumed; any other
  * failure tagged with `hamsterExceptionType` becomes a catchable Java exception.
  */
-function* callRuntimeWithInputGen(call) {
+function* callRuntimeWithInputGen<Result>(call: () => Result): RunnerGenerator<Result> {
     while (true) {
         try {
             return call();
@@ -137,7 +143,12 @@ function* callRuntimeWithInputGen(call) {
     }
 }
 
-function synchronizedMethodLock(fn, state, receiver, className) {
+function synchronizedMethodLock(
+    fn: FunctionDeclaration,
+    state: ThreadState,
+    receiver: unknown,
+    className: string | null | undefined
+): unknown {
     if (!state.scheduler) return null;
     if (!(fn.modifiers || []).includes('synchronized')) return null;
     if (receiver != null) return receiver;
@@ -145,9 +156,9 @@ function synchronizedMethodLock(fn, state, receiver, className) {
     return owner ? classLiteralFor(state, owner) : null;
 }
 
-function stringifyReceiver(receiver) {
-    if (receiver && typeof receiver === 'object' && typeof receiver.__className === 'string') {
-        return receiver.__className;
+function stringifyReceiver(receiver: unknown): string {
+    if (receiver && typeof receiver === 'object' && typeof (receiver as RuntimeObject).__className === 'string') {
+        return (receiver as RuntimeObject).__className as string;
     }
     if (typeof receiver === 'string') {
         return receiver;
@@ -155,10 +166,7 @@ function stringifyReceiver(receiver) {
     return 'object';
 }
 
-/**
- * @param {object} interpreter the runner's `{ evalExpressionGen, executeStatementGen, initializeClassGen }`
- */
-export function createCalls(interpreter) {
+export function createCalls(interpreter: Interpreter) {
     const { evalExpressionGen, executeStatementGen, initializeClassGen } = interpreter;
 
     // ---------------------------------------------------------------------------
@@ -166,11 +174,11 @@ export function createCalls(interpreter) {
     // Yields { kind:'instruction', name } after every hamster instruction,
     // and { kind:'needsInput', message } when RunnerPause is caught.
     // ---------------------------------------------------------------------------
-    function* evalCallExpressionGen(node, state, callDepth) {
+    function* evalCallExpressionGen(node: CallExpression, state: ThreadState, callDepth: number): RunnerGenerator<unknown> {
         // ── Member call: receiver.method(args) ──────────────────────────────
         if (node.callee?.type === ASTNodeType.MemberExpression) {
             const methodName = node.callee.property;
-            const args = [];
+            const args: unknown[] = [];
             for (const arg of node.arguments) {
                 args.push(yield* evalExpressionGen(arg, state, callDepth));
             }
@@ -178,7 +186,8 @@ export function createCalls(interpreter) {
             if (node.callee.object?.type === ASTNodeType.SuperExpression) {
                 const receiver = getVariable(state, 'this');
                 const currentClass = currentClassName(state);
-                const superClass = state.classes.get(currentClass)?.superClass;
+                // Outside a class the name is null, which the map simply does not contain.
+                const superClass = state.classes.get(currentClass!)?.superClass;
                 if (!superClass) {
                     throw new Error('Class ' + currentClass + ' has no superclass method ' + methodName);
                 }
@@ -193,14 +202,16 @@ export function createCalls(interpreter) {
                 );
             }
 
-            const receiver = yield* evalExpressionGen(node.callee.object, state, callDepth);
+            // Any Java value; only property reads happen before dispatch, which are safe on primitives too.
+            const receiver = (yield* evalExpressionGen(node.callee.object, state, callDepth)) as RuntimeObject | null | undefined;
             if (receiver === null) throw nullPointerException('Cannot invoke ' + methodName + '()');
 
             // Compatibility: static class calls → user functions
             if (receiver && receiver.__kind === 'class') {
                 const fn = findMethod(state, receiver.name, methodName, args.length, true);
                 if (fn) {
-                    yield* initializeClassGen(state, fn.owner, callDepth, node.loc);
+                    // A method found on a class always names its owner.
+                    yield* initializeClassGen(state, fn.owner!, callDepth, node.loc);
                     yield { kind: 'call', name: fn.name, loc: node.loc || null };
                     return yield* invokeUserFunctionGen(fn, args, state, callDepth + 1, null, fn.owner);
                 }
@@ -226,7 +237,7 @@ export function createCalls(interpreter) {
         }
 
         // ── Non-member call: func(args) ─────────────────────────────────────
-        const args = [];
+        const args: unknown[] = [];
         for (const arg of node.arguments) {
             args.push(yield* evalExpressionGen(arg, state, callDepth));
         }
@@ -235,8 +246,7 @@ export function createCalls(interpreter) {
             throw new Error('Unsupported call expression callee');
         }
 
-        const receiver = /** @type {import('./hamster-scopes.ts').RuntimeObject | undefined} */ (
-            tryGetVariable(state, 'this'));
+        const receiver = tryGetVariable(state, 'this') as RuntimeObject | undefined;
         const activeClass = receiver?.__className || currentClassName(state);
         if (activeClass) {
             const method = findMethod(state, activeClass, calleeName, args.length, receiver == null);
@@ -299,7 +309,14 @@ export function createCalls(interpreter) {
     // User function invocation – transparent; each internal hamster instruction
     // produces its own yield (matching mode A1/B compound-step behaviour).
     // ---------------------------------------------------------------------------
-    function* invokeUserFunctionGen(fn, args, state, callDepth, receiver = null, className = null) {
+    function* invokeUserFunctionGen(
+        fn: FunctionDeclaration,
+        args: unknown[],
+        state: ThreadState,
+        callDepth: number,
+        receiver: unknown = null,
+        className: string | null | undefined = null
+    ): RunnerGenerator<unknown> {
         if (callDepth > 256) {
             throw javaException('StackOverflowError', 'Maximum function call depth exceeded');
         }
@@ -307,7 +324,7 @@ export function createCalls(interpreter) {
             throw new Error('Function ' + fn.name + ' expects ' + fn.parameters.length + ' arguments but got ' + args.length);
         }
 
-        const functionScope = new Map();
+        const functionScope = new Map<string, unknown>();
         const boundArgs = bindArguments(fn.parameters, args);
         for (let i = 0; i < fn.parameters.length; i++) {
             const parameter = fn.parameters[i];
@@ -328,8 +345,9 @@ export function createCalls(interpreter) {
         // A `synchronized` method locks `this` for an instance method and the
         // class literal for a static one. `classLiteralFor` returns one canonical
         // object per class, so class-level locking needs no special case.
+        // A lock is only chosen when a scheduler is attached.
         const lock = synchronizedMethodLock(fn, state, receiver, className);
-        if (lock) yield* state.scheduler.enterMonitor(lock);
+        if (lock) yield* state.scheduler!.enterMonitor(lock);
         try {
             if (!fn.body) {
                 throw new Error('Cannot invoke abstract method ' + fn.name);
@@ -343,13 +361,21 @@ export function createCalls(interpreter) {
             recordErrorStack(error, state);
             throw error;
         } finally {
-            if (lock) state.scheduler.exitMonitor(lock);
+            if (lock) state.scheduler!.exitMonitor(lock);
             state.scopes.pop();
             state.frames.pop();
         }
     }
 
-    function* invokeInstanceMethodGen(receiver, methodName, args, state, callDepth, startClass, loc) {
+    function* invokeInstanceMethodGen(
+        receiver: unknown,
+        methodName: string,
+        args: unknown[],
+        state: ThreadState,
+        callDepth: number,
+        startClass: string | null | undefined,
+        loc: SourceLocation | null | undefined
+    ): RunnerGenerator<unknown> {
         const method = findMethod(state, startClass, methodName, args.length, false);
         if (method) {
             yield { kind: 'call', name: method.name, loc: loc || null };
@@ -366,12 +392,22 @@ export function createCalls(interpreter) {
      * and finally the runtime adapter. Both `receiver.method()` and `super.method()`
      * end here, so they reach the same methods.
      */
-    function* dispatchLibraryMethodGen(receiver, methodName, args, state, callDepth, loc) {
+    function* dispatchLibraryMethodGen(
+        receiver: unknown,
+        methodName: string,
+        args: unknown[],
+        state: ThreadState,
+        callDepth: number,
+        loc: SourceLocation | null | undefined
+    ): RunnerGenerator<unknown> {
         if (methodName === 'getClass' && args.length === 0 && runtimeTypeName(receiver)) {
-            return classLiteralFor(state, runtimeTypeName(receiver));
+            // Checked just above.
+            return classLiteralFor(state, runtimeTypeName(receiver)!);
         }
 
-        if (receiver?.__kind === 'class' && receiver.name === 'Thread') {
+        // Any Java value; the checks below only read properties, which are safe on primitives too.
+        const object = receiver as RuntimeObject | null | undefined;
+        if (object?.__kind === 'class' && object.name === 'Thread') {
             const staticResult = yield* tryThreadStaticGen(methodName, args, state);
             if (staticResult !== THREAD_OPERATION_NOT_HANDLED) return staticResult;
         }
@@ -390,16 +426,17 @@ export function createCalls(interpreter) {
         );
         if (collectionResult !== COLLECTION_METHOD_NOT_HANDLED) return collectionResult;
 
-        if (receiver?.__kind === 'enum') {
-            return invokeEnumMethod(receiver, methodName, args);
+        if (object?.__kind === 'enum') {
+            return invokeEnumMethod(receiver as EnumConstant, methodName, args);
         }
-        if (receiver?.__kind === 'class' && state.classes.get(receiver.name)?.isEnum) {
-            return invokeEnumStaticMethod(state, receiver.name, methodName, args);
+        // Class references always carry their name.
+        if (object?.__kind === 'class' && state.classes.get(object.name!)?.isEnum) {
+            return invokeEnumStaticMethod(state, object.name!, methodName, args);
         }
 
-        if (receiver?.__kind === 'exception' ||
-            (receiver?.__className && exceptionMatchesType(receiver, 'Throwable', state))) {
-            return invokeExceptionMethod(receiver, methodName, args);
+        if (object?.__kind === 'exception' ||
+            (object?.__className && exceptionMatchesType(receiver, 'Throwable', state))) {
+            return invokeExceptionMethod(receiver as ExceptionValue, methodName, args);
         }
 
         // Stop before executing a hamster instruction so the debugger can

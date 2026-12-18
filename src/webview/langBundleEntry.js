@@ -12,7 +12,7 @@
 import * as lexer from '../../lang/hamster-lexer.ts';
 import * as parser from '../../lang/hamster-parser.ts';
 import * as semantics from '../../lang/hamster-semantics.ts';
-import * as runner from '../../lang/hamster-runner.js';
+import * as runner from '../../lang/hamster-runner.ts';
 import * as terrain from '../../lang/hamster-terrain.ts';
 import * as scheduler from '../../lang/hamster-scheduler.js';
 
