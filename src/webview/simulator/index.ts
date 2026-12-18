@@ -6,11 +6,14 @@
  * runtime adapter, renderer, and debugger controller modules for everything
  * else.
  */
-import { createSimulatorEngine } from './engine.ts';
-import { createHamsterRuntime } from './runtime.js';
+import { createSimulatorEngine, type LogEntry } from './engine.ts';
+import { createHamsterRuntime } from './runtime.ts';
 import { createSimulatorRenderer, hamsterLogColor, DEFAULT_CELL_SIZE, ZOOM_STEP } from './renderer.ts';
-import { createDebuggerController } from './debugger.js';
-import { eventToCell, updateHoverText, readCornAmount } from '../shared/terrainHitTest.ts';
+import { createDebuggerController } from './debugger.ts';
+import { eventToCell, updateHoverText, readCornAmount, type Cell } from '../shared/terrainHitTest.ts';
+import type { StepResult } from '../../../lang/hamster-scheduler.ts';
+import type { SchedulerThread, ThreadState } from '../../../lang/hamster-state.ts';
+import type { HostToPanelMessage } from '../../webviewProtocol.ts';
 
 /** Like the reference's log, drop the oldest lines once the text exceeds this many characters. */
 const LOG_CHARACTER_LIMIT = 20000;
@@ -24,42 +27,43 @@ const STARTUP_TERRAIN_HEIGHT = 10;
 
 export function bootstrap() {
     const vscodeApi = acquireVsCodeApi();
-    const canvas = /** @type {HTMLCanvasElement} */ (document.getElementById('terrain'));
-    const ctx = canvas.getContext('2d');
-    const logEl = document.getElementById('log');
-    const statusEl = document.getElementById('status');
-    const terminalForm = document.getElementById('terminal-input');
-    const terminalPrompt = document.getElementById('terminal-prompt');
-    const terminalValue = /** @type {HTMLInputElement} */ (document.getElementById('terminal-value'));
-    const speedInput = /** @type {HTMLInputElement} */ (document.getElementById('speed'));
-    const zoomOutButton = /** @type {HTMLButtonElement} */ (document.getElementById('btn-zoom-out'));
-    const zoomInButton = document.getElementById('btn-zoom-in');
-    const zoomValue = document.getElementById('zoom-value');
-    const resetButton = /** @type {HTMLButtonElement} */ (document.getElementById('btn-reset'));
-    const mouthInput = /** @type {HTMLInputElement} */ (document.getElementById('mouth-amount'));
+    // The HTML shell in `simulatorHtml.ts` always has these elements.
+    const canvas = document.getElementById('terrain') as HTMLCanvasElement;
+    const ctx = canvas.getContext('2d')!;
+    const logEl = document.getElementById('log')!;
+    const statusEl = document.getElementById('status')!;
+    const terminalForm = document.getElementById('terminal-input')!;
+    const terminalPrompt = document.getElementById('terminal-prompt')!;
+    const terminalValue = document.getElementById('terminal-value') as HTMLInputElement;
+    const speedInput = document.getElementById('speed') as HTMLInputElement;
+    const zoomOutButton = document.getElementById('btn-zoom-out') as HTMLButtonElement;
+    const zoomInButton = document.getElementById('btn-zoom-in')!;
+    const zoomValue = document.getElementById('zoom-value')!;
+    const resetButton = document.getElementById('btn-reset') as HTMLButtonElement;
+    const mouthInput = document.getElementById('mouth-amount') as HTMLInputElement;
 
     const initialDataEl = document.getElementById('initial-data');
     const assetsUri = initialDataEl ? initialDataEl.getAttribute('data-assets-uri') : '';
     const initialTerrain = initialDataEl ? initialDataEl.getAttribute('data-terrain') : null;
     const initialProgram = initialDataEl ? initialDataEl.getAttribute('data-program') : null;
-    let initialClassSources = [];
+    let initialClassSources: string[] = [];
     try {
         initialClassSources = JSON.parse(initialDataEl?.getAttribute('data-class-sources') || '[]');
     } catch {}
 
-    let runnerState = null;
+    let runnerState: ThreadState | null = null;
     /** The program's scheduler, from whichever of the toolbar or the debugger started it. */
     const activeScheduler = () => runnerState?.programState?.scheduler ?? null;
     let currentSource = '';
     let currentClassSources = Array.isArray(initialClassSources) ? initialClassSources : [];
-    let resumeAfterInput = null;
+    let resumeAfterInput: (() => void) | null = null;
     /** The thread parked on terminal input, so only it blocks while others run. */
-    let inputThread = null;
-    let runTimerId = null;
+    let inputThread: SchedulerThread | null = null;
+    let runTimerId: ReturnType<typeof setTimeout> | null = null;
 
     let logCharacterCount = 0;
     /** `color` is a hamster's log colour; error lines use the theme's error colour instead. */
-    function appendLog(text, isError, color) {
+    function appendLog(text: string, isError?: boolean, color?: string | null) {
         const div = document.createElement('div');
         div.textContent = text;
         if (isError) div.className = 'log-error';
@@ -67,16 +71,17 @@ export function bootstrap() {
         logEl.appendChild(div);
         logCharacterCount += div.textContent.length + 1;
         while (logCharacterCount > LOG_CHARACTER_LIMIT && logEl.firstChild !== div) {
-            logCharacterCount -= logEl.firstChild.textContent.length + 1;
-            logEl.removeChild(logEl.firstChild);
+            // The loop stops at `div`, so a first child is always there.
+            logCharacterCount -= logEl.firstChild!.textContent!.length + 1;
+            logEl.removeChild(logEl.firstChild!);
         }
         logEl.scrollTop = logEl.scrollHeight;
     }
     function clearLog() { logEl.innerHTML = ''; logCharacterCount = 0; }
 
     /** One instruction line, in the colour of the hamster that ran it (`init` and territory queries uncoloured). */
-    function appendInstructionLog({ hamsterId, text }) {
-        const hamster = hamsterId === null ? null : getEngineState().terrain.hamsters.find(h => h.id === hamsterId);
+    function appendInstructionLog({ hamsterId, text }: LogEntry) {
+        const hamster = hamsterId === null ? null : getEngineState()!.terrain.hamsters.find(h => h.id === hamsterId);
         appendLog(text, false, hamster ? hamsterLogColor(hamster) : null);
     }
 
@@ -85,14 +90,14 @@ export function bootstrap() {
         canvas, ctx, assetsUri, getEngineState,
         getActiveHamsterId: () => {
             const thread = activeScheduler()?.current();
-            const id = thread?.hamster?.id;
+            const id = (thread?.hamster as { id?: unknown } | null | undefined)?.id;
             return typeof id === 'number' ? id : null;
         },
         zoomValueEl: zoomValue, zoomOutButton, mouthInput,
     });
 
-    function readTerminalValue(kind, hamsterId, prompt) {
-        const engineState = getEngineState();
+    function readTerminalValue(kind: 'number' | 'string', hamsterId: number, prompt: unknown) {
+        const engineState = getEngineState()!;
         const value = kind === 'number'
             ? engine.readInt(hamsterId, prompt)
             : engine.readString(hamsterId, prompt);
@@ -104,7 +109,7 @@ export function bootstrap() {
 
     const runtime = createHamsterRuntime({ engine, getEngineState, appendLog, readTerminalValue });
 
-    function requestTerminalInput(prompt, resume) {
+    function requestTerminalInput(prompt: string | undefined, resume: () => void) {
         resumeAfterInput = resume;
         terminalPrompt.textContent = String(prompt || 'Input:');
         terminalValue.value = '';
@@ -137,7 +142,7 @@ export function bootstrap() {
     function isProgramActive() {
         if (runTimerId !== null || resumeAfterInput) return true;
         const scheduler = activeScheduler();
-        return Boolean(scheduler && !runnerState.finished && !scheduler.isFinished());
+        return Boolean(scheduler && !runnerState!.finished && !scheduler.isFinished());
     }
 
     /** As in the reference, Reset restores the territory saved at the last run start, and only once the program has ended. */
@@ -176,7 +181,7 @@ export function bootstrap() {
             });
             return true;
         } catch (e) {
-            appendLog('Compile error: ' + (e.message || e), true);
+            appendLog('Compile error: ' + ((e as Error).message || e), true);
             statusEl.textContent = 'Compile error';
             return false;
         }
@@ -205,13 +210,13 @@ export function bootstrap() {
      * the reference; the step's simulated time while every hamster sleeps,
      * so `sleep` lasts as long as in the reference; otherwise none.
      */
-    function delayAfterStepMs(result) {
+    function delayAfterStepMs(result: StepResult) {
         if (result.thread === null) return 1 / window.STEPS_PER_MILLISECOND;
         return result.instruction?.kind === 'instruction' ? commandDelayMs() : 0;
     }
 
     /** Runs one scheduler step; returns whether the program can continue and how long to wait before the next step. */
-    function doStepInternal(resumeOnInput) {
+    function doStepInternal(resumeOnInput: () => void) {
         const scheduler = activeScheduler();
         if (!scheduler || scheduler.isFinished()) return { hasMore: false, delayMs: 0 };
         try {
@@ -244,14 +249,14 @@ export function bootstrap() {
                 return { hasMore: false, delayMs: 0 };
             }
             if (result.status === 'finished') {
-                runnerState.finished = true;
+                runnerState!.finished = true;
                 vscodeApi.postMessage({ type: 'clearHighlight' });
                 return { hasMore: false, delayMs: 0 };
             }
             return { hasMore: true, delayMs: delayAfterStepMs(result) };
         } catch (e) {
-            appendLog('Runtime error: ' + (e.message || e), true);
-            runnerState.finished = true;
+            appendLog('Runtime error: ' + ((e as Error).message || e), true);
+            runnerState!.finished = true;
             vscodeApi.postMessage({ type: 'clearHighlight' });
             renderer.render();
             return { hasMore: false, delayMs: 0 };
@@ -282,7 +287,7 @@ export function bootstrap() {
                 const firstLocatedError = errors.find(error =>
                     Number.isInteger(error.token?.line) || Number.isInteger(error.line));
                 const line = firstLocatedError?.token?.line ?? firstLocatedError?.line;
-                if (line > 0) vscodeApi.postMessage({ type: 'highlightLine', line });
+                if (line !== undefined && line > 0) vscodeApi.postMessage({ type: 'highlightLine', line });
                 vscodeApi.postMessage({
                     type: 'error',
                     message: `Compilation failed with ${errors.length} ${errors.length === 1 ? 'error' : 'errors'}. See the simulator log for details.`,
@@ -294,7 +299,7 @@ export function bootstrap() {
             try {
                 classModules = parseClassModules();
             } catch (error) {
-                const message = error.message || String(error);
+                const message = (error as Error).message || String(error);
                 appendLog('Compile error in a class program: ' + message, true);
                 statusEl.textContent = 'Compile failed';
                 vscodeApi.postMessage({ type: 'error', message: 'Compilation failed in a class program: ' + message });
@@ -309,11 +314,12 @@ export function bootstrap() {
             statusEl.textContent = 'Compiled successfully';
             vscodeApi.postMessage({ type: 'info', message: 'Compilation successful \u2013 no errors found.' });
         } catch (e) {
-            const msg = e.message || String(e);
+            const msg = (e as Error).message || String(e);
             appendLog('Compile error: ' + msg, true);
             statusEl.textContent = 'Compile failed';
-            if (e.token && e.token.line) {
-                vscodeApi.postMessage({ type: 'highlightLine', line: e.token.line });
+            const token = (e as { token?: { line?: number } | null }).token;
+            if (token && token.line) {
+                vscodeApi.postMessage({ type: 'highlightLine', line: token.line });
             }
             vscodeApi.postMessage({ type: 'error', message: 'Compile error: ' + msg });
         }
@@ -322,7 +328,7 @@ export function bootstrap() {
     /** Starts the program, or continues it after Pause or Step. */
     function doRun() {
         if (runTimerId !== null) return;
-        if (!activeScheduler() || activeScheduler().isFinished()) {
+        if (!activeScheduler() || activeScheduler()!.isFinished()) {
             if (!compileProgram()) return;
             engine.start();
         }
@@ -351,7 +357,7 @@ export function bootstrap() {
     /** Runs one step; during a run it pauses first, as the reference only steps a paused program. */
     function doStep() {
         stopRunLoop();
-        if (!activeScheduler() || activeScheduler().isFinished()) {
+        if (!activeScheduler() || activeScheduler()!.isFinished()) {
             if (!compileProgram()) return;
             engine.start();
         }
@@ -385,7 +391,7 @@ export function bootstrap() {
         updateResetButton();
     }
 
-    function handleCommand(cmd) {
+    function handleCommand(cmd: string) {
         // The debug session owns the program; stepping it here would move it behind the debugger's back.
         if (dbg.isActive()) {
             statusEl.textContent = 'Debugging: use the debug toolbar';
@@ -414,28 +420,28 @@ export function bootstrap() {
         resume();
     });
 
-    document.getElementById('btn-compile').addEventListener('click', () =>
+    document.getElementById('btn-compile')!.addEventListener('click', () =>
         vscodeApi.postMessage({ type: 'commandRequest', command: 'compile' })
     );
-    document.getElementById('btn-run').addEventListener('click', () =>
+    document.getElementById('btn-run')!.addEventListener('click', () =>
         vscodeApi.postMessage({ type: 'commandRequest', command: 'run' })
     );
-    document.getElementById('btn-step').addEventListener('click', () =>
+    document.getElementById('btn-step')!.addEventListener('click', () =>
         vscodeApi.postMessage({ type: 'commandRequest', command: 'step' })
     );
-    document.getElementById('btn-pause').addEventListener('click', () => handleCommand('pause'));
-    document.getElementById('btn-stop').addEventListener('click', () => handleCommand('stop'));
-    document.getElementById('btn-reset').addEventListener('click', () => handleCommand('reset'));
+    document.getElementById('btn-pause')!.addEventListener('click', () => handleCommand('pause'));
+    document.getElementById('btn-stop')!.addEventListener('click', () => handleCommand('stop'));
+    document.getElementById('btn-reset')!.addEventListener('click', () => handleCommand('reset'));
     zoomOutButton.addEventListener('click', () => renderer.setZoom(renderer.getCellSize() - ZOOM_STEP));
     zoomInButton.addEventListener('click', () => renderer.setZoom(renderer.getCellSize() + ZOOM_STEP));
     renderer.setZoom(DEFAULT_CELL_SIZE);
 
     // ── Terrain editor toolbar (shares the terrain with the simulator engine) ──
-    let currentTool = 'wall';
+    let currentTool: string | undefined = 'wall';
     let isDragging = false;
-    let lastPaintCell = null;
-    const toolButtons = /** @type {NodeListOf<HTMLElement>} */ (document.querySelectorAll('[data-tool]'));
-    const cornInput = /** @type {HTMLInputElement} */ (document.getElementById('corn-amount'));
+    let lastPaintCell: Cell | null = null;
+    const toolButtons = document.querySelectorAll<HTMLElement>('[data-tool]');
+    const cornInput = document.getElementById('corn-amount') as HTMLInputElement;
     const hoverInfo = document.getElementById('hover-info');
 
     toolButtons.forEach(btn => {
@@ -445,9 +451,9 @@ export function bootstrap() {
         });
     });
 
-    document.getElementById('btn-new-terrain').addEventListener('click', () => {
-        const w = parseInt(/** @type {HTMLInputElement} */ (document.getElementById('ter-w')).value, 10);
-        const h = parseInt(/** @type {HTMLInputElement} */ (document.getElementById('ter-h')).value, 10);
+    document.getElementById('btn-new-terrain')!.addEventListener('click', () => {
+        const w = parseInt((document.getElementById('ter-w') as HTMLInputElement).value, 10);
+        const h = parseInt((document.getElementById('ter-h') as HTMLInputElement).value, 10);
         if (isNaN(w) || isNaN(h) || w < 1 || h < 1) return;
         doStop();
         initEngine(w, h);
@@ -456,7 +462,7 @@ export function bootstrap() {
         updateResetButton();
     });
 
-    document.getElementById('btn-turn').addEventListener('click', () => {
+    document.getElementById('btn-turn')!.addEventListener('click', () => {
         engine.rotateDefaultHamster(-1);
         renderer.render();
     });
@@ -467,7 +473,7 @@ export function bootstrap() {
     });
 
     /** Like the reference, the territory can be edited while a program runs. */
-    function applyTool(cell) {
+    function applyTool(cell: Cell | null) {
         if (!cell || !getEngineState()) return;
         let changed = null;
         try {
@@ -483,7 +489,7 @@ export function bootstrap() {
                     changed = engine.setDefaultHamster(cell.x, cell.y); break;
             }
         } catch (err) {
-            statusEl.textContent = err.message || 'Edit failed';
+            statusEl.textContent = (err as Error).message || 'Edit failed';
             return;
         }
         if (changed) { renderer.render(); lastPaintCell = cell; }
@@ -507,7 +513,7 @@ export function bootstrap() {
 
     // ── Message handling from extension host ──
     window.addEventListener('message', event => {
-        const msg = event.data;
+        const msg = event.data as HostToPanelMessage;
         switch (msg.type) {
             case 'loadProgram': {
                 const classSources = Array.isArray(msg.classSources) ? msg.classSources : [];
@@ -556,12 +562,12 @@ export function bootstrap() {
      * Loads `.ter` text; on a format error keeps the current terrain and
      * reports the error in the status bar and as a VS Code error message.
      */
-    function loadTerrainOrReport(text) {
+    function loadTerrainOrReport(text: string) {
         try {
             engine.loadTerrain(text);
             return true;
         } catch (e) {
-            const message = e.message || String(e);
+            const message = (e as Error).message || String(e);
             statusEl.textContent = message;
             vscodeApi.postMessage({ type: 'error', message: 'Could not load the terrain file. ' + message });
             return false;

@@ -93,7 +93,7 @@ const webviewLangConfig = {
 const webviewSimulatorConfig = {
 	mode: 'none',
 	target: 'web',
-	entry: './src/webview/simulator/index.js',
+	entry: './src/webview/simulator/index.ts',
 	output: {
 		path: path.resolve(__dirname, 'dist', 'webview'),
 		filename: 'hamster-simulator.js'

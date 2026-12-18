@@ -62,12 +62,14 @@ import type {
     SteppedYield, ThreadState,
 } from './hamster-state.ts';
 
+import type { SchedulerOptions } from './hamster-scheduler.ts';
+
 export type * from './hamster-state.ts';
 
 export interface RunnerOptions {
     /** Defaults to the `createScheduler` global the webview bundle installs. */
-    createScheduler?: (programState: ProgramState, options?: unknown) => { registerMain(state: ThreadState): unknown };
-    schedulerOptions?: unknown;
+    createScheduler?: (programState: ProgramState, options?: SchedulerOptions) => { registerMain(state: ThreadState): unknown };
+    schedulerOptions?: SchedulerOptions;
 }
 
 export interface StepOptions {

@@ -39,7 +39,7 @@ function loadSimulatorStack() {
             scheduler: await import('../../lang/hamster-scheduler.ts'),
             terrain: terrainModule,
             engine: await import('../../src/webview/simulator/engine.ts'),
-            runtime: await import('../../src/webview/simulator/runtime.js'),
+            runtime: await import('../../src/webview/simulator/runtime.ts'),
         };
     })();
     return stackPromise;
@@ -169,7 +169,7 @@ export async function runSimulation({
 
     const pending = [...inputs];
 
-    // Mirrors the webview's own readTerminalValue (src/webview/simulator/index.js),
+    // Mirrors the webview's own readTerminalValue (src/webview/simulator/index.ts),
     // including the RunnerPause it raises when no value is available yet.
     function readTerminalValue(kind, hamsterId, prompt) {
         const engineState = getEngineState();
