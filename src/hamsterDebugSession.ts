@@ -1,4 +1,5 @@
 import * as vscode from 'vscode';
+import type { DebugProtocol } from '@vscode/debugprotocol';
 import {
     collectExecutableLines,
     findExecutableLineAtOrAfter,
@@ -7,27 +8,38 @@ import {
 import type { HamsterPanel } from './hamsterPanel';
 import { resolveTerrain } from './terrainResolver';
 import { resolveHamsterClassSources } from './hamsterClassResolver';
-import type { DebugHostToPanelMessage, DebugPanelToHostMessage, DebugThreadInfo } from './webviewProtocol';
+import type { DebugHostToPanelMessage, DebugPanelToHostMessage } from './webviewProtocol';
 
 /** The DAP thread a request targets; thread 1 (main) when the client omits it. */
-function threadIdOf(request: { arguments?: { threadId?: number } }): number {
-    const threadId = request.arguments?.threadId;
+function threadIdOf(args: { threadId?: number } | undefined): number {
+    const threadId = args?.threadId;
     return typeof threadId === 'number' && threadId > 0 ? threadId : 1;
 }
 
-interface PendingRequest {
-    resolve: (value: any) => void;
-    reject: (reason?: any) => void;
-    timer: ReturnType<typeof setTimeout>;
+function errorMessage(error: unknown): string {
+    return error instanceof Error ? error.message : String(error);
+}
+
+/** The launch configuration fields this adapter reads; see `contributes.debuggers` in package.json. */
+interface HamsterLaunchArguments extends DebugProtocol.LaunchRequestArguments {
+    program?: string;
+    stopOnEntry?: boolean;
 }
 
 /** Distributes `Omit` across a union so each member keeps only its own extra fields. */
-type DistributiveOmit<T, K extends PropertyKey> = T extends any ? Omit<T, K> : never;
+type DistributiveOmit<T, K extends PropertyKey> = T extends unknown ? Omit<T, K> : never;
 
-interface DebugBreakpoint {
-    verified: boolean;
-    line: number;
-    message?: string;
+/** A request the panel answers, before the adapter assigns its request id. */
+type PanelRequest = DistributiveOmit<Extract<DebugHostToPanelMessage, { requestId: number }>, 'requestId'>;
+type PanelReply = Extract<DebugPanelToHostMessage, { requestId: number }>;
+/** The panel answers each request with a message of the same type. */
+type ReplyTo<Request extends PanelRequest> = Extract<PanelReply, { type: Request['type'] }>;
+
+interface PendingRequest {
+    type: PanelRequest['type'];
+    resolve: (reply: PanelReply) => void;
+    reject: (reason: Error) => void;
+    timer: ReturnType<typeof setTimeout>;
 }
 
 export interface DebugSessionDeps {
@@ -67,10 +79,12 @@ export class HamsterDebugSession implements vscode.DebugAdapter {
 
     // ── vscode.DebugAdapter ─────────────────────────────────────────────────
     handleMessage(message: vscode.DebugProtocolMessage): void {
-        const msg = message as any;
-        if (!msg || msg.type !== 'request') return;
-        this.dispatchRequest(msg).catch(err => {
-            this.sendErrorResponse(msg, err?.message ?? String(err));
+        // VS Code passes DAP messages through untyped; only requests need an answer.
+        const protocolMessage = message as DebugProtocol.ProtocolMessage;
+        if (protocolMessage?.type !== 'request') return;
+        const request = protocolMessage as DebugProtocol.Request;
+        this.dispatchRequest(request).catch(error => {
+            this.sendErrorResponse(request, errorMessage(error));
         });
     }
 
@@ -90,12 +104,15 @@ export class HamsterDebugSession implements vscode.DebugAdapter {
     }
 
     // ── DAP helpers ─────────────────────────────────────────────────────────
-    private send(msg: any): void {
-        msg.seq = this._seq++;
-        this._emitter.fire(msg as vscode.DebugProtocolMessage);
+    private send(message: DistributiveOmit<DebugProtocol.Response | DebugProtocol.Event, 'seq'>): void {
+        this._emitter.fire({ ...message, seq: this._seq++ });
     }
 
-    private sendResponse(request: any, body?: any): void {
+    /** Answers `request`; the type argument names the DAP response, which types its body. */
+    private sendResponse<Response extends DebugProtocol.Response>(
+        request: DebugProtocol.Request,
+        body?: Response['body'],
+    ): void {
         this.send({
             type: 'response',
             request_seq: request.seq,
@@ -105,19 +122,27 @@ export class HamsterDebugSession implements vscode.DebugAdapter {
         });
     }
 
-    private sendErrorResponse(request: any, message: string): void {
+    private sendErrorResponse(request: DebugProtocol.Request, message: string): void {
+        const body: DebugProtocol.ErrorResponse['body'] = { error: { id: 1, format: message, showUser: true } };
         this.send({
             type: 'response',
             request_seq: request.seq,
             success: false,
             command: request.command,
             message,
-            body: { error: { id: 1, format: message, showUser: true } },
+            body,
         });
     }
 
-    private sendEvent(event: string, body?: any): void {
+    /** Sends a DAP event; the type argument names the event, which types its body. */
+    private sendEvent<Event extends DebugProtocol.Event>(event: Event['event'], body?: Event['body']): void {
         this.send({ type: 'event', event, body });
+    }
+
+    private terminate(): void {
+        if (this._terminated) return;
+        this._terminated = true;
+        this.sendEvent<DebugProtocol.TerminatedEvent>('terminated');
     }
 
     // ── Panel bridge ────────────────────────────────────────────────────────
@@ -126,19 +151,22 @@ export class HamsterDebugSession implements vscode.DebugAdapter {
         this._panel.postDebug(msg);
     }
 
-    private requestFromPanel<T = any>(
-        message: DistributiveOmit<Extract<DebugHostToPanelMessage, { requestId: number }>, 'requestId'>,
-        timeoutMs = 5000,
-    ): Promise<T> {
+    private requestFromPanel<Request extends PanelRequest>(message: Request, timeoutMs = 5000): Promise<ReplyTo<Request>> {
         const requestId = this._nextRequestId++;
-        return new Promise<T>((resolve, reject) => {
+        return new Promise<ReplyTo<Request>>((resolve, reject) => {
             const timer = setTimeout(() => {
                 if (this._pending.has(requestId)) {
                     this._pending.delete(requestId);
                     reject(new Error(`Timeout waiting for ${message.type}`));
                 }
             }, timeoutMs);
-            this._pending.set(requestId, { resolve, reject, timer });
+            this._pending.set(requestId, {
+                type: message.type,
+                // handlePanelMessage only resolves a reply whose type matches the request.
+                resolve: reply => resolve(reply as ReplyTo<Request>),
+                reject,
+                timer,
+            });
             this.toPanel({ ...message, requestId } as DebugHostToPanelMessage);
         });
     }
@@ -146,7 +174,7 @@ export class HamsterDebugSession implements vscode.DebugAdapter {
     private handlePanelMessage = (msg: DebugPanelToHostMessage): void => {
         switch (msg.type) {
             case 'dbg:stopped':
-                this.sendEvent('stopped', {
+                this.sendEvent<DebugProtocol.StoppedEvent>('stopped', {
                     reason: msg.reason || 'step',
                     threadId: msg.threadId,
                     // Execution is cooperative: only one hamster is ever
@@ -156,21 +184,18 @@ export class HamsterDebugSession implements vscode.DebugAdapter {
                 });
                 return;
             case 'dbg:threadStarted':
-                this.sendEvent('thread', { reason: 'started', threadId: msg.threadId });
+                this.sendEvent<DebugProtocol.ThreadEvent>('thread', { reason: 'started', threadId: msg.threadId });
                 return;
             case 'dbg:threadExited':
-                this.sendEvent('thread', { reason: 'exited', threadId: msg.threadId });
+                this.sendEvent<DebugProtocol.ThreadEvent>('thread', { reason: 'exited', threadId: msg.threadId });
                 return;
             case 'dbg:terminated':
-                if (!this._terminated) {
-                    this._terminated = true;
-                    this.sendEvent('terminated');
-                }
+                this.terminate();
                 return;
             case 'dbg:output':
-                this.sendEvent('output', {
+                this.sendEvent<DebugProtocol.OutputEvent>('output', {
                     category: msg.category || 'stdout',
-                    output: msg.output ?? '',
+                    output: msg.output,
                 });
                 return;
             case 'dbg:threads':
@@ -179,10 +204,13 @@ export class HamsterDebugSession implements vscode.DebugAdapter {
             case 'dbg:variables':
             case 'dbg:evaluate': {
                 const pending = this._pending.get(msg.requestId);
-                if (pending) {
-                    this._pending.delete(msg.requestId);
-                    clearTimeout(pending.timer);
+                if (!pending) return;
+                this._pending.delete(msg.requestId);
+                clearTimeout(pending.timer);
+                if (pending.type === msg.type) {
                     pending.resolve(msg);
+                } else {
+                    pending.reject(new Error(`Expected a ${pending.type} reply, got ${msg.type}`));
                 }
                 return;
             }
@@ -190,10 +218,11 @@ export class HamsterDebugSession implements vscode.DebugAdapter {
     };
 
     // ── DAP dispatch ────────────────────────────────────────────────────────
-    private async dispatchRequest(request: any): Promise<void> {
+    // DAP requests are not a discriminated union, so each case names its request type.
+    private async dispatchRequest(request: DebugProtocol.Request): Promise<void> {
         switch (request.command) {
             case 'initialize':
-                this.sendResponse(request, {
+                this.sendResponse<DebugProtocol.InitializeResponse>(request, {
                     supportsConfigurationDoneRequest: true,
                     supportsEvaluateForHovers: true,
                     supportsTerminateRequest: true,
@@ -201,74 +230,71 @@ export class HamsterDebugSession implements vscode.DebugAdapter {
                     supportsSetVariable: false,
                     supportsBreakpointLocationsRequest: false,
                 });
-                this.sendEvent('initialized');
+                this.sendEvent<DebugProtocol.InitializedEvent>('initialized');
                 return;
 
             case 'launch':
-                await this.handleLaunch(request);
+                await this.handleLaunch(request as DebugProtocol.LaunchRequest);
                 return;
 
             case 'configurationDone':
-                this.sendResponse(request);
+                this.sendResponse<DebugProtocol.ConfigurationDoneResponse>(request);
                 return;
 
             case 'setBreakpoints':
-                await this.enqueueSetBreakpoints(request);
+                await this.enqueueSetBreakpoints(request as DebugProtocol.SetBreakpointsRequest);
                 return;
 
             case 'threads':
-                await this.handleThreads(request);
+                await this.handleThreads(request as DebugProtocol.ThreadsRequest);
                 return;
 
             case 'stackTrace':
-                await this.handleStackTrace(request);
+                await this.handleStackTrace(request as DebugProtocol.StackTraceRequest);
                 return;
 
             case 'scopes':
-                await this.handleScopes(request);
+                await this.handleScopes(request as DebugProtocol.ScopesRequest);
                 return;
 
             case 'variables':
-                await this.handleVariables(request);
+                await this.handleVariables(request as DebugProtocol.VariablesRequest);
                 return;
 
             case 'continue':
-                this.sendResponse(request, { allThreadsContinued: true });
+                this.sendResponse<DebugProtocol.ContinueResponse>(request, { allThreadsContinued: true });
                 this.toPanel({ type: 'dbg:continue' });
                 return;
 
             case 'next':
-                this.sendResponse(request);
-                this.toPanel({ type: 'dbg:next', threadId: threadIdOf(request) });
+                this.sendResponse<DebugProtocol.NextResponse>(request);
+                this.toPanel({ type: 'dbg:next', threadId: threadIdOf((request as DebugProtocol.NextRequest).arguments) });
                 return;
 
             case 'stepIn':
-                this.sendResponse(request);
-                this.toPanel({ type: 'dbg:stepIn', threadId: threadIdOf(request) });
+                this.sendResponse<DebugProtocol.StepInResponse>(request);
+                this.toPanel({ type: 'dbg:stepIn', threadId: threadIdOf((request as DebugProtocol.StepInRequest).arguments) });
                 return;
 
             case 'stepOut':
-                this.sendResponse(request);
-                this.toPanel({ type: 'dbg:stepOut', threadId: threadIdOf(request) });
+                this.sendResponse<DebugProtocol.StepOutResponse>(request);
+                this.toPanel({ type: 'dbg:stepOut', threadId: threadIdOf((request as DebugProtocol.StepOutRequest).arguments) });
                 return;
 
             case 'pause':
-                this.sendResponse(request);
+                this.sendResponse<DebugProtocol.PauseResponse>(request);
                 this.toPanel({ type: 'dbg:pause' });
                 return;
 
             case 'evaluate':
-                await this.handleEvaluate(request);
+                await this.handleEvaluate(request as DebugProtocol.EvaluateRequest);
                 return;
 
             case 'disconnect':
             case 'terminate':
                 this.toPanel({ type: 'dbg:disconnect' });
                 this.sendResponse(request);
-                if (!this._terminated) {
-                    this._terminated = true;
-                    this.sendEvent('terminated');
-                }
+                this.terminate();
                 return;
 
             default:
@@ -276,12 +302,17 @@ export class HamsterDebugSession implements vscode.DebugAdapter {
         }
     }
 
-    private async handleLaunch(request: any): Promise<void> {
-        const args = request.arguments || {};
-        const programPath: string | undefined = args.program;
+    /** Fails the launch request and ends the session. */
+    private failLaunch(request: DebugProtocol.LaunchRequest, message: string): void {
+        this.sendErrorResponse(request, message);
+        this.sendEvent<DebugProtocol.TerminatedEvent>('terminated');
+    }
+
+    private async handleLaunch(request: DebugProtocol.LaunchRequest): Promise<void> {
+        const args: HamsterLaunchArguments = request.arguments || {};
+        const programPath = args.program;
         if (!programPath) {
-            this.sendErrorResponse(request, 'Missing "program" in launch configuration.');
-            this.sendEvent('terminated');
+            this.failLaunch(request, 'Missing "program" in launch configuration.');
             return;
         }
         this._programPath = programPath;
@@ -289,13 +320,11 @@ export class HamsterDebugSession implements vscode.DebugAdapter {
 
         try {
             if (!await vscode.workspace.saveAll()) {
-                this.sendErrorResponse(request, 'Debug launch cancelled because files were not saved.');
-                this.sendEvent('terminated');
+                this.failLaunch(request, 'Debug launch cancelled because files were not saved.');
                 return;
             }
-        } catch (e: any) {
-            this.sendErrorResponse(request, `Cannot save workspace files: ${e?.message ?? e}`);
-            this.sendEvent('terminated');
+        } catch (error) {
+            this.failLaunch(request, `Cannot save workspace files: ${errorMessage(error)}`);
             return;
         }
 
@@ -303,9 +332,8 @@ export class HamsterDebugSession implements vscode.DebugAdapter {
         const fileUri = vscode.Uri.file(programPath);
         try {
             source = await this.loadSource(programPath);
-        } catch (e: any) {
-            this.sendErrorResponse(request, `Cannot read program "${programPath}": ${e?.message ?? e}`);
-            this.sendEvent('terminated');
+        } catch (error) {
+            this.failLaunch(request, `Cannot read program "${programPath}": ${errorMessage(error)}`);
             return;
         }
         this._programSource = source;
@@ -317,18 +345,14 @@ export class HamsterDebugSession implements vscode.DebugAdapter {
         // Ensure the simulator panel exists and wire up the message bridge.
         try {
             this._panel = await this.deps.ensurePanel();
-        } catch (e: any) {
-            this.sendErrorResponse(request, `Cannot open Hamster simulator: ${e?.message ?? e}`);
-            this.sendEvent('terminated');
+        } catch (error) {
+            this.failLaunch(request, `Cannot open Hamster simulator: ${errorMessage(error)}`);
             return;
         }
         this._panelListener = this._panel.onDidReceiveDebugMessage(this.handlePanelMessage);
         this._panelDisposeListener = this._panel.onDidDispose(() => {
             this.rejectAllPending(new Error('Hamster simulator panel closed.'));
-            if (!this._terminated) {
-                this._terminated = true;
-                this.sendEvent('terminated');
-            }
+            this.terminate();
         });
         this._panel.reveal();
         this._panel.setProgramUri(fileUri);
@@ -342,7 +366,7 @@ export class HamsterDebugSession implements vscode.DebugAdapter {
         // Collect breakpoints already registered for this source (if any).
         const bps = this._breakpointsBySource.get(this.normalizePath(programPath)) || [];
 
-        this.sendResponse(request);
+        this.sendResponse<DebugProtocol.LaunchResponse>(request);
         this.toPanel({
             type: 'dbg:launch',
             source,
@@ -352,17 +376,17 @@ export class HamsterDebugSession implements vscode.DebugAdapter {
         });
     }
 
-    private enqueueSetBreakpoints(request: any): Promise<void> {
+    private enqueueSetBreakpoints(request: DebugProtocol.SetBreakpointsRequest): Promise<void> {
         const operation = this._breakpointQueue.then(() => this.handleSetBreakpoints(request));
         // Keep the queue usable after a failed request; dispatchRequest still observes the failure.
         this._breakpointQueue = operation.then(() => undefined, () => undefined);
         return operation;
     }
 
-    private async handleSetBreakpoints(request: any): Promise<void> {
+    private async handleSetBreakpoints(request: DebugProtocol.SetBreakpointsRequest): Promise<void> {
         const args = request.arguments || {};
-        const sourcePath: string | undefined = args.source?.path;
-        const inputBps: any[] = args.breakpoints || [];
+        const sourcePath = args.source?.path;
+        const inputBps = args.breakpoints || [];
         const requestedLines = inputBps.map(b => b.line | 0);
         let executableLines: number[] = [];
         let verificationError: string | undefined;
@@ -382,12 +406,12 @@ export class HamsterDebugSession implements vscode.DebugAdapter {
                 if (executableLines.length === 0) {
                     verificationError = 'The program contains no executable statements.';
                 }
-            } catch (error: any) {
-                verificationError = `Cannot verify breakpoints: ${error?.message ?? String(error)}`;
+            } catch (error) {
+                verificationError = `Cannot verify breakpoints: ${errorMessage(error)}`;
             }
         }
 
-        const breakpoints: DebugBreakpoint[] = requestedLines.map(requestedLine => {
+        const breakpoints = requestedLines.map((requestedLine): DebugProtocol.Breakpoint => {
             if (requestedLine <= 0) {
                 return {
                     verified: false,
@@ -417,7 +441,8 @@ export class HamsterDebugSession implements vscode.DebugAdapter {
         const lines = [...new Set(
             breakpoints
                 .filter(breakpoint => breakpoint.verified)
-                .map(breakpoint => breakpoint.line)
+                // Every verified breakpoint has the line it moved to.
+                .map(breakpoint => breakpoint.line!)
         )];
         const shouldUpdateActiveBreakpoints = inputBps.length === 0 || !verificationError;
         if (sourcePath && shouldUpdateActiveBreakpoints) {
@@ -428,7 +453,7 @@ export class HamsterDebugSession implements vscode.DebugAdapter {
             this.normalizePath(sourcePath) === this.normalizePath(this._programPath)) {
             this.toPanel({ type: 'dbg:setBreakpoints', lines });
         }
-        this.sendResponse(request, {
+        this.sendResponse<DebugProtocol.SetBreakpointsResponse>(request, {
             breakpoints,
         });
     }
@@ -453,73 +478,72 @@ export class HamsterDebugSession implements vscode.DebugAdapter {
         return new TextDecoder('utf-8').decode(data);
     }
 
-    private async handleThreads(request: any): Promise<void> {
+    private async handleThreads(request: DebugProtocol.ThreadsRequest): Promise<void> {
         try {
-            const res: any = await this.requestFromPanel({ type: 'dbg:threads' });
-            const threads = (res.threads || []).map((thread: DebugThreadInfo) => ({
+            const reply = await this.requestFromPanel({ type: 'dbg:threads' });
+            const threads = reply.threads.map((thread): DebugProtocol.Thread => ({
                 id: thread.id,
                 // Surfacing why a hamster is stopped is the whole point of
                 // listing blocked threads, so it goes in the visible name.
                 name: thread.detail ? `${thread.name} (${thread.detail})` : thread.name,
             }));
-            this.sendResponse(request, {
+            this.sendResponse<DebugProtocol.ThreadsResponse>(request, {
                 threads: threads.length > 0 ? threads : [{ id: 1, name: 'main' }],
             });
-        } catch (e: any) {
-            this.sendErrorResponse(request, e?.message ?? String(e));
+        } catch (error) {
+            this.sendErrorResponse(request, errorMessage(error));
         }
     }
 
-    private async handleStackTrace(request: any): Promise<void> {
+    private async handleStackTrace(request: DebugProtocol.StackTraceRequest): Promise<void> {
         try {
-            const res: any = await this.requestFromPanel({
-                type: 'dbg:stackTrace', threadId: threadIdOf(request),
+            const reply = await this.requestFromPanel({
+                type: 'dbg:stackTrace', threadId: threadIdOf(request.arguments),
             });
             const sourcePath = this._programPath;
-            const frames = (res.frames || []).map((f: any) => ({
-                id: f.id,
-                name: f.name,
-                line: f.line,
-                column: f.column,
-                source: sourcePath ? { name: sourcePath.split(/[\\/]/).pop(), path: sourcePath } : undefined,
+            const source: DebugProtocol.Source | undefined = sourcePath
+                ? { name: sourcePath.split(/[\\/]/).pop(), path: sourcePath }
+                : undefined;
+            const stackFrames = reply.frames.map(({ id, name, line, column }): DebugProtocol.StackFrame => ({
+                id, name, line, column, source,
             }));
-            this.sendResponse(request, { stackFrames: frames, totalFrames: frames.length });
-        } catch (e: any) {
-            this.sendErrorResponse(request, e?.message ?? String(e));
+            this.sendResponse<DebugProtocol.StackTraceResponse>(request, { stackFrames, totalFrames: stackFrames.length });
+        } catch (error) {
+            this.sendErrorResponse(request, errorMessage(error));
         }
     }
 
-    private async handleScopes(request: any): Promise<void> {
+    private async handleScopes(request: DebugProtocol.ScopesRequest): Promise<void> {
         try {
             const frameId = request.arguments?.frameId | 0;
-            const res: any = await this.requestFromPanel({ type: 'dbg:scopes', frameId });
-            this.sendResponse(request, { scopes: res.scopes || [] });
-        } catch (e: any) {
-            this.sendErrorResponse(request, e?.message ?? String(e));
+            const reply = await this.requestFromPanel({ type: 'dbg:scopes', frameId });
+            this.sendResponse<DebugProtocol.ScopesResponse>(request, { scopes: reply.scopes });
+        } catch (error) {
+            this.sendErrorResponse(request, errorMessage(error));
         }
     }
 
-    private async handleVariables(request: any): Promise<void> {
+    private async handleVariables(request: DebugProtocol.VariablesRequest): Promise<void> {
         try {
             const variablesReference = request.arguments?.variablesReference | 0;
-            const res: any = await this.requestFromPanel({ type: 'dbg:variables', variablesReference });
-            this.sendResponse(request, { variables: res.variables || [] });
-        } catch (e: any) {
-            this.sendErrorResponse(request, e?.message ?? String(e));
+            const reply = await this.requestFromPanel({ type: 'dbg:variables', variablesReference });
+            this.sendResponse<DebugProtocol.VariablesResponse>(request, { variables: reply.variables });
+        } catch (error) {
+            this.sendErrorResponse(request, errorMessage(error));
         }
     }
 
-    private async handleEvaluate(request: any): Promise<void> {
+    private async handleEvaluate(request: DebugProtocol.EvaluateRequest): Promise<void> {
         try {
             const expression = String(request.arguments?.expression ?? '');
             const frameId = request.arguments?.frameId;
-            const res: any = await this.requestFromPanel({ type: 'dbg:evaluate', expression, frameId });
-            if (res.error) {
-                throw new Error(String(res.error));
+            const reply = await this.requestFromPanel({ type: 'dbg:evaluate', expression, frameId });
+            if (reply.error) {
+                throw new Error(reply.error);
             }
-            this.sendResponse(request, { result: String(res.result ?? ''), variablesReference: 0 });
-        } catch (e: any) {
-            this.sendErrorResponse(request, e?.message ?? String(e));
+            this.sendResponse<DebugProtocol.EvaluateResponse>(request, { result: reply.result ?? '', variablesReference: 0 });
+        } catch (error) {
+            this.sendErrorResponse(request, errorMessage(error));
         }
     }
 
