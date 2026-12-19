@@ -32,3 +32,25 @@ export function getWebviewTerrainEditorScriptUri(webview: vscode.Webview, extens
         vscode.Uri.joinPath(extensionUri, 'dist', 'webview', 'hamster-terrain-editor.js')
     );
 }
+
+/**
+ * Runs `update` for a key once `delayMs` pass without another `schedule` for
+ * that key, so a burst of edits to one document is handled once. Each key
+ * waits on its own timer.
+ */
+export function createKeyedDebouncer<Value>(delayMs: number, update: (value: Value) => void) {
+    const timers = new Map<string, ReturnType<typeof setTimeout>>();
+    return {
+        schedule(key: string, value: Value): void {
+            clearTimeout(timers.get(key));
+            timers.set(key, setTimeout(() => {
+                timers.delete(key);
+                update(value);
+            }, delayMs));
+        },
+        dispose(): void {
+            timers.forEach(timer => clearTimeout(timer));
+            timers.clear();
+        },
+    };
+}

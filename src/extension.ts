@@ -5,6 +5,10 @@ import { TerrainEditorProvider } from './terrainEditor';
 import { HamsterDebugSession, HamsterDebugConfigurationProvider } from './hamsterDebugSession';
 import { resolveTerrain } from './terrainResolver';
 import { resolveHamsterClassSources } from './hamsterClassResolver';
+import { createKeyedDebouncer } from './utils';
+
+/** Edits closer together than this reparse a program and reload it in the simulator once. */
+const DOCUMENT_CHANGE_DELAY_MS = 300;
 
 let currentPanel: HamsterPanel | undefined;
 let panelCreationPromise: Promise<HamsterPanel> | undefined;
@@ -14,6 +18,14 @@ export function activate(context: vscode.ExtensionContext) {
     diagnostics = new HamsterDiagnostics();
     context.subscriptions.push(diagnostics);
     context.subscriptions.push(stepHighlightDecorationType);
+
+    const documentChanges = createKeyedDebouncer<vscode.TextDocument>(DOCUMENT_CHANGE_DELAY_MS, document => {
+        if (document.isClosed) return;
+        diagnostics.update(document).catch(err => console.error('diagnostics update failed:', err));
+        currentPanel?.sendProgram(document.getText(), document.uri)
+            .catch(err => console.error('sendProgram failed:', err));
+    });
+    context.subscriptions.push(documentChanges);
 
     context.subscriptions.push(
         vscode.commands.registerCommand('hamster.openSimulator', async () => {
@@ -64,13 +76,7 @@ export function activate(context: vscode.ExtensionContext) {
         }),
 
         vscode.workspace.onDidChangeTextDocument(e => {
-            if (e.document.languageId === 'hamster') {
-                diagnostics.update(e.document).catch(err => console.error('diagnostics update failed:', err));
-                if (currentPanel) {
-                    currentPanel.sendProgram(e.document.getText(), e.document.uri)
-                        .catch(err => console.error('sendProgram failed:', err));
-                }
-            }
+            if (e.document.languageId === 'hamster') documentChanges.schedule(e.document.uri.toString(), e.document);
         }),
 
         vscode.workspace.onDidOpenTextDocument(doc => {

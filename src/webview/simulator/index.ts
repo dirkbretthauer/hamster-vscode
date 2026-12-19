@@ -16,7 +16,7 @@ import { collectDiagnostics } from '../../../lang/hamster-semantics.ts';
 import { createRunnerState, formatUncaughtError, RunnerPause } from '../../../lang/hamster-runner.ts';
 import { createScheduler, STEPS_PER_MILLISECOND, type StepResult } from '../../../lang/hamster-scheduler.ts';
 import type { SchedulerThread, ThreadState } from '../../../lang/hamster-state.ts';
-import type { HostToPanelMessage } from '../../webviewProtocol.ts';
+import { isHostToPanelMessage, type PanelToHostMessage } from '../../webviewProtocol.ts';
 
 /** Like the reference's log, drop the oldest lines once the text exceeds this many characters. */
 const LOG_CHARACTER_LIMIT = 20000;
@@ -29,7 +29,7 @@ const STARTUP_TERRAIN_WIDTH = 14;
 const STARTUP_TERRAIN_HEIGHT = 10;
 
 export function bootstrap() {
-    const vscodeApi = acquireVsCodeApi();
+    const vscodeApi = acquireVsCodeApi<PanelToHostMessage>();
     // The HTML shell in `simulatorHtml.ts` always has these elements.
     const canvas = document.getElementById('terrain') as HTMLCanvasElement;
     const ctx = canvas.getContext('2d')!;
@@ -505,10 +505,14 @@ export function bootstrap() {
 
     // ── Message handling from extension host ──
     window.addEventListener('message', event => {
-        const msg = event.data as HostToPanelMessage;
+        const msg: unknown = event.data;
+        if (!isHostToPanelMessage(msg)) {
+            console.error('Hamster: ignoring malformed message from the extension host:', msg);
+            return;
+        }
         switch (msg.type) {
             case 'loadProgram': {
-                const classSources = Array.isArray(msg.classSources) ? msg.classSources : [];
+                const classSources = msg.classSources;
                 // Run and Step send the saved program first; an unchanged one must not end a paused program.
                 if (msg.source === currentSource && JSON.stringify(classSources) === JSON.stringify(currentClassSources)) break;
                 doStop();
@@ -532,10 +536,10 @@ export function bootstrap() {
                 handleCommand(msg.command);
                 break;
             case 'dbg:launch':
-                currentClassSources = Array.isArray(msg.classSources) ? msg.classSources : [];
+                currentClassSources = msg.classSources;
                 dbg.launch(msg);
                 break;
-            case 'dbg:setBreakpoints': dbg.setBreakpoints(msg.lines || []); break;
+            case 'dbg:setBreakpoints': dbg.setBreakpoints(msg.lines); break;
             case 'dbg:continue': dbg.continueRun(); break;
             case 'dbg:next': dbg.next(msg.threadId); break;
             case 'dbg:stepIn': dbg.stepIn('step', msg.threadId); break;

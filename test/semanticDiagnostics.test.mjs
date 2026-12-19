@@ -273,6 +273,8 @@ test('the simulator compile command reports diagnostics without rejecting valid 
             file === 'lang/hamster-runner.ts'
                 ? JSON.stringify(countingRunnerUrl)
                 : JSON.stringify(new URL('../' + file, import.meta.url).href));
+        simulator = simulator.replace("'../../webviewProtocol.ts'",
+            JSON.stringify(new URL('../src/webviewProtocol.ts', import.meta.url).href));
         await import(moduleUrl(simulator));
         const send = message => listeners.get('message')({ data: message });
         const compile = (source, classSources = []) => {

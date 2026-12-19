@@ -87,7 +87,9 @@ programs (`.ham` files) with an integrated simulator webview, terrain editor, an
     `getWebviewSimulatorScriptUri`/`getWebviewTerrainEditorScriptUri` for resolving the bundled
     `dist/webview/*.js` script URIs)
   - `webviewProtocol.ts` – typed/validated host ⇄ webview `postMessage` message shapes and type
-    guards; the single boundary contract both webviews and both host classes depend on
+    guards; the single boundary contract both webviews and both host classes depend on. Each
+    direction has one validator per message type in a table keyed by the message union, so a new
+    message type without a validator fails to compile; both sides validate what they receive
 - **`src/webview/`** – TypeScript ES modules with no build step of their own — same convention
   as `lang/`. The actual webview runtime
   implementations, bundled by webpack into `dist/webview/*.js` and loaded via `<script src>` from
