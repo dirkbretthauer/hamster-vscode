@@ -6,7 +6,11 @@
  * a compromised or buggy webview could post arbitrary JSON. The type guards
  * below narrow `unknown` payloads before any field is read, so malformed or
  * unknown messages are rejected instead of silently mutating editor state.
+ *
+ * The other direction is validated too: the webviews check what the host
+ * posts before acting on it, so the two sides cannot drift apart silently.
  */
+import type { DebugProtocol } from '@vscode/debugprotocol';
 
 export type SimulatorCommand = 'compile' | 'run' | 'step' | 'stop' | 'reset';
 
@@ -49,6 +53,11 @@ export type HostToPanelMessage =
 
 // ── Simulator webview → extension host ──────────────────────────────────────
 
+/** A stack frame as the webview reports it; the debug adapter adds its source. */
+export type DebugStackFrame = Pick<DebugProtocol.StackFrame, 'id' | 'name' | 'line' | 'column'>;
+export type DebugScope = Pick<DebugProtocol.Scope, 'name' | 'variablesReference' | 'expensive'>;
+export type DebugVariable = Pick<DebugProtocol.Variable, 'name' | 'value' | 'variablesReference'>;
+
 export type DebugPanelToHostMessage =
     | { type: 'dbg:stopped'; reason: string; threadId: number; line?: number; column?: number; text?: string }
     /** The whole program ended — never a single thread. */
@@ -57,9 +66,9 @@ export type DebugPanelToHostMessage =
     | { type: 'dbg:threadExited'; threadId: number }
     | { type: 'dbg:threads'; requestId: number; threads: DebugThreadInfo[] }
     | { type: 'dbg:output'; category?: string; output: string; threadId?: number }
-    | { type: 'dbg:stackTrace'; requestId: number; threadId: number; frames: unknown[] }
-    | { type: 'dbg:scopes'; requestId: number; scopes: unknown[] }
-    | { type: 'dbg:variables'; requestId: number; variables: unknown[] }
+    | { type: 'dbg:stackTrace'; requestId: number; threadId: number; frames: DebugStackFrame[] }
+    | { type: 'dbg:scopes'; requestId: number; scopes: DebugScope[] }
+    | { type: 'dbg:variables'; requestId: number; variables: DebugVariable[] }
     | { type: 'dbg:evaluate'; requestId: number; result?: string; error?: string };
 
 export type PanelToHostMessage =
@@ -72,65 +81,114 @@ export type PanelToHostMessage =
 
 const DEBUG_MESSAGE_PREFIX = 'dbg:';
 
-function isRecord(value: unknown): value is Record<string, unknown> {
+// ── Validation ──────────────────────────────────────────────────────────────
+
+type MessageFields = Record<string, unknown>;
+
+/**
+ * One validator per message type. The mapped type makes a message type without a
+ * validator a compile error, so the guards cannot fall behind the unions above.
+ */
+type MessageValidators<Message extends { type: string }> = {
+    readonly [Type in Message['type']]: (message: MessageFields) => boolean;
+};
+
+function isRecord(value: unknown): value is MessageFields {
     return typeof value === 'object' && value !== null;
 }
 
-/** Narrows a raw webview payload to a known `dbg:*` message without validating its extra fields. */
-export function isDebugMessage(value: unknown): value is { type: string } & Record<string, unknown> {
+function createMessageGuard<Message extends { type: string }>(validators: MessageValidators<Message>) {
+    return (value: unknown): value is Message => {
+        if (!isRecord(value) || typeof value.type !== 'string') return false;
+        // `hasOwn` keeps inherited names such as `__proto__` or `toString` from counting as types.
+        if (!Object.hasOwn(validators, value.type)) return false;
+        return validators[value.type as Message['type']](value);
+    };
+}
+
+const isNumber = (value: unknown): value is number => typeof value === 'number';
+const isString = (value: unknown): value is string => typeof value === 'string';
+const isOptional = (value: unknown, check: (value: unknown) => boolean) => value === undefined || check(value);
+const isArrayOf = (value: unknown, check: (element: unknown) => boolean) => Array.isArray(value) && value.every(check);
+const always = () => true;
+
+/** Narrows a raw webview payload to a `dbg:*` message without validating its extra fields. */
+export function isDebugMessage(value: unknown): value is { type: string } & MessageFields {
     return isRecord(value) && typeof value.type === 'string' && value.type.startsWith(DEBUG_MESSAGE_PREFIX);
 }
 
-/** Validates a message posted by the simulator webview to the extension host. */
-function isDebugThreadInfo(value: unknown): value is DebugThreadInfo {
-    return isRecord(value) &&
-        typeof value.id === 'number' &&
-        typeof value.name === 'string' &&
-        typeof value.status === 'string' &&
-        (value.detail === undefined || typeof value.detail === 'string');
+/** Splits a validated simulator message into the debug adapter's share and the panel's. */
+export function isDebugPanelToHostMessage(message: PanelToHostMessage): message is DebugPanelToHostMessage {
+    return message.type.startsWith(DEBUG_MESSAGE_PREFIX);
 }
 
-export function isPanelToHostMessage(value: unknown): value is PanelToHostMessage {
-    if (!isRecord(value) || typeof value.type !== 'string') return false;
-    switch (value.type) {
-        case 'error':
-        case 'info':
-            return typeof value.message === 'string';
-        case 'commandRequest':
-            return value.command === 'compile' || value.command === 'run' || value.command === 'step';
-        case 'highlightLine':
-            return typeof value.line === 'number';
-        case 'clearHighlight':
-            return true;
-        case 'dbg:stopped':
-            return typeof value.reason === 'string' && typeof value.threadId === 'number';
-        case 'dbg:terminated':
-            return true;
-        case 'dbg:threadStarted':
-            return typeof value.threadId === 'number' && typeof value.name === 'string';
-        case 'dbg:threadExited':
-            return typeof value.threadId === 'number';
-        case 'dbg:threads':
-            return typeof value.requestId === 'number' && Array.isArray(value.threads) &&
-                value.threads.every(isDebugThreadInfo);
-        case 'dbg:output':
-            return typeof value.output === 'string' &&
-                (value.threadId === undefined || typeof value.threadId === 'number');
-        case 'dbg:stackTrace':
-            return typeof value.requestId === 'number' && typeof value.threadId === 'number' &&
-                Array.isArray(value.frames);
-        case 'dbg:scopes':
-            return typeof value.requestId === 'number' && Array.isArray(value.scopes);
-        case 'dbg:variables':
-            return typeof value.requestId === 'number' && Array.isArray(value.variables);
-        case 'dbg:evaluate':
-            return typeof value.requestId === 'number' &&
-                (value.result === undefined || typeof value.result === 'string') &&
-                (value.error === undefined || typeof value.error === 'string');
-        default:
-            return false;
-    }
+function isDebugThreadInfo(value: unknown): value is DebugThreadInfo {
+    return isRecord(value) && isNumber(value.id) && isString(value.name) && isString(value.status) &&
+        isOptional(value.detail, isString);
 }
+
+function isDebugStackFrame(value: unknown): value is DebugStackFrame {
+    return isRecord(value) && isNumber(value.id) && isString(value.name) && isNumber(value.line) &&
+        isNumber(value.column);
+}
+
+function isDebugScope(value: unknown): value is DebugScope {
+    return isRecord(value) && isString(value.name) && isNumber(value.variablesReference) &&
+        typeof value.expensive === 'boolean';
+}
+
+function isDebugVariable(value: unknown): value is DebugVariable {
+    return isRecord(value) && isString(value.name) && isString(value.value) && isNumber(value.variablesReference);
+}
+
+const hasThreadId = (message: MessageFields) => isNumber(message.threadId);
+const hasRequestId = (message: MessageFields) => isNumber(message.requestId);
+
+/** Validates a message the simulator webview posts to the extension host. */
+export const isPanelToHostMessage = createMessageGuard<PanelToHostMessage>({
+    'error': message => isString(message.message),
+    'info': message => isString(message.message),
+    'commandRequest': message => message.command === 'compile' || message.command === 'run' || message.command === 'step',
+    'highlightLine': message => isNumber(message.line),
+    'clearHighlight': always,
+    'dbg:stopped': message => isString(message.reason) && hasThreadId(message) &&
+        isOptional(message.line, isNumber) && isOptional(message.column, isNumber) && isOptional(message.text, isString),
+    'dbg:terminated': always,
+    'dbg:threadStarted': message => hasThreadId(message) && isString(message.name),
+    'dbg:threadExited': hasThreadId,
+    'dbg:threads': message => hasRequestId(message) && isArrayOf(message.threads, isDebugThreadInfo),
+    'dbg:output': message => isString(message.output) && isOptional(message.category, isString) &&
+        isOptional(message.threadId, isNumber),
+    'dbg:stackTrace': message => hasRequestId(message) && hasThreadId(message) &&
+        isArrayOf(message.frames, isDebugStackFrame),
+    'dbg:scopes': message => hasRequestId(message) && isArrayOf(message.scopes, isDebugScope),
+    'dbg:variables': message => hasRequestId(message) && isArrayOf(message.variables, isDebugVariable),
+    'dbg:evaluate': message => hasRequestId(message) && isOptional(message.result, isString) &&
+        isOptional(message.error, isString),
+});
+
+/** Validates a message the extension host posts to the simulator webview. */
+export const isHostToPanelMessage = createMessageGuard<HostToPanelMessage>({
+    'loadProgram': message => isString(message.source) && isArrayOf(message.classSources, isString),
+    'loadTerrain': message => isString(message.terrain),
+    'resetTerrain': always,
+    'command': message => isSimulatorCommand(message.command),
+    'dbg:launch': message => isString(message.source) && isArrayOf(message.classSources, isString) &&
+        typeof message.stopOnEntry === 'boolean' && isArrayOf(message.breakpoints, isNumber),
+    'dbg:setBreakpoints': message => isArrayOf(message.lines, isNumber),
+    'dbg:continue': always,
+    'dbg:next': hasThreadId,
+    'dbg:stepIn': hasThreadId,
+    'dbg:stepOut': hasThreadId,
+    'dbg:pause': always,
+    'dbg:stackTrace': message => hasRequestId(message) && hasThreadId(message),
+    'dbg:threads': hasRequestId,
+    'dbg:scopes': message => hasRequestId(message) && isNumber(message.frameId),
+    'dbg:variables': message => hasRequestId(message) && isNumber(message.variablesReference),
+    'dbg:evaluate': message => hasRequestId(message) && isString(message.expression) &&
+        isOptional(message.frameId, isNumber),
+    'dbg:disconnect': always,
+});
 
 // ── Terrain editor webview ↔ extension host ──────────────────────────────────
 
@@ -140,11 +198,16 @@ export type TerrainEditorToHostMessage =
     | { type: 'ready' }
     | { type: 'terrainChanged'; content: string };
 
-/** Validates a message posted by the terrain editor webview to the extension host. */
-export function isTerrainEditorToHostMessage(value: unknown): value is TerrainEditorToHostMessage {
-    if (!isRecord(value)) return false;
-    return value.type === 'ready' || (value.type === 'terrainChanged' && typeof value.content === 'string');
-}
+/** Validates a message the terrain editor webview posts to the extension host. */
+export const isTerrainEditorToHostMessage = createMessageGuard<TerrainEditorToHostMessage>({
+    'ready': always,
+    'terrainChanged': message => isString(message.content),
+});
+
+/** Validates a message the extension host posts to the terrain editor webview. */
+export const isHostToTerrainEditorMessage = createMessageGuard<HostToTerrainEditorMessage>({
+    'loadTerrain': message => isString(message.terrain),
+});
 
 export function isSimulatorCommand(value: unknown): value is SimulatorCommand {
     return typeof value === 'string' && (SIMULATOR_COMMANDS as readonly string[]).includes(value);

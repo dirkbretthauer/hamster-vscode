@@ -8,6 +8,8 @@ const {
     isDebugMessage,
     isPanelToHostMessage,
     isTerrainEditorToHostMessage,
+    isHostToPanelMessage,
+    isHostToTerrainEditorMessage,
     isSimulatorCommand,
 } = loadTsModule('src/webviewProtocol.ts');
 
@@ -88,6 +90,66 @@ test('isPanelToHostMessage rejects malformed or unknown simulator-webview messag
     assert.equal(isPanelToHostMessage({ type: 'dbg:evaluate', requestId: 1, result: 42 }), false);
     assert.equal(isPanelToHostMessage({ type: 'notARealType' }), false);
     assert.equal(isPanelToHostMessage({ type: '__proto__' }), false);
+});
+
+test('isPanelToHostMessage checks each stack frame, scope and variable a debugger reply carries', () => {
+    const frame = { id: 1001, name: 'main', line: 3, column: 5 };
+    const scope = { name: 'Locals', variablesReference: 1001001, expensive: false };
+    const variable = { name: 'n', value: '3', variablesReference: 0 };
+    assert.equal(isPanelToHostMessage({ type: 'dbg:stackTrace', requestId: 1, threadId: 1, frames: [frame] }), true);
+    assert.equal(isPanelToHostMessage({ type: 'dbg:scopes', requestId: 1, scopes: [scope] }), true);
+    assert.equal(isPanelToHostMessage({ type: 'dbg:variables', requestId: 1, variables: [variable] }), true);
+
+    assert.equal(isPanelToHostMessage({
+        type: 'dbg:stackTrace', requestId: 1, threadId: 1, frames: [frame, { id: 2, name: 'run', column: 1 }],
+    }), false, 'every frame needs a line');
+    assert.equal(isPanelToHostMessage({
+        type: 'dbg:scopes', requestId: 1, scopes: [{ name: 'Locals', variablesReference: 1 }],
+    }), false, 'expensive required');
+    assert.equal(isPanelToHostMessage({
+        type: 'dbg:variables', requestId: 1, variables: [{ name: 'n', value: 3, variablesReference: 0 }],
+    }), false, 'the value is the formatted text');
+    assert.equal(isPanelToHostMessage({
+        type: 'dbg:stopped', reason: 'step', threadId: 1, line: '2',
+    }), false, 'line must be a number when present');
+});
+
+test('isHostToPanelMessage accepts what the extension host posts to the simulator webview', () => {
+    assert.equal(isHostToPanelMessage({ type: 'loadProgram', source: 'void main() {}', classSources: [] }), true);
+    assert.equal(isHostToPanelMessage({ type: 'loadTerrain', terrain: '10\n8\n' }), true);
+    assert.equal(isHostToPanelMessage({ type: 'resetTerrain' }), true);
+    assert.equal(isHostToPanelMessage({ type: 'command', command: 'stop' }), true);
+    assert.equal(isHostToPanelMessage({
+        type: 'dbg:launch', source: 'void main() {}', classSources: ['class A {}'], stopOnEntry: true, breakpoints: [2],
+    }), true);
+    assert.equal(isHostToPanelMessage({ type: 'dbg:setBreakpoints', lines: [] }), true);
+    assert.equal(isHostToPanelMessage({ type: 'dbg:next', threadId: 2 }), true);
+    assert.equal(isHostToPanelMessage({ type: 'dbg:stackTrace', requestId: 4, threadId: 1 }), true);
+    assert.equal(isHostToPanelMessage({ type: 'dbg:evaluate', requestId: 5, expression: 'n' }), true, 'frameId optional');
+    assert.equal(isHostToPanelMessage({ type: 'dbg:evaluate', requestId: 5, expression: 'n', frameId: 1001 }), true);
+    assert.equal(isHostToPanelMessage({ type: 'dbg:disconnect' }), true);
+});
+
+test('isHostToPanelMessage rejects malformed or unknown host messages', () => {
+    assert.equal(isHostToPanelMessage(null), false);
+    assert.equal(isHostToPanelMessage({ type: 'loadProgram', source: 'x' }), false, 'classSources required');
+    assert.equal(isHostToPanelMessage({ type: 'loadProgram', source: 'x', classSources: [1] }), false);
+    assert.equal(isHostToPanelMessage({ type: 'command', command: 'launch' }), false);
+    assert.equal(isHostToPanelMessage({
+        type: 'dbg:launch', source: 'x', classSources: [], stopOnEntry: 'yes', breakpoints: [],
+    }), false);
+    assert.equal(isHostToPanelMessage({ type: 'dbg:setBreakpoints', lines: ['2'] }), false);
+    assert.equal(isHostToPanelMessage({ type: 'dbg:stepIn' }), false, 'threadId required');
+    assert.equal(isHostToPanelMessage({ type: 'dbg:evaluate', requestId: 5, expression: 'n', frameId: '1' }), false);
+    assert.equal(isHostToPanelMessage({ type: 'dbg:stopped', reason: 'step', threadId: 1 }), false, 'a panel-to-host type');
+    assert.equal(isHostToPanelMessage({ type: 'toString' }), false);
+    assert.equal(isHostToPanelMessage({ type: '__proto__' }), false);
+});
+
+test('isHostToTerrainEditorMessage accepts only a well-formed loadTerrain', () => {
+    assert.equal(isHostToTerrainEditorMessage({ type: 'loadTerrain', terrain: '' }), true);
+    assert.equal(isHostToTerrainEditorMessage({ type: 'loadTerrain' }), false);
+    assert.equal(isHostToTerrainEditorMessage({ type: 'ready' }), false);
 });
 
 test('isTerrainEditorToHostMessage accepts ready and well-formed terrainChanged payloads', () => {

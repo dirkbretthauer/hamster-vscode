@@ -7,13 +7,14 @@
 import { createTerrainEditorEngine } from './engine.ts';
 import { createTerrainEditorRenderer } from './renderer.ts';
 import { eventToCell, updateHoverText, readCornAmount, type Cell } from '../shared/terrainHitTest.ts';
+import { isHostToTerrainEditorMessage, type TerrainEditorToHostMessage } from '../../webviewProtocol.ts';
 
 /** The reference's New-territory dialog default. */
 const NEW_TERRAIN_WIDTH = 10;
 const NEW_TERRAIN_HEIGHT = 10;
 
 export function bootstrap() {
-    const vscodeApi = acquireVsCodeApi();
+    const vscodeApi = acquireVsCodeApi<TerrainEditorToHostMessage>();
     // The HTML shell in `terrainEditor.ts` always has these elements.
     const canvas = document.getElementById('terrain') as HTMLCanvasElement;
     const ctx = canvas.getContext('2d')!;
@@ -67,7 +68,12 @@ export function bootstrap() {
 
     // ── External document changes ──
     window.addEventListener('message', event => {
-        if (event.data.type === 'loadTerrain') loadDocument(event.data.terrain);
+        const msg: unknown = event.data;
+        if (!isHostToTerrainEditorMessage(msg)) {
+            console.error('Hamster: ignoring malformed message from the extension host:', msg);
+            return;
+        }
+        loadDocument(msg.terrain);
     });
     // The embedded terrain is stale when VS Code rebuilds a hidden editor; the host answers with the document.
     vscodeApi.postMessage({ type: 'ready' });

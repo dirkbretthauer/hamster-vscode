@@ -14,7 +14,9 @@ import {
     isJavaCollection, isJavaObject,
 } from '../../../lang/hamster-java-value.ts';
 import type { JavaCollection } from '../../../lang/hamster-java-util.ts';
-import type { DebugHostToPanelMessage, DebugThreadInfo } from '../../webviewProtocol.ts';
+import type {
+    DebugHostToPanelMessage, DebugScope, DebugStackFrame, DebugThreadInfo, DebugVariable, PanelToHostMessage,
+} from '../../webviewProtocol.ts';
 import type { VsCodeApi } from '../globals.d.ts';
 import type { SimulatorEngine, SimulatorState } from './engine.ts';
 
@@ -89,7 +91,7 @@ function dbgFormatValue(v: unknown): string {
 }
 
 interface DebuggerDeps {
-    vscodeApi: VsCodeApi;
+    vscodeApi: VsCodeApi<PanelToHostMessage>;
     /** Simulator built-in API (start/reset). */
     engine: SimulatorEngine;
     /** Re-renders the canvas from current engine state. */
@@ -482,7 +484,7 @@ export function createDebuggerController({
     }
 
     function sendStackTrace(requestId: number, threadId: number) {
-        const frames: { id: number; name: string; line: number; column: number }[] = [];
+        const frames: DebugStackFrame[] = [];
         const id = Number(threadId) || MAIN_THREAD_ID;
         const state = threadStateFor(id);
         if (state && Array.isArray(state.frames) && state.frames.length > 0) {
@@ -508,7 +510,7 @@ export function createDebuggerController({
     }
 
     function sendScopes(requestId: number, frameId: number) {
-        const scopes = [
+        const scopes: DebugScope[] = [
             { name: 'Locals', variablesReference: LOCALS_BASE + (frameId | 0), expensive: false },
             { name: 'Globals', variablesReference: GLOBALS_VARIABLES_REFERENCE, expensive: false },
         ];
@@ -527,7 +529,7 @@ export function createDebuggerController({
     }
 
     function sendVariables(requestId: number, variablesReference: number) {
-        const vars: { name: string; value: string; variablesReference: number }[] = [];
+        const vars: DebugVariable[] = [];
         const push = (name: string, value: unknown) =>
             vars.push({ name, value: dbgFormatValue(value), variablesReference: referenceFor(value) });
 

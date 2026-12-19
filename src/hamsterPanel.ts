@@ -9,6 +9,7 @@ import {
     type HostToPanelMessage,
     type SimulatorCommand,
     isDebugMessage,
+    isDebugPanelToHostMessage,
     isPanelToHostMessage,
 } from './webviewProtocol';
 
@@ -159,16 +160,13 @@ export class HamsterPanel {
     }
 
     private handleMessage(msg: unknown) {
-        if (isDebugMessage(msg)) {
-            if (isPanelToHostMessage(msg)) {
-                this._onDidReceiveDebugMessage.fire(msg as DebugPanelToHostMessage);
-            } else {
-                console.error('Hamster: ignoring malformed debug message from simulator webview:', msg);
-            }
+        if (!isPanelToHostMessage(msg)) {
+            const kind = isDebugMessage(msg) ? 'debug message' : 'message';
+            console.error(`Hamster: ignoring malformed ${kind} from simulator webview:`, msg);
             return;
         }
-        if (!isPanelToHostMessage(msg)) {
-            console.error('Hamster: ignoring malformed message from simulator webview:', msg);
+        if (isDebugPanelToHostMessage(msg)) {
+            this._onDidReceiveDebugMessage.fire(msg);
             return;
         }
         switch (msg.type) {
