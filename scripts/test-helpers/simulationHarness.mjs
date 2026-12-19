@@ -2,9 +2,10 @@
  * Headless end-to-end harness for the Hamster simulator.
  *
  * Runs a real `.ham` program on a real `.ter` terrain through the real parser,
- * runner, scheduler, simulator engine and runtime adapter, then reports what
- * happened in the terrain. Everything below `src/webview/simulator/` is
- * DOM-free, so the whole stack runs under plain Node.
+ * runner, scheduler, simulator engine, runtime adapter and the webview's
+ * `ProgramSession`, then reports what happened in the terrain. Everything
+ * below `src/webview/simulator/` is DOM-free, so the whole stack runs under
+ * plain Node.
  *
  * Used by `test/simulationIntegration.test.mjs`; also importable from a script
  * to sweep a folder of programs (e.g. the reference corpus).
@@ -29,10 +30,10 @@ function loadSimulatorStack() {
         return {
             parser: await import('../../lang/hamster-parser.ts'),
             runner: await import('../../lang/hamster-runner.ts'),
-            scheduler: await import('../../lang/hamster-scheduler.ts'),
             terrain: await import('../../lang/hamster-terrain.ts'),
             engine: await import('../../src/webview/simulator/engine.ts'),
             runtime: await import('../../src/webview/simulator/runtime.ts'),
+            session: await import('../../src/webview/simulator/session.ts'),
         };
     })();
     return stackPromise;
@@ -182,14 +183,14 @@ export async function runSimulation({
         readTerminalValue,
     });
 
-    const ast = stack.parser.parseProgram(program);
-    const moduleAsts = classModules.map(source =>
-        stack.parser.parseProgram(source, { requireMain: false, strict: true }));
-    const state = stack.runner.createRunnerState(ast, hamsterRuntime, moduleAsts, {
-        createScheduler: programState =>
-            stack.scheduler.createScheduler(programState, { random: seededRandom(seed), now }),
+    // The webview's own ProgramSession, with a seeded scheduler.
+    const session = stack.session.createProgramSession({
+        runtime: hamsterRuntime,
+        schedulerOptions: { random: seededRandom(seed), now },
     });
-    const scheduler = state.programState.scheduler;
+    session.load(program, classModules);
+    session.start();
+    const scheduler = session.scheduler();
 
     engine.start();
 
@@ -198,7 +199,7 @@ export async function runSimulation({
     let result;
     let unansweredPrompt = null;
     while (true) {
-        result = scheduler.step();
+        result = session.step();
         for (const event of result.events) {
             // As the simulator log shows it: the exception text plus its `at` lines.
             if (event.kind === 'error') errors.push(stack.runner.formatUncaughtError(event.error));
@@ -206,7 +207,7 @@ export async function runSimulation({
         if (result.status === 'needsInput') {
             if (pending.length === 0) { unansweredPrompt = result.message; break; }
             engine.provideInput(pending.shift());
-            scheduler.provideInput(result.thread);
+            session.releaseInputThread();
         }
         if (result.status === 'finished' || result.status === 'deadlocked') break;
         ++steps;
