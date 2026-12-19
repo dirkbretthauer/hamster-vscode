@@ -524,7 +524,7 @@ test('AtomicBoolean compareAndSet spin loops yield so competing hamsters can mak
         'critical', 'critical', 'critical', 'critical',
         'critical', 'critical', 'critical', 'critical', '1',
     ]);
-    assert.equal(run.scheduler.threads().length, 3);
+    assert.equal(run.scheduler.allThreads().length, 3);
 });
 
 test('an unsynchronized shared counter can go wrong where a synchronized one cannot', async () => {
@@ -560,7 +560,7 @@ test('an unsynchronized shared counter can go wrong where a synchronized one can
         });
         assert.equal(run.status, 'finished');
         assert.equal(
-            run.scheduler.threads()[0].state.staticFields.get('Counter').get('total'), 12,
+            run.scheduler.allThreads()[0].state.staticFields.get('Counter').get('total'), 12,
             'the protected counter must be exact on seed ' + seed
         );
     }
@@ -902,7 +902,7 @@ test('Territorium.getKachel returns one lock object per tile that synchronized b
         });
         assert.deepEqual(run.errors, []);
         assert.equal(
-            run.scheduler.threads()[0].state.staticFields.get('Counter').get('total'), 12,
+            run.scheduler.allThreads()[0].state.staticFields.get('Counter').get('total'), 12,
             'the tile lock must exclude the other hamster on seed ' + seed
         );
     }

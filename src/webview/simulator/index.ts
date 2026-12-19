@@ -240,7 +240,7 @@ export function bootstrap() {
                 return { hasMore: true, delayMs: 0 };
             }
             if (result.status === 'deadlocked') {
-                appendLog(result.report || 'All hamsters are blocked', true);
+                appendLog(result.report, true);
                 statusEl.textContent = 'Deadlocked';
                 vscodeApi.postMessage({ type: 'clearHighlight' });
                 return { hasMore: false, delayMs: 0 };

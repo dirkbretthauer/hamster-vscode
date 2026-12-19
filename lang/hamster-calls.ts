@@ -289,7 +289,7 @@ export function createCalls(interpreter: Interpreter) {
         // object per class, so class-level locking needs no special case.
         // A lock is only chosen when a scheduler is attached.
         const lock = synchronizedMethodLock(fn, state, receiver, className);
-        if (lock) yield* state.scheduler!.enterMonitor(lock);
+        if (lock) yield* state.scheduler!.locks.enterMonitor(lock);
         try {
             if (!fn.body) {
                 throw new Error('Cannot invoke abstract method ' + fn.name);
@@ -303,7 +303,7 @@ export function createCalls(interpreter: Interpreter) {
             recordErrorStack(error, state);
             throw error;
         } finally {
-            if (lock) state.scheduler!.exitMonitor(lock);
+            if (lock) state.scheduler!.locks.exitMonitor(lock);
             state.scopes.pop();
             state.frames.pop();
         }

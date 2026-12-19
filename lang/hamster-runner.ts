@@ -582,13 +582,13 @@ function* executeStatementGen(
                 // No scheduler attached (debugger evaluation): nothing to exclude.
                 return yield* executeStatementGen(node.body, state, callDepth);
             }
-            yield* state.scheduler.enterMonitor(lock);
+            yield* state.scheduler.locks.enterMonitor(lock);
             try {
                 return yield* executeStatementGen(node.body, state, callDepth);
             } finally {
                 // Released on every exit path, including an exception unwinding
                 // out of the section or the thread being terminated.
-                state.scheduler.exitMonitor(lock);
+                state.scheduler.locks.exitMonitor(lock);
             }
         }
 

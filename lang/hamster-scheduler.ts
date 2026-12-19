@@ -16,9 +16,9 @@ import {
 import {
     ThreadStatus, BLOCKED_YIELD, park, interruptedError, schedulerError,
 } from './hamster-parking.ts';
-import { createLocks } from './hamster-locks.ts';
-import { createCoordinators, isCoordinatorRecord } from './hamster-coordinators.ts';
-import { createTimers } from './hamster-timers.ts';
+import { createLocks, type LockOperations } from './hamster-locks.ts';
+import { createCoordinators, isCoordinatorRecord, type CoordinatorOperations } from './hamster-coordinators.ts';
+import { createTimers, type TimerOperations } from './hamster-timers.ts';
 import type { FunctionDeclaration } from './hamster-parser.ts';
 import type {
     ProgramState, RunnerGenerator, SchedulerThread, SteppedYield, ThreadState,
@@ -67,16 +67,23 @@ export interface SchedulerContext {
     currentThread(): SchedulerThread | null;
     /** The step at which a wait of `milliseconds` ends. */
     wakeStepAfter(milliseconds: number): number;
-    requireThreadCapacity(): void;
-    addThread(name: string, hamster: unknown, state: ThreadState, settings?: ThreadSettings): SchedulerThread;
-    markStarted(thread: SchedulerThread): void;
+    /**
+     * Creates and starts a library thread, such as a pool worker or a `Timer`
+     * thread, whose body is `makeBody(state)`. The body runs from the next step,
+     * so the caller can record the returned thread first.
+     */
+    startWorkerThread(
+        name: string,
+        makeBody: (state: ThreadState) => RunnerGenerator<unknown>,
+        settings?: ThreadSettings,
+    ): SchedulerThread;
     interrupt(target: SchedulerThread | null): void;
     currentTimeMillis(): number;
     /** The first step at which the simulation clock reaches `epochMillis`. */
     stepAtMillis(epochMillis: number): number;
 }
 
-interface ThreadSettings {
+export interface ThreadSettings {
     daemon?: boolean;
     priority?: number;
 }
@@ -92,14 +99,82 @@ export type SchedulerEvent =
     | { kind: 'started' | 'exited'; threadId: number; name: string }
     | { kind: 'error'; threadId: number; name: string; error: unknown };
 
-export interface StepResult {
-    status: 'finished' | 'progressed' | 'needsInput' | 'deadlocked' | 'stopped';
+/** What every step reports: the thread it ran, if any, its last instruction, and thread events. */
+interface StepOutcome {
     thread: SchedulerThread | null;
     instruction: SteppedYield | null;
     events: SchedulerEvent[];
-    report: string | null;
-    /** The input prompt, for `needsInput`. */
-    message?: string;
+}
+
+export type StepResult =
+    /** A thread ran, or the clock moved on while every thread waited, which leaves `thread` null. */
+    | StepOutcome & { status: 'progressed' }
+    /** Every non-daemon thread has ended. */
+    | StepOutcome & { status: 'finished' }
+    /** `thread` waits for terminal input. */
+    | StepOutcome & { status: 'needsInput'; thread: SchedulerThread; message: string }
+    /** Nothing can run, no timer is pending and nobody waits for input. */
+    | StepOutcome & { status: 'deadlocked'; thread: null; instruction: null; report: string };
+
+/**
+ * `java.lang.Thread` operations the runner calls: starting, sleeping,
+ * joining and interrupting threads, and the settings a program makes on a
+ * thread object before `start()` creates its thread.
+ */
+export interface ThreadOperations {
+    threadFor(object: unknown): SchedulerThread | null;
+    /** A `Thread.currentThread()` value the program can call `getName()` on. */
+    currentThreadHandle(): unknown;
+    setPendingDaemon(object: unknown, value: unknown): void;
+    pendingDaemon(object: unknown): boolean;
+    setPendingPriority(object: unknown, priority: number, thread: SchedulerThread | null): void;
+    pendingPriority(object: unknown): number;
+    setThreadName(object: unknown, name: string, thread: SchedulerThread | null): void;
+    pendingName(object: unknown, fallback: string | null | undefined): string;
+    /** A NEW thread that runs `runMethod` on `hamster`. */
+    spawn(hamster: unknown, runMethod: FunctionDeclaration | null, name: string | null): SchedulerThread;
+    /** A NEW thread whose body is `makeBody(state)`, for `new Thread(runnable)`. */
+    spawnNative(owner: unknown, makeBody: (state: ThreadState) => RunnerGenerator<unknown>, name: string): SchedulerThread;
+    start(thread: SchedulerThread): void;
+    yieldNow(): RunnerGenerator<void>;
+    sleep(milliseconds: number): RunnerGenerator<void>;
+    join(target: SchedulerThread | null, milliseconds: number): RunnerGenerator<void>;
+    interrupt(target: SchedulerThread | null): void;
+    isInterrupted(target: SchedulerThread | null): boolean;
+    /** Reads and clears the current thread's flag, as `Thread.interrupted()` does. */
+    consumeInterrupted(): boolean;
+    stopThread(target: SchedulerThread | null): void;
+}
+
+/**
+ * The scheduler a program's threads share, reached through
+ * `programState.scheduler`. The top level runs and inspects the program;
+ * each Java facility the runner blocks on has its own group.
+ */
+export interface Scheduler {
+    readonly ThreadStatus: typeof ThreadStatus;
+    /** Registers the already-built main thread state as thread 1. */
+    registerMain(mainState: ThreadState): SchedulerThread;
+    /** Advances at most one thread by at most one runner step. */
+    step(options?: StepOptions): StepResult;
+    /** Resolves a thread parked on terminal input. */
+    provideInput(thread?: SchedulerThread | null): void;
+    reset(): void;
+    isFinished(): boolean;
+    isDeadlocked(): boolean;
+    deadlockReport(): string | null;
+    current(): SchedulerThread | null;
+    allThreads(): SchedulerThread[];
+    liveThreads(): SchedulerThread[];
+    threadById(id: unknown): SchedulerThread | null;
+    stepCount(): number;
+    /** Epoch milliseconds on the simulation clock. */
+    currentTimeMillis(): number;
+
+    readonly threads: ThreadOperations;
+    readonly locks: LockOperations;
+    readonly coordinators: CoordinatorOperations;
+    readonly timers: TimerOperations;
 }
 
 function durationToSteps(milliseconds: unknown): number {
@@ -108,7 +183,7 @@ function durationToSteps(milliseconds: unknown): number {
     return Math.max(1, Math.round(ms * STEPS_PER_MILLISECOND));
 }
 
-export function createScheduler(programState: ProgramState, options: SchedulerOptions = {}) {
+export function createScheduler(programState: ProgramState, options: SchedulerOptions = {}): Scheduler {
     const random = typeof options.random === 'function' ? options.random : Math.random;
     const maxThreads = options.maxThreads || DEFAULT_MAX_THREADS;
     const now = typeof options.now === 'function' ? options.now : () => Date.now();
@@ -357,10 +432,13 @@ export function createScheduler(programState: ProgramState, options: SchedulerOp
         programState,
         currentThread: () => current,
         wakeStepAfter: milliseconds => stepCount + durationToSteps(milliseconds),
-        requireThreadCapacity,
-        addThread,
-        markStarted,
-        interrupt: target => scheduler.interrupt(target),
+        startWorkerThread(name, makeBody, settings) {
+            requireThreadCapacity();
+            const thread = addThread(name, null, createNativeThreadState(programState, makeBody), settings);
+            markStarted(thread);
+            return thread;
+        },
+        interrupt: target => threadOperations.interrupt(target),
         currentTimeMillis,
         stepAtMillis,
     };
@@ -368,122 +446,7 @@ export function createScheduler(programState: ProgramState, options: SchedulerOp
     const coordinators = createCoordinators(context);
     const timers = createTimers(context);
 
-    const scheduler = {
-        ThreadStatus,
-
-        /** Registers the already-built main thread state as thread 1. */
-        registerMain(mainState: ThreadState): SchedulerThread {
-            const thread = addThread(MAIN_THREAD_NAME, null, mainState);
-            current = thread;
-            markStarted(thread);
-            return thread;
-        },
-
-        currentThread(): SchedulerThread | null {
-            return current;
-        },
-
-        threads(): SchedulerThread[] { return [...threads]; },
-        liveThreads(): SchedulerThread[] { return liveThreads(); },
-        current(): SchedulerThread | null { return current; },
-        threadById(id: unknown): SchedulerThread | null { return threads.find(thread => thread.id === Number(id)) || null; },
-        isFinished,
-        deadlockReport,
-        isDeadlocked,
-        stepCount(): number { return stepCount; },
-        currentTimeMillis,
-
-        reset(): void {
-            threads.length = 0;
-            nextThreadId = 1;
-            current = null;
-            stepCount = 0;
-            pendingEvents = [];
-            pendingSettings.clear();
-            locks.reset();
-            coordinators.reset();
-            timers.reset();
-            clockOriginMillis = now();
-        },
-
-        /**
-         * Advance at most one thread by at most one runner step, so the callers'
-         * batching and speed pacing keep working unchanged.
-         */
-        step(opts?: StepOptions): StepResult {
-            wakeExpiredTimers();
-
-            const thread = pick();
-            if (!thread) {
-                if (isFinished()) {
-                    terminateDaemons();
-                    return { status: 'finished', thread: null, instruction: null, events: drainEvents(), report: null };
-                }
-                if (hasPendingTimer()) {
-                    // Nothing runnable but a timer is pending: let the clock advance.
-                    advanceIdleClock();
-                    return { status: 'progressed', thread: null, instruction: null, events: drainEvents(), report: null };
-                }
-                if (hasPendingInput()) {
-                    // hasPendingInput found such a thread.
-                    const waiting = threads.find(t => t.pendingInput !== null && t.status !== ThreadStatus.TERMINATED)!;
-                    return {
-                        status: 'needsInput', thread: waiting, instruction: null,
-                        events: drainEvents(), report: null, message: waiting.pendingInput!.message,
-                    };
-                }
-                return { status: 'deadlocked', thread: null, instruction: null, events: drainEvents(), report: deadlockReport() };
-            }
-
-            current = thread;
-            thread.status = ThreadStatus.RUNNING;
-            stepCount++;
-
-            let progressed: boolean;
-            try {
-                progressed = executeRunnerStep(thread.state, opts);
-            } catch (error) {
-                if (error instanceof RunnerPause) {
-                    thread.pendingInput = { message: error.message };
-                    thread.status = ThreadStatus.RUNNABLE;
-                    return {
-                        status: 'needsInput', thread, instruction: thread.state.lastInstruction,
-                        events: drainEvents(), report: null, message: error.message,
-                    };
-                }
-                // An uncaught error kills only this thread (FR-008).
-                terminate(thread, error);
-                return {
-                    status: 'progressed', thread, instruction: thread.state.lastInstruction,
-                    events: drainEvents(), report: null,
-                };
-            }
-
-            if (!progressed) {
-                terminate(thread, null);
-            } else if (thread.status === ThreadStatus.RUNNING) {
-                thread.status = ThreadStatus.RUNNABLE;
-            }
-
-            if (isFinished()) terminateDaemons();
-
-            return {
-                status: isFinished() ? 'finished' : 'progressed',
-                thread,
-                instruction: thread.state.lastInstruction,
-                events: drainEvents(),
-                report: null,
-            };
-        },
-
-        /** Resolves a thread parked on terminal input. */
-        provideInput(thread?: SchedulerThread | null): void {
-            const target = thread || threads.find(t => t.pendingInput !== null);
-            if (target) target.pendingInput = null;
-        },
-
-        // ── thread operations called by the runner ──────────────────────────
-
+    const threadOperations: ThreadOperations = {
         threadFor(object: unknown): SchedulerThread | null {
             return threads.find(thread => thread.hamster === object) || null;
         },
@@ -602,8 +565,6 @@ export function createScheduler(programState: ProgramState, options: SchedulerOp
             terminate(target, null);
         },
 
-        // ── java.util.Thread with a Runnable target, called by the runner ───
-
         /** A thread whose body is `makeBody(state)`, for `new Thread(runnable)`. Not started yet. */
         spawnNative(owner: unknown, makeBody: (state: ThreadState) => RunnerGenerator<unknown>, name: string): SchedulerThread {
             requireThreadCapacity();
@@ -611,10 +572,124 @@ export function createScheduler(programState: ProgramState, options: SchedulerOp
             const settings = settingsFor(owner);
             return addThread(settings.name || name, owner, state, settings);
         },
+    };
 
-        ...locks.operations,
-        ...coordinators.operations,
-        ...timers.operations,
+
+    const scheduler: Scheduler = {
+        ThreadStatus,
+
+        /** Registers the already-built main thread state as thread 1. */
+        registerMain(mainState: ThreadState): SchedulerThread {
+            const thread = addThread(MAIN_THREAD_NAME, null, mainState);
+            current = thread;
+            markStarted(thread);
+            return thread;
+        },
+
+        allThreads(): SchedulerThread[] { return [...threads]; },
+        liveThreads(): SchedulerThread[] { return liveThreads(); },
+        current(): SchedulerThread | null { return current; },
+        threadById(id: unknown): SchedulerThread | null { return threads.find(thread => thread.id === Number(id)) || null; },
+        isFinished,
+        deadlockReport,
+        isDeadlocked,
+        stepCount(): number { return stepCount; },
+        currentTimeMillis,
+
+        reset(): void {
+            threads.length = 0;
+            nextThreadId = 1;
+            current = null;
+            stepCount = 0;
+            pendingEvents = [];
+            pendingSettings.clear();
+            locks.reset();
+            coordinators.reset();
+            timers.reset();
+            clockOriginMillis = now();
+        },
+
+        /**
+         * Advance at most one thread by at most one runner step, so the callers'
+         * batching and speed pacing keep working unchanged.
+         */
+        step(opts?: StepOptions): StepResult {
+            wakeExpiredTimers();
+
+            const thread = pick();
+            if (!thread) {
+                if (isFinished()) {
+                    terminateDaemons();
+                    return { status: 'finished', thread: null, instruction: null, events: drainEvents() };
+                }
+                if (hasPendingTimer()) {
+                    // Nothing runnable but a timer is pending: let the clock advance.
+                    advanceIdleClock();
+                    return { status: 'progressed', thread: null, instruction: null, events: drainEvents() };
+                }
+                if (hasPendingInput()) {
+                    // hasPendingInput found such a thread.
+                    const waiting = threads.find(t => t.pendingInput !== null && t.status !== ThreadStatus.TERMINATED)!;
+                    return {
+                        status: 'needsInput', thread: waiting, instruction: null,
+                        events: drainEvents(), message: waiting.pendingInput!.message,
+                    };
+                }
+                // Not finished, so a live thread is stuck and the report names it.
+                return { status: 'deadlocked', thread: null, instruction: null, events: drainEvents(), report: deadlockReport()! };
+            }
+
+            current = thread;
+            thread.status = ThreadStatus.RUNNING;
+            stepCount++;
+
+            let progressed: boolean;
+            try {
+                progressed = executeRunnerStep(thread.state, opts);
+            } catch (error) {
+                if (error instanceof RunnerPause) {
+                    thread.pendingInput = { message: error.message };
+                    thread.status = ThreadStatus.RUNNABLE;
+                    return {
+                        status: 'needsInput', thread, instruction: thread.state.lastInstruction,
+                        events: drainEvents(), message: error.message,
+                    };
+                }
+                // An uncaught error kills only this thread (FR-008).
+                terminate(thread, error);
+                return {
+                    status: 'progressed', thread, instruction: thread.state.lastInstruction,
+                    events: drainEvents(),
+                };
+            }
+
+            if (!progressed) {
+                terminate(thread, null);
+            } else if (thread.status === ThreadStatus.RUNNING) {
+                thread.status = ThreadStatus.RUNNABLE;
+            }
+
+            if (isFinished()) terminateDaemons();
+
+            return {
+                status: isFinished() ? 'finished' : 'progressed',
+                thread,
+                instruction: thread.state.lastInstruction,
+                events: drainEvents(),
+            };
+        },
+
+        /** Resolves a thread parked on terminal input. */
+        provideInput(thread?: SchedulerThread | null): void {
+            const target = thread || threads.find(t => t.pendingInput !== null);
+            if (target) target.pendingInput = null;
+        },
+
+
+        threads: threadOperations,
+        locks: locks.operations,
+        coordinators: coordinators.operations,
+        timers: timers.operations,
     };
 
     programState.scheduler = scheduler;

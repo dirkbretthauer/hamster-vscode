@@ -52,6 +52,26 @@ export interface ConditionObject {
     className: 'Condition';
 }
 
+/** Monitors, `ReentrantLock`, `Condition` and `Semaphore`: the scheduler's `locks` facility. */
+export interface LockOperations {
+    enterMonitor(lock: unknown): RunnerGenerator<void>;
+    exitMonitor(lock: unknown): void;
+    monitorWait(lock: unknown, milliseconds: number): RunnerGenerator<void>;
+    monitorNotify(lock: unknown, all: boolean): void;
+    semaphoreAcquire(semaphore: SemaphoreObject, permits?: unknown, interruptible?: boolean): RunnerGenerator<void>;
+    semaphoreRelease(semaphore: SemaphoreObject, permits?: unknown): void;
+    semaphoreAvailablePermits(semaphore: SemaphoreObject): number;
+    lock(lock: unknown): RunnerGenerator<void>;
+    tryLock(lock: unknown): boolean;
+    unlock(lock: unknown): void;
+    lockIsLocked(lock: unknown): boolean;
+    lockIsHeldByCurrentThread(lock: unknown): boolean;
+    lockHoldCount(lock: unknown): number;
+    newCondition(lock: unknown): ConditionObject;
+    conditionAwait(condition: unknown): RunnerGenerator<void>;
+    conditionSignal(condition: unknown, all?: boolean): void;
+}
+
 /** A record a thread blocked on a lock-like object waits on. */
 export type LockRecord = MonitorRecord | ReentrantLockRecord | SemaphoreRecord | ConditionRecord;
 
@@ -179,7 +199,7 @@ export function createLocks(context: Pick<SchedulerContext, 'programState' | 'cu
         admitNextLockOwner(lock);
     }
 
-    const operations = {
+    const operations: LockOperations = {
         // ── monitors ────────────────────────────────────────────────────────
 
         *enterMonitor(lock: unknown): RunnerGenerator<void> {
@@ -261,8 +281,6 @@ export function createLocks(context: Pick<SchedulerContext, 'programState' | 'cu
                 monitor.entryQueue.push(woken);
             }
         },
-
-        monitorFor,
 
         // ── java.util.concurrent synchronization primitives ────────────────
 

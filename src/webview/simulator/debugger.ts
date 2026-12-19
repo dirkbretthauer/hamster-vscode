@@ -308,7 +308,7 @@ export function createDebuggerController({
                         return;
                     }
                     if (result.status === 'deadlocked') {
-                        const report = result.report || 'All hamsters are blocked';
+                        const report = result.report;
                         appendLog(report, true);
                         vscodeApi.postMessage({
                             type: 'dbg:output', category: 'stderr', output: report + '\n',
@@ -405,7 +405,7 @@ export function createDebuggerController({
                 }
                 if (result.status === 'finished') { render(); terminate(); return; }
                 if (result.status === 'deadlocked') {
-                    const report = result.report || 'All hamsters are blocked';
+                    const report = result.report;
                     dbgRunning = false;
                     render();
                     appendLog(report, true);

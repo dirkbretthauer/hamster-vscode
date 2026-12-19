@@ -227,10 +227,13 @@ A started hamster is its own cooperatively-scheduled thread, matching the refere
 `IHamster extends Thread` and every hamster command is a scheduling point.
 - `lang/hamster-scheduler.ts` owns threads, their life cycle, and the simulation clock. Imports flow
   one way: the scheduler imports the runner; the runner reaches it at runtime via
-  `programState.scheduler`. Its scheduler object spreads in the `operations` of
-  `createLocks`/`createCoordinators`/`createTimers` (`hamster-locks.ts`, `hamster-coordinators.ts`,
-  `hamster-timers.ts`), which get a context from the scheduler instead of importing it, and keep
-  their own records and `reset()`. Every blocked thread waits in `park()` from
+  `programState.scheduler`. The `Scheduler` interface keeps stepping, the clock and thread queries
+  at its top level and groups the rest by facility: `scheduler.threads` (`ThreadOperations`), and
+  the `operations` of `createLocks`/`createCoordinators`/`createTimers` as `scheduler.locks`,
+  `scheduler.coordinators` and `scheduler.timers` (`hamster-locks.ts`, `hamster-coordinators.ts`,
+  `hamster-timers.ts`). A new operation goes into its facility's interface. Those modules get a
+  `SchedulerContext` from the scheduler instead of importing it or the runner, start their worker
+  threads through `context.startWorkerThread`, and keep their own records and `reset()`. Every blocked thread waits in `park()` from
   `hamster-parking.ts`; add new blocking operations through it (or `parkWaiter` for coordinator
   records) rather than another yield loop. Only idle pool workers (`takePoolTask`) keep their own
   loop, because they ignore interrupts and re-park.
@@ -270,7 +273,7 @@ A started hamster is its own cooperatively-scheduled thread, matching the refere
   the last arriver installs the next generation. Interrupts wake coordinator waiters, which then
   throw `InterruptedException`; terminating a barrier waiter breaks the barrier.
 - `FutureTask`s and executors are coordinator records too, with `CONCURRENT_METHODS` entries. `runRunnableGen` runs any `Runnable` target, a FutureTask included,
-  for `new Thread(target)` (started through `scheduler.spawnNative`) and for pool threads
+  for `new Thread(target)` (started through `scheduler.threads.spawnNative`) and for pool threads
   (`poolWorkerBody`). Idle pool threads are daemons, so a program without `shutdown()` can finish.
 
 ### Removed

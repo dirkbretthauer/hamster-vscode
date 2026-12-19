@@ -53,8 +53,10 @@ programs (`.ham` files) with an integrated simulator webview, terrain editor, an
     none of them imports the runner
   - `hamster-scheduler.ts` – the cooperative scheduler: thread records and picking, thread life
     cycle, the simulation clock, deadlock reporting and `step()`. It imports the runner (the
-    runner reaches it only through `programState.scheduler`) and builds its scheduler object from
-    three modules it passes a shared context (current thread, thread creation, clock):
+    runner reaches it only through `programState.scheduler`). Its `Scheduler` interface groups the
+    operations by facility (`threads`, `locks`, `coordinators`, `timers`). The last three come
+    from modules it passes a shared context (current thread, thread creation, clock), so that
+    only the scheduler imports the runner:
     `hamster-locks.ts` (monitors, `ReentrantLock`, `Condition`, `Semaphore`),
     `hamster-coordinators.ts` (latches, barriers, exchangers, blocking queues, `FutureTask`s and
     thread pools) and `hamster-timers.ts` (`java.util.Timer`). All four share

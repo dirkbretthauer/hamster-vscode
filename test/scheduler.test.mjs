@@ -139,7 +139,7 @@ test('every thread shares the one globals scope and the one static field table',
         }
         void main() { W a = new W(); a.start(); }
     `);
-    const all = scheduler.threads();
+    const all = scheduler.allThreads();
     assert.equal(all.length, 2, 'main plus one started hamster');
     for (const thread of all) {
         assert.equal(thread.state.scopes[0], state.programState.globalScope,
@@ -160,10 +160,10 @@ test('weighted selection favours higher priority without starving anyone', async
     });
     const scheduler = state.programState.scheduler;
 
-    const low = scheduler.spawn({ __className: 'Low' }, null, 'Low');
-    const high = scheduler.spawn({ __className: 'High' }, null, 'High');
-    scheduler.start(low);
-    scheduler.start(high);
+    const low = scheduler.threads.spawn({ __className: 'Low' }, null, 'Low');
+    const high = scheduler.threads.spawn({ __className: 'High' }, null, 'High');
+    scheduler.threads.start(low);
+    scheduler.threads.start(high);
     low.priority = schedulerModule.MIN_PRIORITY;
     high.priority = schedulerModule.MAX_PRIORITY;
     scheduler.threadById(1).status = schedulerModule.ThreadStatus.TERMINATED;

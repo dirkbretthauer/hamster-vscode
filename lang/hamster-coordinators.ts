@@ -3,7 +3,6 @@
  * barriers, exchangers, blocking queues, FutureTasks and thread pools. Each is
  * a record keyed by its runtime object whose waiters park in `parkWaiter`.
  */
-import { createNativeThreadState } from './hamster-runner.ts';
 import {
     ThreadStatus, BLOCKED_YIELD, parkWaiter, wakeWaiter, removeWaiter, throwIfInterrupted,
     interruptedError, javaException,
@@ -55,6 +54,41 @@ export interface FutureOutcome {
 }
 
 type RunTask = (task: unknown, state: ThreadState) => RunnerGenerator<unknown>;
+
+/**
+ * Latches, barriers, exchangers, blocking queues, `FutureTask`s and thread
+ * pools: the scheduler's `coordinators` facility.
+ */
+export interface CoordinatorOperations {
+    latchAwait(latch: CountDownLatchObject): RunnerGenerator<void>;
+    latchCountDown(latch: CountDownLatchObject): void;
+    latchCount(latch: CountDownLatchObject): number;
+    /** Returns the arrival index; the last thread to arrive runs `runBarrierAction` first. */
+    barrierAwait(barrier: CyclicBarrierObject, runBarrierAction: (() => RunnerGenerator<unknown>) | null): RunnerGenerator<number>;
+    barrierReset(barrier: CyclicBarrierObject): void;
+    barrierParties(barrier: CyclicBarrierObject): number;
+    barrierNumberWaiting(barrier: CyclicBarrierObject): number;
+    barrierIsBroken(barrier: CyclicBarrierObject): boolean;
+    exchange(exchanger: LibraryObject, item: unknown): RunnerGenerator<unknown>;
+    queuePut(queue: BlockingQueueObject, item: unknown): RunnerGenerator<void>;
+    queueTake(queue: BlockingQueueObject): RunnerGenerator<unknown>;
+    queueOffer(queue: BlockingQueueObject, item: unknown): boolean;
+    queuePoll(queue: BlockingQueueObject): unknown;
+    queuePeek(queue: BlockingQueueObject): unknown;
+    queueSize(queue: BlockingQueueObject): number;
+    queueRemainingCapacity(queue: BlockingQueueObject): number;
+    queueClear(queue: BlockingQueueObject): void;
+    futureTaskClaim(future: FutureTaskObject): boolean;
+    futureTaskSettle(future: FutureTaskObject, outcome: FutureOutcome): void;
+    futureTaskCancel(future: FutureTaskObject, mayInterruptIfRunning: boolean): boolean;
+    futureTaskStatus(future: FutureTaskObject): { isDone: boolean; isCancelled: boolean; outcome: FutureOutcome | null };
+    futureTaskAwait(future: FutureTaskObject): RunnerGenerator<void>;
+    executorExecute(executor: ExecutorServiceObject, task: unknown, runTask: RunTask): void;
+    executorShutdown(executor: ExecutorServiceObject): void;
+    executorShutdownNow(executor: ExecutorServiceObject): unknown[];
+    executorIsShutdown(executor: ExecutorServiceObject): boolean;
+    executorIsTerminated(executor: ExecutorServiceObject): boolean;
+}
 
 interface CoordinatorBase {
     className: string;
@@ -120,9 +154,9 @@ export function isCoordinatorRecord(record: unknown): record is CoordinatorRecor
 
 export function createCoordinators(context: Pick<
     SchedulerContext,
-    'programState' | 'currentThread' | 'requireThreadCapacity' | 'addThread' | 'markStarted' | 'interrupt'
+    'currentThread' | 'startWorkerThread' | 'interrupt'
 >) {
-    const { programState, currentThread: optionalCurrentThread, requireThreadCapacity, addThread, markStarted, interrupt } = context;
+    const { currentThread: optionalCurrentThread, startWorkerThread, interrupt } = context;
     // Coordinator operations run on a scheduler thread, so one is always current.
     const currentThread = () => optionalCurrentThread()!;
     /** Latch/barrier/exchanger/blocking-queue object → its waiter record. */
@@ -301,13 +335,9 @@ export function createCoordinators(context: Pick<
     // ── thread pools (ExecutorService) ──────────────────────────────────────
 
     function startPoolWorker(record: ExecutorRecord, firstTask: unknown): void {
-        requireThreadCapacity();
         const name = `pool-${record.poolNumber}-thread-${record.nextWorkerNumber++}`;
-        const state = createNativeThreadState(programState,
-            threadState => poolWorkerBody(record, firstTask, threadState));
-        const thread = addThread(name, null, state);
+        const thread = startWorkerThread(name, threadState => poolWorkerBody(record, firstTask, threadState));
         record.workers.add(thread);
-        markStarted(thread);
     }
 
     /**
@@ -332,7 +362,7 @@ export function createCoordinators(context: Pick<
     }
 
     function* poolWorkerBody(record: ExecutorRecord, firstTask: unknown, state: ThreadState): RunnerGenerator<void> {
-        // addThread registers the thread before its body first runs.
+        // startWorkerThread registers the thread before its body first runs.
         const thread = state.thread!;
         try {
             for (let task = firstTask; task; task = yield* takePoolTask(record, thread)) {
@@ -349,7 +379,7 @@ export function createCoordinators(context: Pick<
         }
     }
 
-    const operations = {
+    const operations: CoordinatorOperations = {
         // ── CountDownLatch / CyclicBarrier / Exchanger / BlockingQueue ──────
 
         *latchAwait(latch: CountDownLatchObject): RunnerGenerator<void> {
