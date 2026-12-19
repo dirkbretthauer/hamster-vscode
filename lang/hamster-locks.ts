@@ -139,16 +139,6 @@ export function createLocks(context: Pick<SchedulerContext, 'programState' | 'cu
         next.pendingReentryDepth = 0;
     }
 
-    function releaseLockFully(record: ReentrantLockRecord, thread: SchedulerThread): number {
-        const depth = record.depth;
-        record.owner = null;
-        record.depth = 0;
-        const index = thread.locksHeld.indexOf(record);
-        if (index >= 0) thread.locksHeld.splice(index, 1);
-        admitNextLockOwner(record);
-        return depth;
-    }
-
     function semaphoreFor(semaphore: SemaphoreObject): SemaphoreRecord {
         let record = semaphores.get(semaphore);
         if (!record) {

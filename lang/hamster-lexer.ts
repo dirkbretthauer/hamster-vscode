@@ -152,8 +152,8 @@ export interface HamsterLanguageError extends Error {
 }
 
 export class HamsterLexerError extends Error {
-    line: number;
-    column: number;
+    override line: number;
+    override column: number;
     length: number;
     unsupportedConstruct: UnsupportedConstructCode | null;
 
