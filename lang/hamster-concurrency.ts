@@ -14,10 +14,11 @@ import {
     normalizeBuiltinFailure,
 } from './hamster-exceptions.ts';
 import { findMethod } from './hamster-classes.ts';
+import { callAtomicBooleanMethod, createJavaFutureTask } from './hamster-java-concurrent.ts';
+import { createCollection } from './hamster-java-util.ts';
 import type { SourceLocation } from './hamster-parser.ts';
 import type { RunnerGenerator, Scheduler, ThreadState } from './hamster-state.ts';
 import type { FutureOutcome } from './hamster-coordinators.ts';
-import type { JavaCollection } from './hamster-collections.ts';
 
 /**
  * A library object (thread, lock, queue, timer, …) as the runtime adapter creates it.
@@ -263,8 +264,7 @@ const CONCURRENT_METHODS = new Map<string, Record<string, ConcurrentMethod>>([
         compareAndSet: {
             arity: 2,
             *call(flag, args, { scheduler, state }) {
-                // The simulator runtime, the only one with atomics, implements callMethod.
-                const changed = state.runtime.callMethod!(flag, 'compareAndSet', args);
+                const changed = callAtomicBooleanMethod(flag, 'compareAndSet', args);
                 if (!changed) yield* scheduler.yieldNow();
                 return changed;
             },
@@ -378,8 +378,7 @@ const CONCURRENT_METHODS = new Map<string, Record<string, ConcurrentMethod>>([
                 // submit(Callable) keeps call()'s result; submit(Runnable[, result]) runs run().
                 const isCallable = args.length === 1 && task.__className &&
                     findMethod(state, task.__className, 'call', 0, false);
-                // The simulator runtime, the only one with executors, implements createObject.
-                const future = state.runtime.createObject!('FutureTask',
+                const future = createJavaFutureTask('FutureTask',
                     isCallable ? [task] : [task, args.length > 1 ? args[1] : null]);
                 scheduler.executorExecute(executor, future, runRunnableGen);
                 return future;
@@ -389,7 +388,7 @@ const CONCURRENT_METHODS = new Map<string, Record<string, ConcurrentMethod>>([
         shutdownNow: {
             arity: 0,
             *call(executor, args, { scheduler, state }) {
-                const pending = state.runtime.createObject!('ArrayList', []) as JavaCollection; // as above
+                const pending = createCollection('ArrayList')!;
                 pending.values.push(...scheduler.executorShutdownNow(executor));
                 return pending;
             },

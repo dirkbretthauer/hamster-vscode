@@ -199,6 +199,17 @@ export function exceptionMatchesType(
     return false;
 }
 
+/**
+ * A failure a library call throws, tagged so that `normalizeBuiltinFailure`
+ * turns it into a catchable Java exception of `typeName`.
+ */
+export function libraryException(typeName: string, message: string): Error {
+    const error = new Error(message);
+    error.name = typeName;
+    error.hamsterExceptionType = typeName;
+    return error;
+}
+
 /** Returns a catchable exception for a tagged failure, and any other thrown value unchanged. */
 export function normalizeBuiltinFailure(error: unknown): unknown {
     if (error instanceof HamsterLanguageException) return error;

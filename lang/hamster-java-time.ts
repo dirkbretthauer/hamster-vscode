@@ -1,13 +1,12 @@
 /**
- * `java.util.Date` and `java.util.Calendar` value objects for the runtime
- * adapter. Both store an absolute instant as epoch milliseconds in
+ * `java.util.Date` and `java.util.Calendar` value objects. Both store an absolute instant as epoch milliseconds in
  * `__epochMillis`; that property is the contract the runner reads when a
  * `Date` is passed to `Timer.schedule(...)`. Field arithmetic uses the local
  * time zone, as `Calendar.getInstance()` does in the reference.
  */
 
 /** A `Date` or `Calendar`: an absolute instant in epoch milliseconds. */
-interface JavaInstant {
+export interface JavaInstant {
     __kind: 'object';
     className: string;
     __epochMillis: number;

@@ -7,8 +7,9 @@
  * Numbers carry no static type: Math functions return plain numbers, so
  * `Math.sqrt(16)` prints as `4`, not `4.0`. A `char` is a `lang/hamster-char.ts` value.
  */
-import { isJavaChar, javaChar, javaCharAt } from '../../../lang/hamster-char.ts';
-import type { RuntimeObject } from '../../../lang/hamster-scopes.ts';
+import { isJavaChar, javaChar, javaCharAt } from './hamster-char.ts';
+import { libraryException } from './hamster-exceptions.ts';
+import type { RuntimeObject } from './hamster-scopes.ts';
 
 /** A `java.lang` library object; `className` says which. */
 interface JavaLangObject extends RuntimeObject {
@@ -22,7 +23,7 @@ interface StringBuilderObject extends JavaLangObject {
 }
 
 /** How `System.out`/`System.err` print and `Scanner` reads, supplied by the runtime adapter. */
-interface JavaLangIo {
+export interface JavaLangIo {
     print(text: string, isError: boolean): void;
     read(kind: 'number' | 'string'): unknown;
 }
@@ -38,13 +39,6 @@ const STRING_BUILDER_CLASS_NAMES = new Set([
 const SCANNER_CLASS_NAMES = new Set(['Scanner', 'java.util.Scanner']);
 const INTEGER_CONSTANTS: Record<string, number> = { MAX_VALUE: JAVA_INT_MAX, MIN_VALUE: JAVA_INT_MIN };
 const MATH_CONSTANTS: Record<string, number> = { PI: Math.PI, E: Math.E };
-
-function javaException(typeName: string, message: string) {
-    const error = new Error(message);
-    error.name = typeName;
-    error.hamsterExceptionType = typeName;
-    return error;
-}
 
 function isIntRange(value: number) {
     return Number.isInteger(value) && value >= JAVA_INT_MIN && value <= JAVA_INT_MAX;
@@ -66,7 +60,7 @@ function compileSplitPattern(regex: unknown) {
     try {
         return new RegExp(String(regex), 'g');
     } catch (error) {
-        throw javaException('PatternSyntaxException', (error as Error).message);
+        throw libraryException('PatternSyntaxException', (error as Error).message);
     }
 }
 
@@ -94,7 +88,7 @@ function splitString(text: string, regex: unknown, limit: number) {
 
 function checkStringIndex(text: string, index: number, limit: number) {
     if (!Number.isInteger(index) || index < 0 || index > limit) {
-        throw javaException('StringIndexOutOfBoundsException',
+        throw libraryException('StringIndexOutOfBoundsException',
             'String index out of range: ' + index);
     }
 }
@@ -165,7 +159,7 @@ function parseJavaInt(value: unknown) {
     const text = String(value);
     const number = /^[+-]?\d+$/.test(text) ? Number(text) : NaN;
     if (!isIntRange(number)) {
-        throw javaException('NumberFormatException', 'For input string: "' + text + '"');
+        throw libraryException('NumberFormatException', 'For input string: "' + text + '"');
     }
     return number;
 }
@@ -320,7 +314,7 @@ function callStringBuilderMethod(builder: StringBuilderObject, methodName: strin
             expectArgs(methodName, args, 1);
             const length = Number(args[0]);
             if (!Number.isInteger(length) || length < 0) {
-                throw javaException('StringIndexOutOfBoundsException', 'String index out of range: ' + length);
+                throw libraryException('StringIndexOutOfBoundsException', 'String index out of range: ' + length);
             }
             builder.text = builder.text.slice(0, length).padEnd(length, '\u0000');
             return undefined;

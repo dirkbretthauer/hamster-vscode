@@ -62,7 +62,14 @@ programs (`.ham` files) with an integrated simulator webview, terrain editor, an
     aliases, whether the debugger stops before it) that the runner's call dispatch, the diagnostics
     and the simulator's runtime adapter derive their name lists from, plus the `Hamster` constants
   - `hamster-char.ts` – Java `char` values (interned `{ __kind: 'char', code }` objects), used by
-    the runner and `javaLang.ts`
+    the runner and `hamster-java-lang.ts`
+  - `hamster-java-library.ts` – the Java standard library the simulator provides, behind
+    `createJavaLibrary`, which a runtime adapter falls back to for every class it does not handle
+    itself. It dispatches to `hamster-java-lang.ts` (`String`/`Math`/`Integer`/`StringBuilder`/
+    `System.out`/`Scanner`), `hamster-java-time.ts` (`java.util.Date`/`Calendar` on the
+    simulation clock), `hamster-java-util.ts` (collections and `Random`) and
+    `hamster-java-concurrent.ts` (the `Thread`, `Timer` and `java.util.concurrent` objects, whose
+    blocking operations run in `hamster-concurrency.ts`)
 - **`src/`** – TypeScript, the VS Code extension host:
   - `extension.ts` – activation, commands (`hamster.openSimulator/compile/run/step/stop/reset`)
   - `hamsterPanel.ts` – webview *panel* lifecycle/host integration only (creates the panel, builds
@@ -86,8 +93,8 @@ programs (`.ham` files) with an integrated simulator webview, terrain editor, an
     `.ter` codec (stage 1), which both bundles also depend on
   - `simulator/` – the simulator webview: `engine.ts` (terrain + hamster state machine, built-in
     API), `runtime.ts` (the runtime adapter that connects the runner in `lang/` to the
-    engine), `javaLang.ts` (`String`/`Math`/`Integer`/`StringBuilder`/`System.out`/`Scanner`), `javaTime.ts` (`java.util.Date`/`Calendar` on the
-    simulation clock), `renderer.ts` (canvas rendering incl. sprite
+    engine: hamsters, `Territorium` and terminal input, with the Java library from
+    `lang/hamster-java-library.ts` for everything else), `renderer.ts` (canvas rendering incl. sprite
     tinting), `debugger.ts` (breakpoints/step/continue/stack/scopes/variables/evaluate), `index.ts`
     (DOM bootstrap, toolbar wiring, `window.addEventListener('message', ...)` dispatch, terminal
     input, zoom/speed controls) — bundled as `dist/webview/hamster-simulator.js`
