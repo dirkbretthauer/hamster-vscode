@@ -1,6 +1,5 @@
 import * as vscode from 'vscode';
 import { buildSimulatorHtml } from './simulatorHtml';
-import type { HamsterDiagnostics } from './diagnostics';
 import { getNonce, getWebviewLangScriptUri, getWebviewSimulatorScriptUri } from './utils';
 import { resolveTerrain } from './terrainResolver';
 import { resolveHamsterClassSources } from './hamsterClassResolver';
@@ -38,17 +37,14 @@ export class HamsterPanel {
     /** Editors that currently carry the step highlight decoration, so it can be cleared from all of them. */
     private _decoratedEditors = new Set<vscode.TextEditor>();
     private context: vscode.ExtensionContext;
-    private diagnostics: HamsterDiagnostics;
     private panel: vscode.WebviewPanel;
     private options: HamsterPanelOptions;
     private constructor(
         context: vscode.ExtensionContext,
-        diagnostics: HamsterDiagnostics,
         panel: vscode.WebviewPanel,
         options: HamsterPanelOptions = {},
     ) {
         this.context = context;
-        this.diagnostics = diagnostics;
         this.panel = panel;
         this.options = options;
         this._programUri = options.initialProgramUri;
@@ -69,7 +65,6 @@ export class HamsterPanel {
 
     static async create(
         context: vscode.ExtensionContext,
-        diagnostics: HamsterDiagnostics,
         options: HamsterPanelOptions = {},
     ): Promise<HamsterPanel> {
         const panel = vscode.window.createWebviewPanel(
@@ -86,7 +81,7 @@ export class HamsterPanel {
             }
         );
 
-        const instance = new HamsterPanel(context, diagnostics, panel, options);
+        const instance = new HamsterPanel(context, panel, options);
         instance.panel.webview.html = instance.getHtmlContent();
         return instance;
     }

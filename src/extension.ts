@@ -130,7 +130,7 @@ async function createPanel(context: vscode.ExtensionContext): Promise<HamsterPan
         options.initialClassSources = await resolveHamsterClassSources(editor.document.uri);
         options.initialTerrain = await resolveTerrain(editor.document.uri);
     }
-    return HamsterPanel.create(context, diagnostics, options);
+    return HamsterPanel.create(context, options);
 }
 
 // Serializes panel creation so concurrent commands share a single in-flight

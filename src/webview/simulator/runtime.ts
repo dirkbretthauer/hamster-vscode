@@ -697,6 +697,75 @@ export function createHamsterRuntime(
         }
     }
 
+    function callBuiltin(name: string, args: unknown[]): unknown {
+        return withFailingHamster(null, () => callBuiltinUnguarded(name, args));
+    }
+
+    function callBuiltinUnguarded(name: string, args: unknown[]): unknown {
+        const separator = name.lastIndexOf('.');
+        const receiverName = separator >= 0 ? name.slice(0, separator) : '';
+        const rawMethodName = separator >= 0 ? name.slice(separator + 1) : name;
+        // `Thread.*` statics never reach here: the runner intercepts them,
+        // because they must be able to block and this adapter is synchronous.
+        if (receiverName === 'Territorium' || receiverName === 'Territory') {
+            return callTerritoryBuiltin(rawMethodName, args);
+        }
+        if (simpleClassName(receiverName) === 'Executors') return createJavaExecutor(rawMethodName, args);
+        const javaLangResult = callJavaLangStatic(simpleClassName(receiverName), rawMethodName, args);
+        if (javaLangResult !== JAVA_LANG_NOT_HANDLED) return javaLangResult;
+        if (isCalendarClassName(receiverName) && rawMethodName === 'getInstance') {
+            if (args.length > 0) throw new Error('Calendar.getInstance expects no arguments');
+            return createJavaCalendar(clock());
+        }
+        if (simpleClassName(receiverName) === 'System' && rawMethodName === 'currentTimeMillis') {
+            return clock();
+        }
+        if ((receiverName === 'Hamster' || receiverName.endsWith('Hamster')) &&
+            (rawMethodName === 'getStandardHamster' ||
+             rawMethodName === 'getStandardHamsterAlsDrehHamster' ||
+             rawMethodName === 'getDefaultHamster')) {
+            return createHamsterRef(-1, 'Hamster');
+        }
+        if ((receiverName === 'Hamster' || receiverName.endsWith('Hamster')) &&
+            (rawMethodName === 'getAnzahlHamster' || rawMethodName === 'getNumberOfHamsters')) {
+            return callTerritoryBuiltin('getAnzahlHamster', []);
+        }
+        const isHamsterReceiver = receiverName === 'Hamster' || receiverName.endsWith('Hamster');
+        const methodName = !receiverName || isHamsterReceiver
+            ? normalizeHamsterMethodName(rawMethodName)
+            : rawMethodName;
+        switch (methodName) {
+            case 'vor': return engine.vor(defaultHamsterId(args));
+            case 'linksUm': return engine.linksUm(defaultHamsterId(args));
+            case 'nimm': return engine.nimm(defaultHamsterId(args));
+            case 'gib': return engine.gib(defaultHamsterId(args));
+            case 'vornFrei': return engine.vornFrei(defaultHamsterId(args));
+            case 'kornDa': return engine.kornDa(defaultHamsterId(args));
+            case 'maulLeer': return engine.maulLeer(defaultHamsterId(args));
+            case 'getReihe': return engine.getReihe(defaultHamsterId(args));
+            case 'getSpalte': return engine.getSpalte(defaultHamsterId(args));
+            case 'getBlickrichtung': return engine.getBlickrichtung(defaultHamsterId(args));
+            case 'rechtsUm': {
+                const hid = defaultHamsterId(args);
+                engine.linksUm(hid); engine.linksUm(hid); return engine.linksUm(hid);
+            }
+            case 'getColor':
+            case 'getFarbe': return engine.getColor(defaultHamsterId(args));
+            case 'anzahlKoerner':
+            case 'getAnzahlKoerner': return engine.getAnzahlKoerner(defaultHamsterId(args));
+            case 'createHamster':
+                if (args.length < 4) throw new Error('createHamster expects at least 4 arguments');
+                return engine.createHamster(
+                    Number(args[0]), Number(args[1]), Number(args[2]), Number(args[3]),
+                    args.length >= 5 ? Number(args[4]) : undefined,
+                );
+            case 'schreib': engine.schreib(-1, String(args.length > 0 ? args[0] : '')); return undefined;
+            case 'liesZahl': return readAndLog('number', -1, args[0]);
+            case 'liesZeichenkette': return readAndLog('string', -1, args[0]);
+            default: throw new Error('Unknown function: ' + name);
+        }
+    }
+
     return {
         /**
          * Installs the time source for `new Date()`, `Calendar.getInstance()` and
@@ -705,9 +774,6 @@ export function createHamsterRuntime(
          */
         setClock(source: (() => number) | null) {
             clock = typeof source === 'function' ? source : wallClock;
-        },
-        currentTimeMillis() {
-            return clock();
         },
         resolveIdentifier(name: string) {
             if (name === 'Hamster') return { __kind: 'class', name: 'Hamster' };
@@ -856,7 +922,7 @@ export function createHamsterRuntime(
                 const result = withFailingHamster(receiver, () => callHamsterInstanceMethod(hid, methodName, args));
                 if (result !== HAMSTER_METHOD_NOT_HANDLED) return result;
             }
-            if (receiver && receiver.__kind === 'class') return this.callBuiltin(receiver.name + '.' + methodName, args);
+            if (receiver && receiver.__kind === 'class') return callBuiltin(receiver.name + '.' + methodName, args);
             if (typeof receiver === 'string') {
                 const result = callStringMethod(receiver, methodName, args);
                 if (result !== JAVA_LANG_NOT_HANDLED) return result;
@@ -874,72 +940,6 @@ export function createHamsterRuntime(
             }
             throw new Error('Unsupported method call: ' + methodName);
         },
-        callBuiltin(name: string, args: unknown[]): unknown {
-            return withFailingHamster(null, () => this.callBuiltinUnguarded(name, args));
-        },
-        callBuiltinUnguarded(name: string, args: unknown[]): unknown {
-            const separator = name.lastIndexOf('.');
-            const receiverName = separator >= 0 ? name.slice(0, separator) : '';
-            const rawMethodName = separator >= 0 ? name.slice(separator + 1) : name;
-            // `Thread.*` statics never reach here: the runner intercepts them,
-            // because they must be able to block and this adapter is synchronous.
-            if (receiverName === 'Territorium' || receiverName === 'Territory') {
-                return callTerritoryBuiltin(rawMethodName, args);
-            }
-            if (simpleClassName(receiverName) === 'Executors') return createJavaExecutor(rawMethodName, args);
-            const javaLangResult = callJavaLangStatic(simpleClassName(receiverName), rawMethodName, args);
-            if (javaLangResult !== JAVA_LANG_NOT_HANDLED) return javaLangResult;
-            if (isCalendarClassName(receiverName) && rawMethodName === 'getInstance') {
-                if (args.length > 0) throw new Error('Calendar.getInstance expects no arguments');
-                return createJavaCalendar(clock());
-            }
-            if (simpleClassName(receiverName) === 'System' && rawMethodName === 'currentTimeMillis') {
-                return clock();
-            }
-            if ((receiverName === 'Hamster' || receiverName.endsWith('Hamster')) &&
-                (rawMethodName === 'getStandardHamster' ||
-                 rawMethodName === 'getStandardHamsterAlsDrehHamster' ||
-                 rawMethodName === 'getDefaultHamster')) {
-                return createHamsterRef(-1, 'Hamster');
-            }
-            if ((receiverName === 'Hamster' || receiverName.endsWith('Hamster')) &&
-                (rawMethodName === 'getAnzahlHamster' || rawMethodName === 'getNumberOfHamsters')) {
-                return callTerritoryBuiltin('getAnzahlHamster', []);
-            }
-            const isHamsterReceiver = receiverName === 'Hamster' || receiverName.endsWith('Hamster');
-            const methodName = !receiverName || isHamsterReceiver
-                ? normalizeHamsterMethodName(rawMethodName)
-                : rawMethodName;
-            switch (methodName) {
-                case 'vor': return engine.vor(defaultHamsterId(args));
-                case 'linksUm': return engine.linksUm(defaultHamsterId(args));
-                case 'nimm': return engine.nimm(defaultHamsterId(args));
-                case 'gib': return engine.gib(defaultHamsterId(args));
-                case 'vornFrei': return engine.vornFrei(defaultHamsterId(args));
-                case 'kornDa': return engine.kornDa(defaultHamsterId(args));
-                case 'maulLeer': return engine.maulLeer(defaultHamsterId(args));
-                case 'getReihe': return engine.getReihe(defaultHamsterId(args));
-                case 'getSpalte': return engine.getSpalte(defaultHamsterId(args));
-                case 'getBlickrichtung': return engine.getBlickrichtung(defaultHamsterId(args));
-                case 'rechtsUm': {
-                    const hid = defaultHamsterId(args);
-                    engine.linksUm(hid); engine.linksUm(hid); return engine.linksUm(hid);
-                }
-                case 'getColor':
-                case 'getFarbe': return engine.getColor(defaultHamsterId(args));
-                case 'anzahlKoerner':
-                case 'getAnzahlKoerner': return engine.getAnzahlKoerner(defaultHamsterId(args));
-                case 'createHamster':
-                    if (args.length < 4) throw new Error('createHamster expects at least 4 arguments');
-                    return engine.createHamster(
-                        Number(args[0]), Number(args[1]), Number(args[2]), Number(args[3]),
-                        args.length >= 5 ? Number(args[4]) : undefined,
-                    );
-                case 'schreib': engine.schreib(-1, String(args.length > 0 ? args[0] : '')); return undefined;
-                case 'liesZahl': return readAndLog('number', -1, args[0]);
-                case 'liesZeichenkette': return readAndLog('string', -1, args[0]);
-                default: throw new Error('Unknown function: ' + name);
-            }
-        },
-    };
+        callBuiltin,
+    } satisfies RuntimeAdapter;
 }

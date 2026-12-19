@@ -28,20 +28,6 @@ export interface AssignmentReference {
 export function createAssignment(interpreter: Pick<Interpreter, 'evalExpressionGen' | 'initializeClassGen'>) {
     const { evalExpressionGen, initializeClassGen } = interpreter;
 
-    // ---------------------------------------------------------------------------
-    // Assignment target generator
-    // ---------------------------------------------------------------------------
-    function* assignTargetGen(
-        state: ThreadState,
-        targetNode: AssignmentTarget | null,
-        name: string | null,
-        value: unknown,
-        callDepth: number
-    ): RunnerGenerator<void> {
-        const reference = yield* resolveAssignmentTargetGen(state, targetNode, name, callDepth);
-        reference.set(value);
-    }
-
     /** `name` stands in for the target when there is no target node. */
     function* resolveAssignmentTargetGen(
         state: ThreadState,

@@ -65,7 +65,7 @@ export interface TerrainToSerialize {
 
 /** A malformed `.ter` file. `line` is the 1-based line the problem was found on. */
 export class TerrainFormatError extends Error {
-    line: number;
+    override line: number;
 
     constructor(message: string, line: number) {
         super('Territory error: ' + message + ' (line ' + line + ')');
