@@ -67,7 +67,7 @@ import type { SchedulerOptions } from './hamster-scheduler.ts';
 export type * from './hamster-state.ts';
 
 export interface RunnerOptions {
-    /** Defaults to the `createScheduler` global the webview bundle installs. */
+    /** Without one the program runs single-threaded: no `Thread`, locks, sleeps or timers. */
     createScheduler?: (programState: ProgramState, options?: SchedulerOptions) => { registerMain(state: ThreadState): unknown };
     schedulerOptions?: SchedulerOptions;
 }
@@ -341,13 +341,7 @@ export function createRunnerState(
     const { programState, main } = createProgramState(ast, runtime, classModules);
     const state = makeThreadState(programState);
     state.generator = programGenerator(state, main);
-    const factory = options.createScheduler ||
-        (typeof globalThis !== 'undefined'
-            ? (globalThis as { createScheduler?: RunnerOptions['createScheduler'] }).createScheduler
-            : null);
-    if (typeof factory === 'function') {
-        factory(programState, options.schedulerOptions).registerMain(state);
-    }
+    options.createScheduler?.(programState, options.schedulerOptions).registerMain(state);
     // Date/Calendar/System.currentTimeMillis read the same clock the timers run on.
     if (typeof runtime?.setClock === 'function') {
         runtime.setClock(programState.scheduler ? programState.scheduler.currentTimeMillis : null);

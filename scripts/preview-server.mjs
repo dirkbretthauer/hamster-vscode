@@ -40,13 +40,12 @@ function renderPage(sampleName) {
   const { program, terrain } = readSample(sampleName);
   const html = buildSimulatorHtml({
     cspSource: "'self'", nonce,
-    langScriptUri: '/dist/webview/hamster-lang.js',
     simulatorScriptUri: '/dist/webview/hamster-simulator.js',
     assetsUri: '/assets', terrain, program, classSources: [],
   });
   return html
     .replace('</head>', `<style>${THEME}</style></head>`)
-    .replace('<!-- Shared language', `<script nonce="${nonce}">${SHIM}</script>\n<!-- Shared language`);
+    .replace('<!-- Simulator engine', `<script nonce="${nonce}">${SHIM}</script>\n<!-- Simulator engine`);
 }
 
 http.createServer((req, res) => {

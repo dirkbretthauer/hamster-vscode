@@ -63,29 +63,8 @@ const nodeExtensionConfig = {
 };
 
 /**
- * Bundles the shared `lang/*.js` language tools for the webviews (simulator
- * and terrain editor) as real ES modules, instead of inlining raw
- * `stripEsModule()`-processed source directly into the webview HTML.
- * @type {import('webpack').Configuration}
- */
-const webviewLangConfig = {
-	mode: 'none',
-	target: 'web',
-	entry: './src/webview/langBundleEntry.ts',
-	output: {
-		path: path.resolve(__dirname, 'dist', 'webview'),
-		filename: 'hamster-lang.js'
-	},
-	resolve: resolveTypeScript,
-	module: {
-		rules: [typeScriptRule]
-	},
-	devtool: 'nosources-source-map'
-};
-
-/**
  * Bundles the simulator webview's engine/runtime/debugger/renderer/bootstrap
- * modules (`src/webview/simulator/`) into one script loaded by
+ * modules (`src/webview/simulator/`), with the `lang/` modules they import, into one script loaded by
  * `hamsterPanel.ts`'s webview, replacing the previous giant inline
  * `<script>` block.
  * @type {import('webpack').Configuration}
@@ -107,7 +86,7 @@ const webviewSimulatorConfig = {
 
 /**
  * Bundles the terrain editor webview's engine/renderer/bootstrap modules
- * (`src/webview/terrainEditor/`) into one script loaded by
+ * (`src/webview/terrainEditor/`), with the terrain codec, into one script loaded by
  * `terrainEditor.ts`'s webview, replacing its previous inline `<script>`
  * block.
  * @type {import('webpack').Configuration}
@@ -130,8 +109,7 @@ const webviewTerrainEditorConfig = {
 module.exports = function (env, argv) {
 	webExtensionConfig.mode = argv.mode || 'none';
 	nodeExtensionConfig.mode = argv.mode || 'none';
-	webviewLangConfig.mode = argv.mode || 'none';
 	webviewSimulatorConfig.mode = argv.mode || 'none';
 	webviewTerrainEditorConfig.mode = argv.mode || 'none';
-	return [nodeExtensionConfig, webExtensionConfig, webviewLangConfig, webviewSimulatorConfig, webviewTerrainEditorConfig];
+	return [nodeExtensionConfig, webExtensionConfig, webviewSimulatorConfig, webviewTerrainEditorConfig];
 };

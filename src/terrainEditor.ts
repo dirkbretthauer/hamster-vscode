@@ -1,5 +1,5 @@
 import * as vscode from 'vscode';
-import { getNonce, getWebviewLangScriptUri, getWebviewTerrainEditorScriptUri } from './utils';
+import { getNonce, getWebviewTerrainEditorScriptUri } from './utils';
 import { type HostToTerrainEditorMessage, isTerrainEditorToHostMessage } from './webviewProtocol';
 
 export class TerrainEditorProvider implements vscode.CustomTextEditorProvider {
@@ -32,12 +32,11 @@ export class TerrainEditorProvider implements vscode.CustomTextEditorProvider {
             .replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;');
 
         const nonce = getNonce();
-        const langScriptUri = getWebviewLangScriptUri(webviewPanel.webview, this.context.extensionUri);
         const terrainEditorScriptUri = getWebviewTerrainEditorScriptUri(webviewPanel.webview, this.context.extensionUri);
 
         webviewPanel.webview.html = this.getHtml(
             webviewPanel.webview, nonce, assetsUri.toString(),
-            escapedTerrain, langScriptUri.toString(), terrainEditorScriptUri.toString(),
+            escapedTerrain, terrainEditorScriptUri.toString(),
         );
 
         /**
@@ -109,7 +108,7 @@ export class TerrainEditorProvider implements vscode.CustomTextEditorProvider {
 
     private getHtml(
         webview: vscode.Webview, nonce: string, assetsUri: string,
-        escapedTerrain: string, langScriptUri: string, terrainEditorScriptUri: string,
+        escapedTerrain: string, terrainEditorScriptUri: string,
     ): string {
         const escapedAssetsUri = assetsUri.replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;');
         return /*html*/`<!DOCTYPE html>
@@ -189,9 +188,7 @@ export class TerrainEditorProvider implements vscode.CustomTextEditorProvider {
         <canvas id="terrain" width="480" height="384"></canvas>
     </div>
 
-    <!-- Shared terrain parse/serialize helpers (also used by the simulator webview) -->
-    <script nonce="${nonce}" src="${langScriptUri}"></script>
-    <!-- Terrain editor engine, renderer, and UI bootstrap -->
+    <!-- Terrain editor engine, renderer, UI bootstrap, and the terrain codec -->
     <script nonce="${nonce}" src="${terrainEditorScriptUri}"></script>
 </body>
 </html>`;

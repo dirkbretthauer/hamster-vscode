@@ -1,7 +1,6 @@
 export interface SimulatorHtmlParams {
     cspSource: string;
     nonce: string;
-    langScriptUri: string;
     simulatorScriptUri: string;
     assetsUri: string;
     terrain: string;
@@ -13,7 +12,7 @@ const escapeAttr = (s: string) => s.replace(/&/g, '&amp;').replace(/"/g, '&quot;
 
 /** Pure (vscode-free) so the browser preview server can render the same shell the panel uses. */
 export function buildSimulatorHtml(params: SimulatorHtmlParams): string {
-    const { cspSource, nonce, langScriptUri, simulatorScriptUri } = params;
+    const { cspSource, nonce, simulatorScriptUri } = params;
     const escapedTerrain = escapeAttr(params.terrain);
     const escapedProgram = escapeAttr(params.program);
     const escapedClassSources = escapeAttr(JSON.stringify(params.classSources));
@@ -228,9 +227,7 @@ export function buildSimulatorHtml(params: SimulatorHtmlParams): string {
     </form>
     <div id="log"></div>
 
-    <!-- Shared language tools bundle (lexer, parser, runner, terrain codec); must load before the simulator bundle, which uses its globals during bootstrap. -->
-    <script nonce="${nonce}" src="${langScriptUri}"></script>
-    <!-- Simulator engine, runtime adapter, debugger controller, renderer, and UI bootstrap -->
+    <!-- Simulator engine, runtime adapter, debugger controller, renderer, UI bootstrap, and the language tools they import -->
     <script nonce="${nonce}" src="${simulatorScriptUri}"></script>
     <script nonce="${nonce}">
     {

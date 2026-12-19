@@ -4,6 +4,7 @@
  * editing operations the `.ter` editor needs (no run/debug state, no
  * built-in Hamster API for program execution).
  */
+import { parseTerrainFile, serializeTerrainFile } from '../../../lang/hamster-terrain.ts';
 import { makeTerrain, insideTerrain, type Terrain } from '../shared/terrainEngineState.ts';
 
 export interface TerrainEditorState {

@@ -2,11 +2,11 @@
  * Debugger controller for the simulator webview: breakpoints, step/continue/
  * stepIn/stepOut/pause, and stack/scopes/variables/evaluate requests driven
  * by `dbg:*` messages from the extension host (see `../../hamsterDebugSession.ts`
- * and `../../webviewProtocol.ts`). The runner itself lives in the bundled
- * `dist/webview/hamster-lang.js` (lexer/parser/runner); this module only
- * drives it step-by-step and reports progress back to the host.
+ * and `../../webviewProtocol.ts`). The runner itself lives in `lang/`; this
+ * module only drives it step-by-step and reports progress back to the host.
  */
-import type { SourceLocation } from '../../../lang/hamster-parser.ts';
+import { parseExpression, type SourceLocation } from '../../../lang/hamster-parser.ts';
+import { evaluateExpression, formatUncaughtError } from '../../../lang/hamster-runner.ts';
 import type { SchedulerEvent } from '../../../lang/hamster-scheduler.ts';
 import type { SchedulerThread, SteppedYield, ThreadState } from '../../../lang/hamster-state.ts';
 import type { DebugHostToPanelMessage, DebugThreadInfo } from '../../webviewProtocol.ts';
@@ -166,7 +166,7 @@ export function createDebuggerController({
                 vscodeApi.postMessage({ type: 'dbg:threadExited', threadId: event.threadId });
             } else if (event.kind === 'error') {
                 const message = 'Runtime error in ' + event.name + ': ' +
-                    window.formatUncaughtError(event.error);
+                    formatUncaughtError(event.error);
                 appendLog(message, true);
                 vscodeApi.postMessage({
                     type: 'dbg:output', category: 'stderr', output: message + '\n',

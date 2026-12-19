@@ -1,6 +1,6 @@
 import * as vscode from 'vscode';
 import { buildSimulatorHtml } from './simulatorHtml';
-import { getNonce, getWebviewLangScriptUri, getWebviewSimulatorScriptUri } from './utils';
+import { getNonce, getWebviewSimulatorScriptUri } from './utils';
 import { resolveTerrain } from './terrainResolver';
 import { resolveHamsterClassSources } from './hamsterClassResolver';
 import {
@@ -222,13 +222,11 @@ export class HamsterPanel {
         const assetsUri = webview.asWebviewUri(
             vscode.Uri.joinPath(this.context.extensionUri, 'assets')
         );
-        const langScriptUri = getWebviewLangScriptUri(webview, this.context.extensionUri);
         const simulatorScriptUri = getWebviewSimulatorScriptUri(webview, this.context.extensionUri);
         const nonce = getNonce();
         return buildSimulatorHtml({
             cspSource: webview.cspSource,
             nonce,
-            langScriptUri: langScriptUri.toString(),
             simulatorScriptUri: simulatorScriptUri.toString(),
             assetsUri: assetsUri.toString(),
             terrain: this.options.initialTerrain || '',

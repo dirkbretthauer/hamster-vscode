@@ -8,8 +8,7 @@ programs (`.ham` files) with an integrated simulator webview, terrain editor, an
 - **`lang/`** – strict TypeScript ES modules, no build step
   of their own, loaded by webpack both for the
   extension host (`src/diagnostics.ts` statically imports `hamster-parser.ts`) and for the
-  webviews, which load a bundled `dist/webview/hamster-lang.js` (built from
-  `src/webview/langBundleEntry.ts`) via `<script src>` instead of inlined copies:
+  webviews, whose modules import them directly and get them bundled into their own scripts:
   - `hamster-lexer.ts` – tokenizes `.ham` source
   - `hamster-parser.ts` – recursive-descent parser producing a plain-object AST (two entry points:
     normal `parseProgram` for imperative Band-1 programs, and `parseCompatibilityProgram` for
@@ -59,8 +58,8 @@ programs (`.ham` files) with an integrated simulator webview, terrain editor, an
     the errors blocking operations throw
   - `hamster-terrain.ts` – pure `.ter` terrain file parser/serializer, shared by the simulator
     webview (`src/webview/simulator/`) and the terrain editor webview (`src/webview/terrainEditor/`)
-  - `hamster-char.ts` – Java `char` values (interned `{ __kind: 'char', code }` objects, shared
-    across bundles through a `globalThis` registry), used by the runner and `javaLang.ts`
+  - `hamster-char.ts` – Java `char` values (interned `{ __kind: 'char', code }` objects), used by
+    the runner and `javaLang.ts`
 - **`src/`** – TypeScript, the VS Code extension host:
   - `extension.ts` – activation, commands (`hamster.openSimulator/compile/run/step/stop/reset`)
   - `hamsterPanel.ts` – webview *panel* lifecycle/host integration only (creates the panel, builds
@@ -83,8 +82,8 @@ programs (`.ham` files) with an integrated simulator webview, terrain editor, an
     drawing, hamster sprite fallback drawing, cell hit-testing) — on top of `lang/hamster-terrain.ts`'s
     `.ter` codec (stage 1), which both bundles also depend on
   - `simulator/` – the simulator webview: `engine.ts` (terrain + hamster state machine, built-in
-    API), `runtime.ts` (bridges `window.parseProgram`/`createRunnerState`/`executeRunnerStep` from
-    the `hamster-lang.js` bundle to the engine), `javaLang.ts` (`String`/`Math`/`Integer`/`StringBuilder`/`System.out`/`Scanner`), `javaTime.ts` (`java.util.Date`/`Calendar` on the
+    API), `runtime.ts` (the runtime adapter that connects the runner in `lang/` to the
+    engine), `javaLang.ts` (`String`/`Math`/`Integer`/`StringBuilder`/`System.out`/`Scanner`), `javaTime.ts` (`java.util.Date`/`Calendar` on the
     simulation clock), `renderer.ts` (canvas rendering incl. sprite
     tinting), `debugger.ts` (breakpoints/step/continue/stack/scopes/variables/evaluate), `index.ts`
     (DOM bootstrap, toolbar wiring, `window.addEventListener('message', ...)` dispatch, terminal
@@ -92,8 +91,6 @@ programs (`.ham` files) with an integrated simulator webview, terrain editor, an
   - `terrainEditor/` – the terrain editor webview: `engine.ts` (terrain edit state), `renderer.ts`
     (untinted canvas rendering), `index.ts` (paint/drag/undo bootstrap, stroke coalescing) —
     bundled as `dist/webview/hamster-terrain-editor.js`
-  - `langBundleEntry.ts` – re-exports `lang/*.ts` as globals (stage 2); bundled as
-    `dist/webview/hamster-lang.js` and shared by both webviews
 - **`syntaxes/hamster.tmLanguage.json`** – TextMate grammar for syntax highlighting
 - **`spec/`** – Local copies of the reference language spec
 
