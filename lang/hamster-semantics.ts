@@ -5,6 +5,7 @@ import type {
     Identifier, IfStatement, Literal, MemberExpression, ParseOptions, Program, SourceLocation,
     Statement, SwitchStatement, TryStatement, VariableDeclaration, WhileStatement,
 } from './hamster-parser.ts';
+import { HAMSTER_COMMAND_NAMES } from './hamster-api.ts';
 
 /**
  * First semantic pass. It deliberately only reports mistakes that are certain
@@ -12,17 +13,6 @@ import type {
  * types) because the Java library surface the simulator accepts is open-ended
  * and a false red squiggle is worse than a missing one.
  */
-
-const HAMSTER_BUILTIN_CALLS = new Set<string>([
-    'vor', 'linksUm', 'rechtsUm', 'nimm', 'gib', 'vornFrei', 'kornDa', 'maulLeer',
-    'move', 'turnLeft', 'pickGrain', 'putGrain', 'frontIsClear', 'grainAvailable', 'mouthEmpty',
-    'getReihe', 'getSpalte', 'getBlickrichtung', 'getAnzahlKoerner', 'anzahlKoerner',
-    'getRow', 'getColumn', 'getDirection', 'getNumberOfGrains', 'getColor', 'getFarbe',
-    'createHamster', 'init', 'initialisiere',
-    'getStandardHamster', 'getDefaultHamster', 'getAnzahlHamster', 'getNumberOfHamsters',
-    'schreib', 'write', 'liesZahl', 'liesZeichenkette', 'liesString',
-    'readInt', 'readNumber', 'readString',
-]);
 
 const INHERITED_OBJECT_METHODS = new Set<string>([
     'wait', 'notify', 'notifyAll', 'getClass', 'hashCode', 'equals', 'toString', 'clone',
@@ -225,7 +215,7 @@ function checkCall(
     if (callee?.type !== ASTNodeType.Identifier) return;
     const name = callee.name;
     const candidates = context.functionsByName.get(name);
-    const isBuiltin = HAMSTER_BUILTIN_CALLS.has(name) || INHERITED_OBJECT_METHODS.has(name);
+    const isBuiltin = HAMSTER_COMMAND_NAMES.has(name) || INHERITED_OBJECT_METHODS.has(name);
     if (!candidates) {
         if (isBuiltin || !context.resolvesAllNames || mayInheritUnknownMembers(ownerDeclaration, context)) {
             return;

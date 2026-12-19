@@ -37,6 +37,7 @@ import {
     selectByArity,
     type EnumConstant,
 } from './hamster-classes.ts';
+import { HAMSTER_BUILTIN_STEP_NAMES, HAMSTER_STEP_NAMES } from './hamster-api.ts';
 import { COLLECTION_METHOD_NOT_HANDLED, tryCollectionMethodGen } from './hamster-collections.ts';
 import { recordErrorStack, ReturnSignal, RunnerPause } from './hamster-signals.ts';
 import { convertForDeclaredType, defaultValueForType } from './hamster-values.ts';
@@ -49,69 +50,14 @@ import {
 } from './hamster-scopes.ts';
 import type { ExceptionValue } from './hamster-exceptions.ts';
 import type { Interpreter, ProgramState, RunnerGenerator, ThreadState } from './hamster-state.ts';
-// ---------------------------------------------------------------------------
-// Hamster instructions that constitute breakpoints (mode A1/B).
-// One step = one hamster instruction.  Everything else executes invisibly.
-// ---------------------------------------------------------------------------
-const HAMSTER_INSTRUCTIONS = new Set<string>([
-    'vor', 'linksUm', 'nimm', 'gib',
-    'vornFrei', 'kornDa', 'maulLeer',
-    'move', 'turnLeft', 'pickGrain', 'putGrain',
-    'frontIsClear', 'grainAvailable', 'mouthEmpty',
-    'getReihe', 'getSpalte', 'getBlickrichtung',
-    'getAnzahlKoerner', 'anzahlKoerner',
-    'getRow', 'getColumn', 'getDirection', 'getNumberOfGrains',
-    'schreib', 'write',
-    'readInt', 'readNumber', 'readString',
-    'liesZahl', 'liesZeichenkette', 'liesString',
-    'createHamster',
-    'init', 'initialisiere',
-    'rechtsUm',
-]);
 
+/** One debugger step is one hamster instruction; everything else runs between steps. */
 function isHamsterInstruction(name: string): boolean {
-    return HAMSTER_INSTRUCTIONS.has(name);
+    return HAMSTER_STEP_NAMES.has(name);
 }
 
-const KNOWN_BUILTINS = new Set<string>([
-    'vor',
-    'linksUm',
-    'nimm',
-    'gib',
-    'vornFrei',
-    'kornDa',
-    'maulLeer',
-    'move',
-    'turnLeft',
-    'pickGrain',
-    'putGrain',
-    'frontIsClear',
-    'grainAvailable',
-    'mouthEmpty',
-    'getReihe',
-    'getSpalte',
-    'getBlickrichtung',
-    'getAnzahlKoerner',
-    'anzahlKoerner',
-    'getRow',
-    'getColumn',
-    'getDirection',
-    'getNumberOfGrains',
-    'createHamster',
-    'init',
-    'initialisiere',
-    'schreib',
-    'write',
-    'liesZahl',
-    'liesZeichenkette',
-    'liesString',
-    'readInt',
-    'readNumber',
-    'readString',
-]);
-
 function isKnownBuiltinName(name: string): boolean {
-    if (KNOWN_BUILTINS.has(name)) return true;
+    if (HAMSTER_BUILTIN_STEP_NAMES.has(name)) return true;
     if (name === 'Math.random') return true;
     return false;
 }
