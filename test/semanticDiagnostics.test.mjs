@@ -230,13 +230,15 @@ test('the simulator compile command reports diagnostics without rejecting valid 
     globalThis.acquireVsCodeApi = () => ({ postMessage: message => messages.push(message) });
 
     try {
-        await import('../src/webview/langBundleEntry.ts');
-        let runnerSetups = 0;
-        const createRunnerState = window.createRunnerState;
-        window.createRunnerState = (...args) => {
-            runnerSetups++;
-            return createRunnerState(...args);
-        };
+        // Counts runner setups by standing in for the runner module the simulator imports.
+        const runnerUrl = JSON.stringify(new URL('../lang/hamster-runner.ts', import.meta.url).href);
+        const countingRunnerUrl = moduleUrl(`
+            import { createRunnerState as create } from ${runnerUrl};
+            export * from ${runnerUrl};
+            export const setups = { count: 0 };
+            export function createRunnerState(...args) { setups.count++; return create(...args); }
+        `);
+        const { setups } = await import(countingRunnerUrl);
 
         const stubUrl = moduleUrl(`
             export function createSimulatorEngine() {
@@ -266,18 +268,23 @@ test('the simulator compile command reports diagnostics without rejecting valid 
         ]) {
             simulator = simulator.replace(`'${specifier}'`, JSON.stringify(stubUrl));
         }
+        // A data: module resolves only absolute URLs, so the real language modules get theirs.
+        simulator = simulator.replace(/'\.\.\/\.\.\/\.\.\/(lang\/[\w-]+\.ts)'/g, (_, file) =>
+            file === 'lang/hamster-runner.ts'
+                ? JSON.stringify(countingRunnerUrl)
+                : JSON.stringify(new URL('../' + file, import.meta.url).href));
         await import(moduleUrl(simulator));
         const send = message => listeners.get('message')({ data: message });
         const compile = (source, classSources = []) => {
             send({ type: 'loadProgram', source, classSources });
             messages.length = 0;
-            runnerSetups = 0;
+            setups.count = 0;
             send({ type: 'command', command: 'compile' });
             return {
                 status: elements.get('status').textContent,
                 log: elements.get('log').children.map(child => child.textContent),
                 messages: [...messages],
-                runnerSetups,
+                runnerSetups: setups.count,
             };
         };
 

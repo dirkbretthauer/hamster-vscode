@@ -1,18 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import fs from 'node:fs';
-import path from 'node:path';
-import { stripTypeScriptTypes } from 'node:module';
-import { fileURLToPath } from 'node:url';
+import { createDebuggerController } from '../src/webview/simulator/debugger.ts';
 
-const debuggerPath = path.resolve(
-    path.dirname(fileURLToPath(import.meta.url)), '..', 'src', 'webview', 'simulator', 'debugger.ts');
 const GLOBALS_REFERENCE = 1;
 
 async function createController(globals) {
-    const source = stripTypeScriptTypes(fs.readFileSync(debuggerPath, 'utf8'));
-    const { createDebuggerController } = await import(
-        'data:text/javascript;base64,' + Buffer.from(source).toString('base64'));
     const messages = [];
     const noop = () => {};
     const controller = createDebuggerController({

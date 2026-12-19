@@ -5,6 +5,7 @@
  * additionally tracks run/debug `state`, the instruction log, and terminal
  * input needed to actually execute `.ham` programs.
  */
+import { parseTerrainFile } from '../../../lang/hamster-terrain.ts';
 import {
     DX, DY, makeTerrain, cloneState, insideTerrain, isWallAt, findHamster, type Terrain,
 } from '../shared/terrainEngineState.ts';

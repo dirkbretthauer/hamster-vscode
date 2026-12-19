@@ -11,7 +11,10 @@ import { createHamsterRuntime } from './runtime.ts';
 import { createSimulatorRenderer, hamsterLogColor, DEFAULT_CELL_SIZE, ZOOM_STEP } from './renderer.ts';
 import { createDebuggerController } from './debugger.ts';
 import { eventToCell, updateHoverText, readCornAmount, type Cell } from '../shared/terrainHitTest.ts';
-import type { StepResult } from '../../../lang/hamster-scheduler.ts';
+import { parseProgram } from '../../../lang/hamster-parser.ts';
+import { collectDiagnostics } from '../../../lang/hamster-semantics.ts';
+import { createRunnerState, formatUncaughtError, RunnerPause } from '../../../lang/hamster-runner.ts';
+import { createScheduler, STEPS_PER_MILLISECOND, type StepResult } from '../../../lang/hamster-scheduler.ts';
 import type { SchedulerThread, ThreadState } from '../../../lang/hamster-state.ts';
 import type { HostToPanelMessage } from '../../webviewProtocol.ts';
 
@@ -102,7 +105,7 @@ export function bootstrap() {
             ? engine.readInt(hamsterId, prompt)
             : engine.readString(hamsterId, prompt);
         if (engineState.terminal.needsInput) {
-            throw new window.RunnerPause(engineState.terminal.prompt);
+            throw new RunnerPause(engineState.terminal.prompt);
         }
         return value;
     }
@@ -152,7 +155,7 @@ export function bootstrap() {
 
     function parseClassModules() {
         return currentClassSources.map(source => {
-            const moduleAst = window.parseProgram(source, { requireMain: false, strict: true });
+            const moduleAst = parseProgram(source, { requireMain: false, strict: true });
             if (!moduleAst.classes?.length) {
                 throw new Error('A discovered class program did not declare a class.');
             }
@@ -165,20 +168,14 @@ export function bootstrap() {
             vscodeApi.postMessage({ type: 'error', message: 'No program loaded. Open a .ham file first.' });
             return false;
         }
-        if (!window.parseProgram) {
-            vscodeApi.postMessage({ type: 'error', message: 'Language tools not loaded yet.' });
-            return false;
-        }
         runnerState = null;
         clearLog();
         try {
-            const ast = window.parseProgram(currentSource);
+            const ast = parseProgram(currentSource);
             if (ast.programType === 'class') {
                 throw new Error('Class programs cannot be run directly.');
             }
-            runnerState = window.createRunnerState(ast, runtime, parseClassModules(), {
-                createScheduler: window.createScheduler,
-            });
+            runnerState = createRunnerState(ast, runtime, parseClassModules(), { createScheduler });
             return true;
         } catch (e) {
             appendLog('Compile error: ' + ((e as Error).message || e), true);
@@ -211,7 +208,7 @@ export function bootstrap() {
      * so `sleep` lasts as long as in the reference; otherwise none.
      */
     function delayAfterStepMs(result: StepResult) {
-        if (result.thread === null) return 1 / window.STEPS_PER_MILLISECOND;
+        if (result.thread === null) return 1 / STEPS_PER_MILLISECOND;
         return result.instruction?.kind === 'instruction' ? commandDelayMs() : 0;
     }
 
@@ -226,7 +223,7 @@ export function bootstrap() {
             for (const event of result.events) {
                 if (event.kind === 'error') {
                     appendLog('Runtime error in ' + event.name + ': ' +
-                        window.formatUncaughtError(event.error), true);
+                        formatUncaughtError(event.error), true);
                 }
             }
 
@@ -271,14 +268,9 @@ export function bootstrap() {
             vscodeApi.postMessage({ type: 'error', message: 'No program loaded. Open a .ham file first.' });
             return;
         }
-        if (!window.parseProgram || !window.collectDiagnostics) {
-            statusEl.textContent = 'Language tools not loaded';
-            vscodeApi.postMessage({ type: 'error', message: 'Language tools not loaded yet.' });
-            return;
-        }
         clearLog();
         try {
-            const errors = window.collectDiagnostics(currentSource);
+            const errors = collectDiagnostics(currentSource);
             if (errors.length > 0) {
                 for (const error of errors) {
                     appendLog('Compile error: ' + (error.message || error), true);
@@ -294,7 +286,7 @@ export function bootstrap() {
                 });
                 return;
             }
-            const ast = window.parseProgram(currentSource, { strict: true });
+            const ast = parseProgram(currentSource, { strict: true });
             let classModules;
             try {
                 classModules = parseClassModules();
@@ -308,7 +300,7 @@ export function bootstrap() {
             if (ast.programType === 'class') {
                 if (!ast.classes?.length) throw new Error('A class program must declare a class.');
             } else {
-                window.createRunnerState(ast, runtime, classModules);
+                createRunnerState(ast, runtime, classModules);
             }
             appendLog('Compilation successful \u2013 no errors found.');
             statusEl.textContent = 'Compiled successfully';
