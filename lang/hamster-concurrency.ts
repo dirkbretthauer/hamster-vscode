@@ -97,10 +97,10 @@ export function* tryThreadOperationGen(
     if (MONITOR_OPERATIONS.has(methodName)) {
         try {
             if (methodName === 'wait') {
-                yield* scheduler.monitorWait(receiver, args.length > 0 ? Number(args[0]) : 0);
+                yield* scheduler.locks.monitorWait(receiver, args.length > 0 ? Number(args[0]) : 0);
                 return undefined;
             }
-            scheduler.monitorNotify(receiver, methodName === 'notifyAll');
+            scheduler.locks.monitorNotify(receiver, methodName === 'notifyAll');
             return undefined;
         } catch (error) {
             throw normalizeBuiltinFailure(error);
@@ -114,7 +114,7 @@ export function* tryThreadOperationGen(
     // `Thread.currentThread()` on a thread without a hamster object (main, pool and timer threads) returns a handle.
     let thread = isThreadHandle(receiver)
         ? scheduler.threadById(receiver.__threadId)
-        : scheduler.threadFor(receiver);
+        : scheduler.threads.threadFor(receiver);
 
     try {
         switch (methodName) {
@@ -127,47 +127,47 @@ export function* tryThreadOperationGen(
                     : null;
                 if (!runMethod && isConcurrentLibraryInstance(receiver, 'Thread')) {
                     // `new Thread(runnable)` runs its target's run(), or a FutureTask's task.
-                    thread = scheduler.spawnNative(receiver,
+                    thread = scheduler.threads.spawnNative(receiver,
                         threadState => runRunnableGen(receiver.target, threadState),
                         receiver.threadName || 'Thread');
                 } else {
-                    thread = scheduler.spawn(receiver, runMethod, className || 'Hamster');
+                    thread = scheduler.threads.spawn(receiver, runMethod, className || 'Hamster');
                 }
-                scheduler.start(thread);
+                scheduler.threads.start(thread);
                 return undefined;
             }
             case 'join':
-                yield* scheduler.join(thread, args.length > 0 ? Number(args[0]) : 0);
+                yield* scheduler.threads.join(thread, args.length > 0 ? Number(args[0]) : 0);
                 return undefined;
             case 'interrupt':
-                scheduler.interrupt(thread);
+                scheduler.threads.interrupt(thread);
                 return undefined;
             case 'isInterrupted':
-                return scheduler.isInterrupted(thread);
+                return scheduler.threads.isInterrupted(thread);
             case 'isAlive':
                 // Boolean(thread) rules out null, which TypeScript cannot see through the call.
                 return Boolean(thread) && thread!.status !== scheduler.ThreadStatus.TERMINATED &&
                     thread!.status !== scheduler.ThreadStatus.NEW;
             case 'stop':
-                scheduler.stopThread(thread);
+                scheduler.threads.stopThread(thread);
                 return undefined;
             case 'setDaemon': {
                 if (thread) throw javaException('IllegalThreadStateException', 'setDaemon must be called before start()');
-                scheduler.setPendingDaemon(receiver, Boolean(args[0]));
+                scheduler.threads.setPendingDaemon(receiver, Boolean(args[0]));
                 return undefined;
             }
             case 'isDaemon':
-                return thread ? thread.daemon : scheduler.pendingDaemon(receiver);
+                return thread ? thread.daemon : scheduler.threads.pendingDaemon(receiver);
             case 'setPriority':
-                scheduler.setPendingPriority(receiver, requireThreadPriority(args[0]), thread);
+                scheduler.threads.setPendingPriority(receiver, requireThreadPriority(args[0]), thread);
                 return undefined;
             case 'getPriority':
-                return thread ? thread.priority : scheduler.pendingPriority(receiver);
+                return thread ? thread.priority : scheduler.threads.pendingPriority(receiver);
             case 'setName':
-                scheduler.setThreadName(receiver, String(args[0] ?? ''), thread);
+                scheduler.threads.setThreadName(receiver, String(args[0] ?? ''), thread);
                 return undefined;
             case 'getName':
-                return thread ? thread.name : scheduler.pendingName(receiver, threadName || className);
+                return thread ? thread.name : scheduler.threads.pendingName(receiver, threadName || className);
             default:
                 return THREAD_OPERATION_NOT_HANDLED;
         }
@@ -183,15 +183,15 @@ export function* tryThreadStaticGen(methodName: string, args: unknown[], state: 
     try {
         switch (methodName) {
             case 'sleep':
-                yield* scheduler.sleep(args.length > 0 ? Number(args[0]) : 0);
+                yield* scheduler.threads.sleep(args.length > 0 ? Number(args[0]) : 0);
                 return undefined;
             case 'yield':
-                yield* scheduler.yieldNow();
+                yield* scheduler.threads.yieldNow();
                 return undefined;
             case 'currentThread':
-                return scheduler.currentThreadHandle();
+                return scheduler.threads.currentThreadHandle();
             case 'interrupted':
-                return scheduler.consumeInterrupted();
+                return scheduler.threads.consumeInterrupted();
             default:
                 return THREAD_OPERATION_NOT_HANDLED;
         }
@@ -254,37 +254,37 @@ function permitCount(args: unknown[]): unknown {
 
 /** Shared by every blocking queue class; `className` names the receiver's class in messages. */
 const BLOCKING_QUEUE_METHODS: ConcurrentMethods<BlockingQueueObject> = {
-    put: { arity: 1, *call(queue, args, { scheduler }) { yield* scheduler.queuePut(queue, args[0]); } },
-    take: { arity: 0, *call(queue, args, { scheduler }) { return yield* scheduler.queueTake(queue); } },
-    offer: { arity: 1, *call(queue, args, { scheduler }) { return scheduler.queueOffer(queue, args[0]); } },
+    put: { arity: 1, *call(queue, args, { scheduler }) { yield* scheduler.coordinators.queuePut(queue, args[0]); } },
+    take: { arity: 0, *call(queue, args, { scheduler }) { return yield* scheduler.coordinators.queueTake(queue); } },
+    offer: { arity: 1, *call(queue, args, { scheduler }) { return scheduler.coordinators.queueOffer(queue, args[0]); } },
     add: {
         arity: 1,
         *call(queue, args, { scheduler }) {
-            if (!scheduler.queueOffer(queue, args[0])) throw queueException('IllegalStateException', 'Queue full');
+            if (!scheduler.coordinators.queueOffer(queue, args[0])) throw queueException('IllegalStateException', 'Queue full');
             return true;
         },
     },
-    poll: { arity: 0, *call(queue, args, { scheduler }) { return scheduler.queuePoll(queue); } },
+    poll: { arity: 0, *call(queue, args, { scheduler }) { return scheduler.coordinators.queuePoll(queue); } },
     remove: {
         arity: 0,
         *call(queue, args, { scheduler, className }) {
-            return requireQueueHead(scheduler.queuePoll(queue), className);
+            return requireQueueHead(scheduler.coordinators.queuePoll(queue), className);
         },
     },
-    peek: { arity: 0, *call(queue, args, { scheduler }) { return scheduler.queuePeek(queue); } },
+    peek: { arity: 0, *call(queue, args, { scheduler }) { return scheduler.coordinators.queuePeek(queue); } },
     element: {
         arity: 0,
         *call(queue, args, { scheduler, className }) {
-            return requireQueueHead(scheduler.queuePeek(queue), className);
+            return requireQueueHead(scheduler.coordinators.queuePeek(queue), className);
         },
     },
-    size: { arity: 0, *call(queue, args, { scheduler }) { return scheduler.queueSize(queue); } },
-    isEmpty: { arity: 0, *call(queue, args, { scheduler }) { return scheduler.queueSize(queue) === 0; } },
+    size: { arity: 0, *call(queue, args, { scheduler }) { return scheduler.coordinators.queueSize(queue); } },
+    isEmpty: { arity: 0, *call(queue, args, { scheduler }) { return scheduler.coordinators.queueSize(queue) === 0; } },
     remainingCapacity: {
         arity: 0,
-        *call(queue, args, { scheduler }) { return scheduler.queueRemainingCapacity(queue); },
+        *call(queue, args, { scheduler }) { return scheduler.coordinators.queueRemainingCapacity(queue); },
     },
-    clear: { arity: 0, *call(queue, args, { scheduler }) { scheduler.queueClear(queue); } },
+    clear: { arity: 0, *call(queue, args, { scheduler }) { scheduler.coordinators.queueClear(queue); } },
 };
 
 /**
@@ -298,7 +298,7 @@ const CONCURRENT_METHODS = new Map<string, ConcurrentMethods<ConcurrentReceiver>
             arity: 2,
             *call(flag, args, { scheduler, state }) {
                 const changed = callAtomicBooleanMethod(flag, 'compareAndSet', args);
-                if (!changed) yield* scheduler.yieldNow();
+                if (!changed) yield* scheduler.threads.yieldNow();
                 return changed;
             },
         },
@@ -307,48 +307,48 @@ const CONCURRENT_METHODS = new Map<string, ConcurrentMethods<ConcurrentReceiver>
         acquire: {
             arity: OPTIONAL_PERMIT_COUNT,
             *call(semaphore, args, { scheduler }) {
-                yield* scheduler.semaphoreAcquire(semaphore, permitCount(args));
+                yield* scheduler.locks.semaphoreAcquire(semaphore, permitCount(args));
             },
         },
         acquireUninterruptibly: {
             arity: OPTIONAL_PERMIT_COUNT,
             *call(semaphore, args, { scheduler }) {
-                yield* scheduler.semaphoreAcquire(semaphore, permitCount(args), false);
+                yield* scheduler.locks.semaphoreAcquire(semaphore, permitCount(args), false);
             },
         },
         release: {
             arity: OPTIONAL_PERMIT_COUNT,
-            *call(semaphore, args, { scheduler }) { scheduler.semaphoreRelease(semaphore, permitCount(args)); },
+            *call(semaphore, args, { scheduler }) { scheduler.locks.semaphoreRelease(semaphore, permitCount(args)); },
         },
         availablePermits: {
             arity: 0,
-            *call(semaphore, args, { scheduler }) { return scheduler.semaphoreAvailablePermits(semaphore); },
+            *call(semaphore, args, { scheduler }) { return scheduler.locks.semaphoreAvailablePermits(semaphore); },
         },
     })],
     ['ReentrantLock', methodsFor<LibraryObject>({
-        lock: { arity: 0, *call(lock, args, { scheduler }) { yield* scheduler.lock(lock); } },
-        unlock: { arity: 0, *call(lock, args, { scheduler }) { scheduler.unlock(lock); } },
-        tryLock: { arity: 0, *call(lock, args, { scheduler }) { return scheduler.tryLock(lock); } },
-        isLocked: { arity: 0, *call(lock, args, { scheduler }) { return scheduler.lockIsLocked(lock); } },
+        lock: { arity: 0, *call(lock, args, { scheduler }) { yield* scheduler.locks.lock(lock); } },
+        unlock: { arity: 0, *call(lock, args, { scheduler }) { scheduler.locks.unlock(lock); } },
+        tryLock: { arity: 0, *call(lock, args, { scheduler }) { return scheduler.locks.tryLock(lock); } },
+        isLocked: { arity: 0, *call(lock, args, { scheduler }) { return scheduler.locks.lockIsLocked(lock); } },
         isHeldByCurrentThread: {
             arity: 0,
-            *call(lock, args, { scheduler }) { return scheduler.lockIsHeldByCurrentThread(lock); },
+            *call(lock, args, { scheduler }) { return scheduler.locks.lockIsHeldByCurrentThread(lock); },
         },
-        getHoldCount: { arity: 0, *call(lock, args, { scheduler }) { return scheduler.lockHoldCount(lock); } },
-        newCondition: { arity: 0, *call(lock, args, { scheduler }) { return scheduler.newCondition(lock); } },
+        getHoldCount: { arity: 0, *call(lock, args, { scheduler }) { return scheduler.locks.lockHoldCount(lock); } },
+        newCondition: { arity: 0, *call(lock, args, { scheduler }) { return scheduler.locks.newCondition(lock); } },
     })],
     ['Condition', methodsFor<ConditionObject>({
-        await: { arity: 0, *call(condition, args, { scheduler }) { yield* scheduler.conditionAwait(condition); } },
-        signal: { arity: 0, *call(condition, args, { scheduler }) { scheduler.conditionSignal(condition); } },
+        await: { arity: 0, *call(condition, args, { scheduler }) { yield* scheduler.locks.conditionAwait(condition); } },
+        signal: { arity: 0, *call(condition, args, { scheduler }) { scheduler.locks.conditionSignal(condition); } },
         signalAll: {
             arity: 0,
-            *call(condition, args, { scheduler }) { scheduler.conditionSignal(condition, true); },
+            *call(condition, args, { scheduler }) { scheduler.locks.conditionSignal(condition, true); },
         },
     })],
     ['CountDownLatch', methodsFor<CountDownLatchObject>({
-        await: { arity: 0, *call(latch, args, { scheduler }) { yield* scheduler.latchAwait(latch); } },
-        countDown: { arity: 0, *call(latch, args, { scheduler }) { scheduler.latchCountDown(latch); } },
-        getCount: { arity: 0, *call(latch, args, { scheduler }) { return scheduler.latchCount(latch); } },
+        await: { arity: 0, *call(latch, args, { scheduler }) { yield* scheduler.coordinators.latchAwait(latch); } },
+        countDown: { arity: 0, *call(latch, args, { scheduler }) { scheduler.coordinators.latchCountDown(latch); } },
+        getCount: { arity: 0, *call(latch, args, { scheduler }) { return scheduler.coordinators.latchCount(latch); } },
     })],
     ['CyclicBarrier', methodsFor<CyclicBarrierObject>({
         await: {
@@ -358,24 +358,24 @@ const CONCURRENT_METHODS = new Map<string, ConcurrentMethods<ConcurrentReceiver>
                 const runBarrierAction = action
                     ? () => state.invokeObjectMethodGen(action, 'run', [], state)
                     : null;
-                return yield* scheduler.barrierAwait(barrier, runBarrierAction);
+                return yield* scheduler.coordinators.barrierAwait(barrier, runBarrierAction);
             },
         },
-        reset: { arity: 0, *call(barrier, args, { scheduler }) { scheduler.barrierReset(barrier); } },
+        reset: { arity: 0, *call(barrier, args, { scheduler }) { scheduler.coordinators.barrierReset(barrier); } },
         getParties: {
             arity: 0,
-            *call(barrier, args, { scheduler }) { return scheduler.barrierParties(barrier); },
+            *call(barrier, args, { scheduler }) { return scheduler.coordinators.barrierParties(barrier); },
         },
         getNumberWaiting: {
             arity: 0,
-            *call(barrier, args, { scheduler }) { return scheduler.barrierNumberWaiting(barrier); },
+            *call(barrier, args, { scheduler }) { return scheduler.coordinators.barrierNumberWaiting(barrier); },
         },
-        isBroken: { arity: 0, *call(barrier, args, { scheduler }) { return scheduler.barrierIsBroken(barrier); } },
+        isBroken: { arity: 0, *call(barrier, args, { scheduler }) { return scheduler.coordinators.barrierIsBroken(barrier); } },
     })],
     ['Exchanger', methodsFor<LibraryObject>({
         exchange: {
             arity: 1,
-            *call(exchanger, args, { scheduler }) { return yield* scheduler.exchange(exchanger, args[0]); },
+            *call(exchanger, args, { scheduler }) { return yield* scheduler.coordinators.exchange(exchanger, args[0]); },
         },
     })],
     ['FutureTask', methodsFor<FutureTaskObject>({
@@ -386,22 +386,22 @@ const CONCURRENT_METHODS = new Map<string, ConcurrentMethods<ConcurrentReceiver>
         },
         isDone: {
             arity: 0,
-            *call(future, args, { scheduler }) { return scheduler.futureTaskStatus(future).isDone; },
+            *call(future, args, { scheduler }) { return scheduler.coordinators.futureTaskStatus(future).isDone; },
         },
         isCancelled: {
             arity: 0,
-            *call(future, args, { scheduler }) { return scheduler.futureTaskStatus(future).isCancelled; },
+            *call(future, args, { scheduler }) { return scheduler.coordinators.futureTaskStatus(future).isCancelled; },
         },
         cancel: {
             arity: 1,
-            *call(future, args, { scheduler }) { return scheduler.futureTaskCancel(future, Boolean(args[0])); },
+            *call(future, args, { scheduler }) { return scheduler.coordinators.futureTaskCancel(future, Boolean(args[0])); },
         },
     })],
     ['ExecutorService', methodsFor<ExecutorServiceObject>({
         execute: {
             arity: 1,
             *call(executor, args, { scheduler }) {
-                scheduler.executorExecute(executor, requireExecutorTask(args[0]), runRunnableGen);
+                scheduler.coordinators.executorExecute(executor, requireExecutorTask(args[0]), runRunnableGen);
             },
         },
         submit: {
@@ -414,26 +414,26 @@ const CONCURRENT_METHODS = new Map<string, ConcurrentMethods<ConcurrentReceiver>
                     findMethod(state, taskClass, 'call', 0, false);
                 const future = createJavaFutureTask('FutureTask',
                     isCallable ? [task] : [task, args.length > 1 ? args[1] : null]);
-                scheduler.executorExecute(executor, future, runRunnableGen);
+                scheduler.coordinators.executorExecute(executor, future, runRunnableGen);
                 return future;
             },
         },
-        shutdown: { arity: 0, *call(executor, args, { scheduler }) { scheduler.executorShutdown(executor); } },
+        shutdown: { arity: 0, *call(executor, args, { scheduler }) { scheduler.coordinators.executorShutdown(executor); } },
         shutdownNow: {
             arity: 0,
             *call(executor, args, { scheduler, state }) {
                 const pending = createCollection('ArrayList')!;
-                pending.values.push(...scheduler.executorShutdownNow(executor));
+                pending.values.push(...scheduler.coordinators.executorShutdownNow(executor));
                 return pending;
             },
         },
         isShutdown: {
             arity: 0,
-            *call(executor, args, { scheduler }) { return scheduler.executorIsShutdown(executor); },
+            *call(executor, args, { scheduler }) { return scheduler.coordinators.executorIsShutdown(executor); },
         },
         isTerminated: {
             arity: 0,
-            *call(executor, args, { scheduler }) { return scheduler.executorIsTerminated(executor); },
+            *call(executor, args, { scheduler }) { return scheduler.coordinators.executorIsTerminated(executor); },
         },
     })],
     ['ArrayBlockingQueue', methodsFor(BLOCKING_QUEUE_METHODS)],
@@ -493,7 +493,7 @@ function* runRunnableGen(target: unknown, state: ThreadState): RunnerGenerator<u
 function* runFutureTaskGen(future: FutureTaskObject, state: ThreadState): RunnerGenerator<unknown> {
     // FutureTasks only run through scheduler operations, so a scheduler is attached.
     const scheduler = state.scheduler!;
-    if (!scheduler.futureTaskClaim(future)) return undefined;
+    if (!scheduler.coordinators.futureTaskClaim(future)) return undefined;
     let outcome: FutureOutcome;
     try {
         if (future.usesCall) {
@@ -504,19 +504,19 @@ function* runFutureTaskGen(future: FutureTaskObject, state: ThreadState): Runner
         }
     } catch (error) {
         const failure = normalizeBuiltinFailure(error);
-        scheduler.futureTaskSettle(future, { error: failure });
+        scheduler.coordinators.futureTaskSettle(future, { error: failure });
         if (failure instanceof HamsterLanguageException) return undefined;
         throw failure;
     }
-    scheduler.futureTaskSettle(future, outcome);
+    scheduler.coordinators.futureTaskSettle(future, outcome);
     return undefined;
 }
 
 /** Waits for the task; a failure comes back wrapped in `ExecutionException`, as in Java. */
 function* futureTaskGetGen(scheduler: Scheduler, future: FutureTaskObject): RunnerGenerator<unknown> {
-    yield* scheduler.futureTaskAwait(future);
+    yield* scheduler.coordinators.futureTaskAwait(future);
     // The await returns once the task is done or cancelled; a done task has its outcome.
-    const { isCancelled, outcome } = scheduler.futureTaskStatus(future) as { isCancelled: boolean; outcome: FutureOutcome };
+    const { isCancelled, outcome } = scheduler.coordinators.futureTaskStatus(future) as { isCancelled: boolean; outcome: FutureOutcome };
     if (isCancelled) throw new HamsterLanguageException(createExceptionValue('CancellationException'));
     if (!outcome.error) return outcome.value;
     if (!(outcome.error instanceof HamsterLanguageException)) throw outcome.error;
@@ -604,9 +604,9 @@ export function tryTimerOperation(
 
     try {
         if (isTimerTask) {
-            if (methodName === 'cancel' && args.length === 0) return scheduler.cancelTimerTask(receiver);
+            if (methodName === 'cancel' && args.length === 0) return scheduler.timers.cancelTimerTask(receiver);
             if (methodName === 'scheduledExecutionTime' && args.length === 0) {
-                return scheduler.timerTaskScheduledExecutionTime(receiver);
+                return scheduler.timers.timerTaskScheduledExecutionTime(receiver);
             }
             return TIMER_OPERATION_NOT_HANDLED;
         }
@@ -616,16 +616,16 @@ export function tryTimerOperation(
             case 'schedule':
             case 'scheduleAtFixedRate': {
                 const request = timerScheduleArguments(methodName, args, scheduler.currentTimeMillis());
-                scheduler.scheduleTimerTask(
+                scheduler.timers.scheduleTimerTask(
                     timer, request.task, request.firstExecutionMillis, request.periodMillis, request.isFixedRate
                 );
                 return undefined;
             }
             case 'cancel':
-                scheduler.cancelTimer(timer);
+                scheduler.timers.cancelTimer(timer);
                 return undefined;
             case 'purge':
-                return scheduler.purgeTimer(timer);
+                return scheduler.timers.purgeTimer(timer);
             default:
                 return TIMER_OPERATION_NOT_HANDLED;
         }

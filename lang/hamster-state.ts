@@ -11,7 +11,7 @@ import type {
 import type { ControlSignal } from './hamster-signals.ts';
 import type { BlockedYield, ThreadStatusValue } from './hamster-parking.ts';
 import type { EnumConstant } from './hamster-classes.ts';
-import type { createScheduler } from './hamster-scheduler.ts';
+import type { Scheduler } from './hamster-scheduler.ts';
 import type { LockRecord, MonitorRecord, ReentrantLockRecord } from './hamster-locks.ts';
 import type { CoordinatorRecord } from './hamster-coordinators.ts';
 
@@ -80,8 +80,7 @@ export interface ClassInitialization {
     error: unknown;
 }
 
-/** The object `createScheduler` builds; its type is inferred from that closure. */
-export type Scheduler = ReturnType<typeof createScheduler>;
+export type { Scheduler };
 
 /** What every thread of one program shares. */
 export interface ProgramState {

@@ -55,6 +55,41 @@ export interface FutureOutcome {
 
 type RunTask = (task: unknown, state: ThreadState) => RunnerGenerator<unknown>;
 
+/**
+ * Latches, barriers, exchangers, blocking queues, `FutureTask`s and thread
+ * pools: the scheduler's `coordinators` facility.
+ */
+export interface CoordinatorOperations {
+    latchAwait(latch: CountDownLatchObject): RunnerGenerator<void>;
+    latchCountDown(latch: CountDownLatchObject): void;
+    latchCount(latch: CountDownLatchObject): number;
+    /** Returns the arrival index; the last thread to arrive runs `runBarrierAction` first. */
+    barrierAwait(barrier: CyclicBarrierObject, runBarrierAction: (() => RunnerGenerator<unknown>) | null): RunnerGenerator<number>;
+    barrierReset(barrier: CyclicBarrierObject): void;
+    barrierParties(barrier: CyclicBarrierObject): number;
+    barrierNumberWaiting(barrier: CyclicBarrierObject): number;
+    barrierIsBroken(barrier: CyclicBarrierObject): boolean;
+    exchange(exchanger: LibraryObject, item: unknown): RunnerGenerator<unknown>;
+    queuePut(queue: BlockingQueueObject, item: unknown): RunnerGenerator<void>;
+    queueTake(queue: BlockingQueueObject): RunnerGenerator<unknown>;
+    queueOffer(queue: BlockingQueueObject, item: unknown): boolean;
+    queuePoll(queue: BlockingQueueObject): unknown;
+    queuePeek(queue: BlockingQueueObject): unknown;
+    queueSize(queue: BlockingQueueObject): number;
+    queueRemainingCapacity(queue: BlockingQueueObject): number;
+    queueClear(queue: BlockingQueueObject): void;
+    futureTaskClaim(future: FutureTaskObject): boolean;
+    futureTaskSettle(future: FutureTaskObject, outcome: FutureOutcome): void;
+    futureTaskCancel(future: FutureTaskObject, mayInterruptIfRunning: boolean): boolean;
+    futureTaskStatus(future: FutureTaskObject): { isDone: boolean; isCancelled: boolean; outcome: FutureOutcome | null };
+    futureTaskAwait(future: FutureTaskObject): RunnerGenerator<void>;
+    executorExecute(executor: ExecutorServiceObject, task: unknown, runTask: RunTask): void;
+    executorShutdown(executor: ExecutorServiceObject): void;
+    executorShutdownNow(executor: ExecutorServiceObject): unknown[];
+    executorIsShutdown(executor: ExecutorServiceObject): boolean;
+    executorIsTerminated(executor: ExecutorServiceObject): boolean;
+}
+
 interface CoordinatorBase {
     className: string;
 }
@@ -344,7 +379,7 @@ export function createCoordinators(context: Pick<
         }
     }
 
-    const operations = {
+    const operations: CoordinatorOperations = {
         // ── CountDownLatch / CyclicBarrier / Exchanger / BlockingQueue ──────
 
         *latchAwait(latch: CountDownLatchObject): RunnerGenerator<void> {

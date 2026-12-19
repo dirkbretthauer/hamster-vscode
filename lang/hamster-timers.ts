@@ -26,6 +26,17 @@ interface TimerTaskRecord {
     lastScheduledMillis: number;
 }
 
+/** `java.util.Timer` and `TimerTask`: the scheduler's `timers` facility. */
+export interface TimerOperations {
+    scheduleTimerTask(
+        timer: TimerObject, task: unknown, firstExecutionMillis: number, periodMillis: number, isFixedRate: boolean,
+    ): void;
+    cancelTimer(timer: TimerObject): void;
+    purgeTimer(timer: TimerObject): number;
+    cancelTimerTask(task: unknown): boolean;
+    timerTaskScheduledExecutionTime(task: unknown): number;
+}
+
 export function createTimers(context: Pick<
     SchedulerContext,
     'programState' | 'startWorkerThread' | 'currentTimeMillis' | 'stepAtMillis'
@@ -148,7 +159,7 @@ export function createTimers(context: Pick<
             { daemon: record.isDaemon });
     }
 
-    const operations = {
+    const operations: TimerOperations = {
         // ── java.util.Timer / TimerTask, called by the runner ───────────────
 
         /**
