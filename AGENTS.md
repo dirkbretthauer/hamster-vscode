@@ -58,6 +58,9 @@ programs (`.ham` files) with an integrated simulator webview, terrain editor, an
     the errors blocking operations throw
   - `hamster-terrain.ts` – pure `.ter` terrain file parser/serializer, shared by the simulator
     webview (`src/webview/simulator/`) and the terrain editor webview (`src/webview/terrainEditor/`)
+  - `hamster-api.ts` – the built-in Hamster API: one table of hamster commands (German name,
+    aliases, whether the debugger stops before it) that the runner's call dispatch, the diagnostics
+    and the simulator's runtime adapter derive their name lists from, plus the `Hamster` constants
   - `hamster-char.ts` – Java `char` values (interned `{ __kind: 'char', code }` objects), used by
     the runner and `javaLang.ts`
 - **`src/`** – TypeScript, the VS Code extension host:

@@ -152,7 +152,7 @@ The parser currently only supports `=`. To add compound assignment:
 **When to change:** Any new keyword, operator, or built-in function should be highlighted.
 
 - **Keywords** – Add to the appropriate `match` regex in `repository.keywords.patterns[]`. Use `keyword.control.hamster` for control flow, `keyword.other.hamster` for OO keywords, `storage.modifier.hamster` for modifiers.
-- **Built-in functions** – Add to `repository.hamster-builtins.patterns[0].match`.
+- **Built-in functions** – Add to `repository.hamster-builtins.patterns[0].match`. A new hamster command also needs an entry in `lang/hamster-api.ts` (which the runner and diagnostics read) and a case in `callHamsterCommand` in `src/webview/simulator/runtime.ts`.
 - **Operators** – Add to the relevant regex in `repository.operators.patterns[]`.
 - **New constants** – Add to `repository.constants.patterns[]`.
 

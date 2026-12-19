@@ -9,6 +9,7 @@
 import { isWallAt, insideTerrain, findHamster, type Terrain } from '../shared/terrainEngineState.ts';
 import { hamsterError, type LoggedResult, type SimulatorEngine, type SimulatorState } from './engine.ts';
 import type { RuntimeAdapter } from '../../../lang/hamster-state.ts';
+import { canonicalHamsterCommandName, HAMSTER_CONSTANTS } from '../../../lang/hamster-api.ts';
 import {
     CALENDAR_CONSTANTS, TIME_METHOD_NOT_HANDLED,
     isDateClassName, isCalendarClassName, createJavaDate, createJavaCalendar,
@@ -228,32 +229,10 @@ function callAtomicBooleanMethod(receiver: LibraryObject, methodName: string, ar
     }
 }
 
-/** Aliases accepted by both the German and English Hamster APIs, normalized to the German canonical name. */
-const hamsterMethodAliases: Readonly<Record<string, string>> = Object.freeze({
-    move: 'vor',
-    turnLeft: 'linksUm',
-    pickGrain: 'nimm',
-    putGrain: 'gib',
-    frontIsClear: 'vornFrei',
-    grainAvailable: 'kornDa',
-    mouthEmpty: 'maulLeer',
-    getRow: 'getReihe',
-    getColumn: 'getSpalte',
-    getDirection: 'getBlickrichtung',
-    getNumberOfGrains: 'getAnzahlKoerner',
-    write: 'schreib',
-    readNumber: 'liesZahl',
-    readInt: 'liesZahl',
-    readString: 'liesZeichenkette',
-    liesString: 'liesZeichenkette',
-});
+/** Commands whose first argument is their text or prompt rather than a hamster. */
+const TEXT_COMMANDS = new Set(['schreib', 'liesZahl', 'liesZeichenkette']);
 
-function normalizeHamsterMethodName(name: string) {
-    // hasOwn: a bare lookup would resolve "toString" to Object.prototype.toString.
-    return Object.hasOwn(hamsterMethodAliases, name) ? hamsterMethodAliases[name] : name;
-}
-
-/** Sentinel returned by `callHamsterInstanceMethod` when `methodName` isn't a known built-in. */
+/** Sentinel returned by `callHamsterCommand` when the name isn't a hamster command. */
 const HAMSTER_METHOD_NOT_HANDLED = Symbol('hamsterMethodNotHandled');
 const RANDOM_METHOD_NOT_HANDLED = Symbol('randomMethodNotHandled');
 const JAVA_RANDOM_MULTIPLIER = 0x5DEECE66Dn;
@@ -670,8 +649,9 @@ export function createHamsterRuntime(
         }
     }
 
-    function callHamsterInstanceMethod(hid: number, methodName: string, args: unknown[]) {
-        switch (methodName) {
+    /** Runs a hamster command for hamster `hid` (-1 is the default hamster). */
+    function callHamsterCommand(hid: number, commandName: string, args: unknown[]) {
+        switch (commandName) {
             case 'vor': return engine.vor(hid);
             case 'linksUm': return engine.linksUm(hid);
             case 'rechtsUm': engine.linksUm(hid); engine.linksUm(hid); return engine.linksUm(hid);
@@ -683,16 +663,11 @@ export function createHamsterRuntime(
             case 'getReihe': return engine.getReihe(hid);
             case 'getSpalte': return engine.getSpalte(hid);
             case 'getBlickrichtung': return engine.getBlickrichtung(hid);
-            case 'anzahlKoerner':
             case 'getAnzahlKoerner': return engine.getAnzahlKoerner(hid);
-            case 'getColor':
             case 'getFarbe': return engine.getColor(hid);
-            case 'toString': return describeHamster(getEngineState()!.terrain, hid);
             case 'schreib': engine.schreib(hid, String(args.length > 0 ? args[0] : '')); return undefined;
             case 'liesZahl': return readAndLog('number', hid, args[0]);
             case 'liesZeichenkette': return readAndLog('string', hid, args[0]);
-            // No matching built-in method: fall through to the generic class/string
-            // handling below, which ends in "Unsupported method call" for hamsters.
             default: return HAMSTER_METHOD_NOT_HANDLED;
         }
     }
@@ -732,38 +707,19 @@ export function createHamsterRuntime(
         }
         const isHamsterReceiver = receiverName === 'Hamster' || receiverName.endsWith('Hamster');
         const methodName = !receiverName || isHamsterReceiver
-            ? normalizeHamsterMethodName(rawMethodName)
+            ? canonicalHamsterCommandName(rawMethodName)
             : rawMethodName;
-        switch (methodName) {
-            case 'vor': return engine.vor(defaultHamsterId(args));
-            case 'linksUm': return engine.linksUm(defaultHamsterId(args));
-            case 'nimm': return engine.nimm(defaultHamsterId(args));
-            case 'gib': return engine.gib(defaultHamsterId(args));
-            case 'vornFrei': return engine.vornFrei(defaultHamsterId(args));
-            case 'kornDa': return engine.kornDa(defaultHamsterId(args));
-            case 'maulLeer': return engine.maulLeer(defaultHamsterId(args));
-            case 'getReihe': return engine.getReihe(defaultHamsterId(args));
-            case 'getSpalte': return engine.getSpalte(defaultHamsterId(args));
-            case 'getBlickrichtung': return engine.getBlickrichtung(defaultHamsterId(args));
-            case 'rechtsUm': {
-                const hid = defaultHamsterId(args);
-                engine.linksUm(hid); engine.linksUm(hid); return engine.linksUm(hid);
-            }
-            case 'getColor':
-            case 'getFarbe': return engine.getColor(defaultHamsterId(args));
-            case 'anzahlKoerner':
-            case 'getAnzahlKoerner': return engine.getAnzahlKoerner(defaultHamsterId(args));
-            case 'createHamster':
-                if (args.length < 4) throw new Error('createHamster expects at least 4 arguments');
-                return engine.createHamster(
-                    Number(args[0]), Number(args[1]), Number(args[2]), Number(args[3]),
-                    args.length >= 5 ? Number(args[4]) : undefined,
-                );
-            case 'schreib': engine.schreib(-1, String(args.length > 0 ? args[0] : '')); return undefined;
-            case 'liesZahl': return readAndLog('number', -1, args[0]);
-            case 'liesZeichenkette': return readAndLog('string', -1, args[0]);
-            default: throw new Error('Unknown function: ' + name);
+        if (methodName === 'createHamster') {
+            if (args.length < 4) throw new Error('createHamster expects at least 4 arguments');
+            return engine.createHamster(
+                Number(args[0]), Number(args[1]), Number(args[2]), Number(args[3]),
+                args.length >= 5 ? Number(args[4]) : undefined,
+            );
         }
+        const hid = TEXT_COMMANDS.has(methodName) ? -1 : defaultHamsterId(args);
+        const result = callHamsterCommand(hid, methodName, args);
+        if (result !== HAMSTER_METHOD_NOT_HANDLED) return result;
+        throw new Error('Unknown function: ' + name);
     }
 
     return {
@@ -851,14 +807,9 @@ export function createHamsterRuntime(
                     ? { __kind: 'class', name: property }
                     : { __kind: 'package', name: receiver.name + '.' + property };
             }
-            if (receiver && receiver.__kind === 'class' && receiver.name === 'Hamster') {
-                const constants: Record<string, number> = {
-                    NORD: 0, NORTH: 0, OST: 1, EAST: 1, SUED: 2, SOUTH: 2, WEST: 3,
-                    BLAU: 0, BLUE: 0, ROT: 1, RED: 1, GRUEN: 2, GREEN: 2,
-                    GELB: 3, YELLOW: 3, CYAN: 4, MAGENTA: 5, ORANGE: 6, PINK: 7,
-                    GRAU: 8, GRAY: 8, WEISS: 9, WHITE: 9,
-                };
-                if (Object.prototype.hasOwnProperty.call(constants, property)) return constants[property];
+            if (receiver && receiver.__kind === 'class' && receiver.name === 'Hamster' &&
+                Object.hasOwn(HAMSTER_CONSTANTS, property)) {
+                return HAMSTER_CONSTANTS[property];
             }
             if (receiver && receiver.__kind === 'class') {
                 const className = simpleClassName(receiver.name);
@@ -904,8 +855,8 @@ export function createHamsterRuntime(
                 if (result !== TIME_METHOD_NOT_HANDLED) return result;
             }
             if (receiver && receiver.__kind === 'hamster') {
-                methodName = normalizeHamsterMethodName(methodName);
-                if (methodName === 'init' || methodName === 'initialisiere') {
+                const commandName = canonicalHamsterCommandName(methodName);
+                if (commandName === 'init') {
                     // The reference ignores a repeated init().
                     if (receiver.id !== null) return undefined;
                     if (args.length < 4) throw new Error(methodName + ' expects at least 4 arguments');
@@ -916,10 +867,12 @@ export function createHamsterRuntime(
                     return undefined;
                 }
                 // Like the reference, toString() describes an uninitialized hamster instead of throwing.
-                if (receiver.id === null && methodName === 'toString') return UNINITIALIZED_HAMSTER_TEXT;
+                if (receiver.id === null && commandName === 'toString') return UNINITIALIZED_HAMSTER_TEXT;
                 if (receiver.id === null) throw hamsterError('HamsterNotInitializedException', receiver.className + ' is not initialized');
                 const hid = receiver.id;
-                const result = withFailingHamster(receiver, () => callHamsterInstanceMethod(hid, methodName, args));
+                if (commandName === 'toString') return describeHamster(getEngineState()!.terrain, hid);
+                // Not a hamster command: the generic handling below ends in "Unsupported method call".
+                const result = withFailingHamster(receiver, () => callHamsterCommand(hid, commandName, args));
                 if (result !== HAMSTER_METHOD_NOT_HANDLED) return result;
             }
             if (receiver && receiver.__kind === 'class') return callBuiltin(receiver.name + '.' + methodName, args);
