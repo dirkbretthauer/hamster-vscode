@@ -99,15 +99,22 @@ export type SchedulerEvent =
     | { kind: 'started' | 'exited'; threadId: number; name: string }
     | { kind: 'error'; threadId: number; name: string; error: unknown };
 
-export interface StepResult {
-    status: 'finished' | 'progressed' | 'needsInput' | 'deadlocked' | 'stopped';
+/** What every step reports: the thread it ran, if any, its last instruction, and thread events. */
+interface StepOutcome {
     thread: SchedulerThread | null;
     instruction: SteppedYield | null;
     events: SchedulerEvent[];
-    report: string | null;
-    /** The input prompt, for `needsInput`. */
-    message?: string;
 }
+
+export type StepResult =
+    /** A thread ran, or the clock moved on while every thread waited, which leaves `thread` null. */
+    | StepOutcome & { status: 'progressed' }
+    /** Every non-daemon thread has ended. */
+    | StepOutcome & { status: 'finished' }
+    /** `thread` waits for terminal input. */
+    | StepOutcome & { status: 'needsInput'; thread: SchedulerThread; message: string }
+    /** Nothing can run, no timer is pending and nobody waits for input. */
+    | StepOutcome & { status: 'deadlocked'; thread: null; instruction: null; report: string };
 
 /**
  * `java.lang.Thread` operations the runner calls: starting, sleeping,
@@ -613,22 +620,23 @@ export function createScheduler(programState: ProgramState, options: SchedulerOp
             if (!thread) {
                 if (isFinished()) {
                     terminateDaemons();
-                    return { status: 'finished', thread: null, instruction: null, events: drainEvents(), report: null };
+                    return { status: 'finished', thread: null, instruction: null, events: drainEvents() };
                 }
                 if (hasPendingTimer()) {
                     // Nothing runnable but a timer is pending: let the clock advance.
                     advanceIdleClock();
-                    return { status: 'progressed', thread: null, instruction: null, events: drainEvents(), report: null };
+                    return { status: 'progressed', thread: null, instruction: null, events: drainEvents() };
                 }
                 if (hasPendingInput()) {
                     // hasPendingInput found such a thread.
                     const waiting = threads.find(t => t.pendingInput !== null && t.status !== ThreadStatus.TERMINATED)!;
                     return {
                         status: 'needsInput', thread: waiting, instruction: null,
-                        events: drainEvents(), report: null, message: waiting.pendingInput!.message,
+                        events: drainEvents(), message: waiting.pendingInput!.message,
                     };
                 }
-                return { status: 'deadlocked', thread: null, instruction: null, events: drainEvents(), report: deadlockReport() };
+                // Not finished, so a live thread is stuck and the report names it.
+                return { status: 'deadlocked', thread: null, instruction: null, events: drainEvents(), report: deadlockReport()! };
             }
 
             current = thread;
@@ -644,14 +652,14 @@ export function createScheduler(programState: ProgramState, options: SchedulerOp
                     thread.status = ThreadStatus.RUNNABLE;
                     return {
                         status: 'needsInput', thread, instruction: thread.state.lastInstruction,
-                        events: drainEvents(), report: null, message: error.message,
+                        events: drainEvents(), message: error.message,
                     };
                 }
                 // An uncaught error kills only this thread (FR-008).
                 terminate(thread, error);
                 return {
                     status: 'progressed', thread, instruction: thread.state.lastInstruction,
-                    events: drainEvents(), report: null,
+                    events: drainEvents(),
                 };
             }
 
@@ -668,7 +676,6 @@ export function createScheduler(programState: ProgramState, options: SchedulerOp
                 thread,
                 instruction: thread.state.lastInstruction,
                 events: drainEvents(),
-                report: null,
             };
         },
 
