@@ -255,24 +255,26 @@ test('the simulator compile command reports diagnostics without rejecting valid 
             }
             export function hamsterLogColor() {}
             export const DEFAULT_CELL_SIZE = 32, ZOOM_STEP = 4;
-            export function createDebuggerController() { return { isActive: () => false }; }
+            export function createDebuggerController() { return { isActive: () => false, programStopped() {} }; }
             export function eventToCell() {}
             export function updateHoverText() {}
             export function readCornAmount() {}
         `);
-        let simulator = stripTypeScriptTypes(readFileSync(
-            new URL('../src/webview/simulator/index.ts', import.meta.url), 'utf8'));
+        // A data: module resolves only absolute URLs, so the real language modules get theirs.
+        const withLanguageUrls = source => source.replace(/'(?:\.\.\/)+(lang\/[\w-]+\.ts)'/g, (_, file) =>
+            file === 'lang/hamster-runner.ts'
+                ? JSON.stringify(countingRunnerUrl)
+                : JSON.stringify(new URL('../' + file, import.meta.url).href));
+        const readSimulatorModule = file => withLanguageUrls(stripTypeScriptTypes(readFileSync(
+            new URL('../src/webview/simulator/' + file, import.meta.url), 'utf8')));
+        const sessionUrl = moduleUrl(readSimulatorModule('session.ts'));
+        let simulator = readSimulatorModule('index.ts').replace("'./session.ts'", JSON.stringify(sessionUrl));
         for (const specifier of [
             './engine.ts', './runtime.ts', './renderer.ts', './debugger.ts',
             '../shared/terrainHitTest.ts',
         ]) {
             simulator = simulator.replace(`'${specifier}'`, JSON.stringify(stubUrl));
         }
-        // A data: module resolves only absolute URLs, so the real language modules get theirs.
-        simulator = simulator.replace(/'\.\.\/\.\.\/\.\.\/(lang\/[\w-]+\.ts)'/g, (_, file) =>
-            file === 'lang/hamster-runner.ts'
-                ? JSON.stringify(countingRunnerUrl)
-                : JSON.stringify(new URL('../' + file, import.meta.url).href));
         simulator = simulator.replace("'../../webviewProtocol.ts'",
             JSON.stringify(new URL('../src/webviewProtocol.ts', import.meta.url).href));
         await import(moduleUrl(simulator));

@@ -10,10 +10,10 @@ async function createController(globals) {
     const controller = createDebuggerController({
         vscodeApi: { postMessage: message => messages.push(message) },
         engine: {}, render: noop, getEngineState: () => null,
-        getRunnerState: () => ({ scopes: [globals] }), setRunnerState: noop,
+        session: { mainState: () => ({ scopes: [globals] }) },
         compileProgram: () => false, appendLog: noop, setStatus: noop,
-        requestTerminalInput: noop, cancelTerminalInput: noop, stopRunLoop: noop,
-        clearLog: noop, setCurrentSource: noop, getSpeedMs: () => 0,
+        requestTerminalInput: noop, cancelTerminalInput: noop,
+        clearLog: noop, getSpeedMs: () => 0,
     });
     const variables = reference => {
         controller.sendVariables(messages.length, reference);

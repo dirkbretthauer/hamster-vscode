@@ -2,13 +2,13 @@
  * Debugger controller for the simulator webview: breakpoints, step/continue/
  * stepIn/stepOut/pause, and stack/scopes/variables/evaluate requests driven
  * by `dbg:*` messages from the extension host (see `../../hamsterDebugSession.ts`
- * and `../../webviewProtocol.ts`). The runner itself lives in `lang/`; this
- * module only drives it step-by-step and reports progress back to the host.
+ * and `../../webviewProtocol.ts`). It drives the program through the same
+ * `ProgramSession` as the toolbar and reports progress back to the host.
  */
 import { parseExpression, type SourceLocation } from '../../../lang/hamster-parser.ts';
 import { evaluateExpression, formatUncaughtError } from '../../../lang/hamster-runner.ts';
 import type { SchedulerEvent } from '../../../lang/hamster-scheduler.ts';
-import type { SchedulerThread, SteppedYield, ThreadState } from '../../../lang/hamster-state.ts';
+import type { SchedulerThread, SteppedYield } from '../../../lang/hamster-state.ts';
 import {
     isClassLiteral, isClassReference, isCollectionIterator, isEnumConstant, isHamsterObject, isJavaChar,
     isJavaCollection, isJavaObject,
@@ -19,6 +19,7 @@ import type {
 } from '../../webviewProtocol.ts';
 import type { VsCodeApi } from '../globals.d.ts';
 import type { SimulatorEngine, SimulatorState } from './engine.ts';
+import type { ProgramSession } from './session.ts';
 
 type LaunchMessage = Extract<DebugHostToPanelMessage, { type: 'dbg:launch' }>;
 
@@ -98,49 +99,35 @@ interface DebuggerDeps {
     render: () => void;
     /** Live engine state (for log flushing). */
     getEngineState: () => SimulatorState | null;
-    getRunnerState: () => ThreadState | null;
-    setRunnerState: (state: ThreadState | null) => void;
-    /** Compiles `currentSource`; returns success. */
+    /** The program, shared with the toolbar. */
+    session: ProgramSession;
+    /** Starts the session's program, reporting a compile error; returns success. */
     compileProgram: () => boolean;
     appendLog: (text: string, isError?: boolean) => void;
     setStatus: (status: string) => void;
     requestTerminalInput: (prompt: string | undefined, resume: () => void) => void;
     cancelTerminalInput: () => void;
-    /** Stops the simulator's own run loop. */
-    stopRunLoop: () => void;
     clearLog: () => void;
-    setCurrentSource: (source: string) => void;
     /** Delay between hamster commands, in milliseconds. */
     getSpeedMs: () => number;
 }
 
 export function createDebuggerController({
-    vscodeApi, engine, render, getEngineState, getRunnerState, setRunnerState,
+    vscodeApi, engine, render, getEngineState, session,
     compileProgram, appendLog, setStatus, requestTerminalInput, cancelTerminalInput,
-    stopRunLoop, clearLog, setCurrentSource, getSpeedMs,
+    clearLog, getSpeedMs,
 }: DebuggerDeps) {
     let dbgActive = false;
     let dbgRunning = false;
     let dbgBreakpoints = new Set<number>();
-    let dbgTimerId: ReturnType<typeof setTimeout> | null = null;
     let dbgOperationId = 0;
     /** Thread ids already announced to the host, so each is reported once. */
     let announcedThreads = new Set<number>();
     /** Expandable values handed out as `variablesReference`s; valid only until the program resumes (DAP). */
     let childReferences = new Map<number, unknown>();
 
-    function scheduler() {
-        const runnerState = getRunnerState();
-        return runnerState && runnerState.programState
-            ? runnerState.programState.scheduler
-            : null;
-    }
-
-    /** The runner state of one thread, falling back to the main state. */
-    function threadStateFor(threadId: number) {
-        const thread = scheduler()?.threadById(threadId);
-        return thread ? thread.state : null;
-    }
+    const scheduler = () => session.scheduler();
+    const threadStateFor = (threadId: number) => session.threadState(threadId);
 
     function threadDetail(thread: SchedulerThread) {
         const blocked = thread.blockedOn;
@@ -191,14 +178,10 @@ export function createDebuggerController({
         });
     }
 
-    function dbgClearTimer() {
-        if (dbgTimerId !== null) { clearTimeout(dbgTimerId); dbgTimerId = null; }
-    }
-
     function dbgStartOperation() {
         childReferences = new Map();
         dbgOperationId++;
-        dbgClearTimer();
+        session.cancelTick();
         cancelTerminalInput();
         return dbgOperationId;
     }
@@ -206,17 +189,17 @@ export function createDebuggerController({
     function dbgCancelOperation() {
         dbgOperationId++;
         dbgRunning = false;
-        dbgClearTimer();
+        session.cancelTick();
         cancelTerminalInput();
     }
 
     function dbgFrameDepth(threadId: number | null | undefined) {
-        const state = threadId != null ? threadStateFor(threadId) : getRunnerState();
+        const state = threadId != null ? threadStateFor(threadId) : session.mainState();
         return state && Array.isArray(state.frames) ? state.frames.length : 0;
     }
 
     function dbgIsAtCallSite(threadId: number | null | undefined) {
-        const state = threadId != null ? threadStateFor(threadId) : getRunnerState();
+        const state = threadId != null ? threadStateFor(threadId) : session.mainState();
         return Boolean(state && state.lastInstruction && state.lastInstruction.kind === 'call');
     }
 
@@ -224,11 +207,10 @@ export function createDebuggerController({
         dbgCancelOperation();
         dbgActive = true;
         dbgBreakpoints = new Set((msg.breakpoints || []).map(n => n | 0));
-        stopRunLoop();
-        setRunnerState(null);
+        session.stop();
         engine.reset();
         clearLog();
-        if (typeof msg.source === 'string') setCurrentSource(msg.source);
+        session.load(msg.source, msg.classSources);
         if (!compileProgram()) {
             vscodeApi.postMessage({ type: 'dbg:terminated' });
             dbgActive = false;
@@ -263,7 +245,7 @@ export function createDebuggerController({
             return;
         }
         const operationId = dbgStartOperation();
-        const startingState = threadStateFor(stepThreadId) || getRunnerState();
+        const startingState = threadStateFor(stepThreadId) || session.mainState();
         const startingLoc = startingState?.lastInstruction?.loc;
         const startingLine = startingLoc ? startingLoc.line : null;
         let hasLeftStartingLine = false;
@@ -291,7 +273,7 @@ export function createDebuggerController({
                 while (batchSize < DEBUG_STEP_BATCH_SIZE &&
                        performance.now() - batchStartedAt < DEBUG_STEP_TIME_SLICE_MS) {
                     // Checked above; `advance` is a hoisted function, so TypeScript does not carry the check into it.
-                    const result = activeScheduler!.step({ granularity: 'statement' });
+                    const result = session.step({ granularity: 'statement' });
                     publishThreadEvents(result.events);
                     const instruction: Partial<SteppedYield> = result.instruction || {};
                     const loc = instruction.loc;
@@ -338,7 +320,7 @@ export function createDebuggerController({
                 if (shouldRender) {
                     render();
                 }
-                dbgTimerId = setTimeout(advance, 0);
+                session.scheduleTick(advance, 0);
             } catch (e) {
                 const m = 'Runtime error: ' + ((e as Error).message || e);
                 appendLog(m, true);
@@ -395,7 +377,7 @@ export function createDebuggerController({
             const activeScheduler = scheduler();
             if (!activeScheduler || activeScheduler.isFinished()) { terminate(); return; }
             try {
-                const result = activeScheduler.step({ granularity: 'statement' });
+                const result = session.step({ granularity: 'statement' });
                 publishThreadEvents(result.events);
                 const inst: Partial<SteppedYield> = result.instruction || {};
                 const isHamster = inst.kind === 'instruction';
@@ -440,7 +422,7 @@ export function createDebuggerController({
                 // Pace the visualisation: full speed between hamster
                 // instructions, near-zero delay for pure statements.
                 const delay = isHamster ? (getSpeedMs() || 0) : 0;
-                dbgTimerId = setTimeout(tick, delay);
+                session.scheduleTick(tick, delay);
             } catch (e) {
                 const m = 'Runtime error: ' + ((e as Error).message || e);
                 appendLog(m, true);
@@ -458,7 +440,7 @@ export function createDebuggerController({
     function pause() {
         dbgCancelOperation();
         const thread = scheduler()?.current();
-        const state = thread ? thread.state : getRunnerState();
+        const state = thread ? thread.state : session.mainState();
         const loc = state && state.lastInstruction && state.lastInstruction.loc;
         vscodeApi.postMessage({
             type: 'dbg:stopped', reason: 'pause',
@@ -474,11 +456,20 @@ export function createDebuggerController({
         setStatus('Debug session ended');
     }
 
+    /**
+     * The toolbar discarded the program, such as for a newly saved source. A
+     * running session ends now, because the shared tick that drove it is gone;
+     * a paused one ends at its next step request.
+     */
+    function programStopped() {
+        if (dbgActive && dbgRunning) terminate();
+    }
+
     function disconnect() {
         dbgActive = false;
         dbgCancelOperation();
         // Ending the session ends its program, so Reset can restore the territory.
-        setRunnerState(null);
+        session.stop();
         vscodeApi.postMessage({ type: 'clearHighlight' });
         setStatus('Debug session ended');
     }
@@ -538,7 +529,7 @@ export function createDebuggerController({
             for (const [name, value] of children || []) push(name, value);
         } else if (variablesReference === GLOBALS_VARIABLES_REFERENCE) {
             // One globals scope, shared by every thread.
-            const root = getRunnerState()?.scopes?.[0];
+            const root = session.mainState()?.scopes?.[0];
             if (root && typeof root.forEach === 'function') root.forEach((v, k) => push(k, v));
         } else if (variablesReference >= LOCALS_BASE) {
             const { threadId, frameIndex } = decodeFrameId(variablesReference - LOCALS_BASE);
@@ -570,7 +561,7 @@ export function createDebuggerController({
             const { threadId, frameIndex } = frameId != null
                 ? decodeFrameId(frameId)
                 : { threadId: scheduler()?.current()?.id || MAIN_THREAD_ID, frameIndex: null };
-            const state = threadStateFor(threadId) || getRunnerState();
+            const state = threadStateFor(threadId) || session.mainState();
             if (!state) {
                 throw new Error('No program is currently paused');
             }
@@ -587,7 +578,7 @@ export function createDebuggerController({
 
     return {
         launch, setBreakpoints, continueRun, next, stepIn, stepOut, pause,
-        sendStackTrace, sendScopes, sendVariables, sendThreads, evaluate, disconnect,
+        sendStackTrace, sendScopes, sendVariables, sendThreads, evaluate, disconnect, programStopped,
         isActive: () => dbgActive,
     };
 }

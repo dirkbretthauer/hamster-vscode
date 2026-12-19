@@ -102,7 +102,10 @@ programs (`.ham` files) with an integrated simulator webview, terrain editor, an
   - `simulator/` – the simulator webview: `engine.ts` (terrain + hamster state machine, built-in
     API), `runtime.ts` (the runtime adapter that connects the runner in `lang/` to the
     engine: hamsters, `Territorium` and terminal input, with the Java library from
-    `lang/hamster-java-library.ts` for everything else), `renderer.ts` (canvas rendering incl. sprite
+    `lang/hamster-java-library.ts` for everything else), `session.ts` (the DOM-free
+    `ProgramSession`: the loaded program, its compile check, start/step/stop, the thread waiting for
+    terminal input, and the one tick timer, so the toolbar, the debugger and the test harness drive
+    one program the same way), `renderer.ts` (canvas rendering incl. sprite
     tinting), `debugger.ts` (breakpoints/step/continue/stack/scopes/variables/evaluate), `index.ts`
     (DOM bootstrap, toolbar wiring, `window.addEventListener('message', ...)` dispatch, terminal
     input, zoom/speed controls) — bundled as `dist/webview/hamster-simulator.js`
