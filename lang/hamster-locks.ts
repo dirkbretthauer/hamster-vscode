@@ -6,6 +6,7 @@
 import { ThreadStatus, park, interruptedError, schedulerError, javaException } from './hamster-parking.ts';
 import type { RunnerGenerator, SchedulerThread } from './hamster-state.ts';
 import type { SchedulerContext } from './hamster-scheduler.ts';
+import type { SemaphoreObject } from './hamster-java-concurrent.ts';
 
 /** The monitor of one object, for `synchronized` and `wait`/`notify`. */
 export interface MonitorRecord {
@@ -46,12 +47,13 @@ export interface ConditionRecord {
 }
 
 /** A record a thread blocked on a lock-like object waits on. */
-export type LockRecord = MonitorRecord | ReentrantLockRecord | SemaphoreRecord | ConditionRecord;
-
-/** A `java.util.concurrent.Semaphore` as the runtime adapter creates it. */
-interface SemaphoreObject {
-    initialPermits?: number;
+/** What `ReentrantLock.newCondition()` returns. */
+export interface ConditionObject {
+    __kind: 'condition';
+    className: 'Condition';
 }
+
+export type LockRecord = MonitorRecord | ReentrantLockRecord | SemaphoreRecord | ConditionRecord;
 
 export function createLocks(context: Pick<SchedulerContext, 'programState' | 'currentThread' | 'wakeStepAfter'>) {
     const { programState, currentThread: optionalCurrentThread, wakeStepAfter } = context;
@@ -145,8 +147,7 @@ export function createLocks(context: Pick<SchedulerContext, 'programState' | 'cu
             record = {
                 kind: 'semaphore' as const,
                 semaphore,
-                // The runtime adapter always sets it; optional so any library object can be passed.
-                permits: semaphore.initialPermits!,
+                permits: semaphore.initialPermits,
                 waiters: [],
             };
             semaphores.set(semaphore, record);
@@ -361,9 +362,9 @@ export function createLocks(context: Pick<SchedulerContext, 'programState' | 'cu
             return record?.owner === currentThread() ? record.depth : 0;
         },
 
-        newCondition(lock: unknown): { __kind: 'condition'; className: string } {
+        newCondition(lock: unknown): ConditionObject {
             const record = lockFor(lock);
-            const condition = { __kind: 'condition' as const, className: 'Condition' };
+            const condition: ConditionObject = { __kind: 'condition', className: 'Condition' };
             conditions.set(condition, { kind: 'condition' as const, lockRecord: record, waiters: [] });
             return condition;
         },

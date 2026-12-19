@@ -9,7 +9,65 @@ import { libraryException } from './hamster-exceptions.ts';
 /** Returned when a class or method is not one of these. */
 export const CONCURRENT_OBJECT_NOT_HANDLED = Symbol('concurrentObjectNotHandled');
 
-type LibraryObject = Record<string, any>;
+/** What every library object carries. A user subclass of the class also sets `__className`. */
+export interface LibraryObject {
+    __kind: 'object';
+    className: string;
+    __className?: string;
+    /** Fields a user subclass declares. */
+    fields: Record<string, unknown>;
+}
+
+export interface ThreadObject extends LibraryObject {
+    /** The `Runnable` to run, or null when the thread runs its own `run()`. */
+    target: unknown;
+    threadName: string | null;
+}
+
+export interface FutureTaskObject extends LibraryObject {
+    task: unknown;
+    /** Runs `task.call()` and keeps its result; otherwise runs `task.run()` and keeps `result`. */
+    usesCall: boolean;
+    result: unknown;
+}
+
+export interface ExecutorServiceObject extends LibraryObject {
+    /** How many tasks run at once; `Infinity` for a cached pool. */
+    poolSize: number;
+}
+
+export interface CountDownLatchObject extends LibraryObject {
+    initialCount: number;
+}
+
+export interface CyclicBarrierObject extends LibraryObject {
+    parties: number;
+    /** A `Runnable` the last arriving thread runs, or null. */
+    barrierAction: unknown;
+}
+
+export interface BlockingQueueObject extends LibraryObject {
+    /** `Infinity` for an unbounded `LinkedBlockingQueue`, 0 for a `SynchronousQueue`. */
+    capacity: number;
+}
+
+export interface TimerObject extends LibraryObject {
+    timerName: string | null;
+    isDaemon: boolean;
+}
+
+export interface SemaphoreObject extends LibraryObject {
+    initialPermits: number;
+    fair: boolean;
+}
+
+export interface ReentrantLockObject extends LibraryObject {
+    fair: boolean;
+}
+
+export interface AtomicBooleanObject extends LibraryObject {
+    value: boolean;
+}
 
 const TIMER_CLASS_NAMES = new Set(['Timer', 'java.util.Timer']);
 const TIMER_TASK_CLASS_NAMES = new Set(['TimerTask', 'java.util.TimerTask']);
@@ -34,7 +92,7 @@ const SYNCHRONOUS_QUEUE_CLASS_NAMES = concurrentClassNames('SynchronousQueue');
 const FUTURE_TASK_CLASS_NAMES = concurrentClassNames('FutureTask');
 const THREAD_CLASS_NAMES = new Set(['Thread', 'java.lang.Thread']);
 
-function concurrentObject(className: string, properties: Record<string, unknown> = {}): LibraryObject {
+function concurrentObject<Properties extends object>(className: string, properties: Properties): LibraryObject & Properties {
     return { __kind: 'object', className, ...properties, fields: Object.create(null) };
 }
 
@@ -45,18 +103,18 @@ function requireIntegerArgument(value: unknown, isValid: (value: number) => bool
 }
 
 /** `new Thread()`, `new Thread(target)`, `new Thread(name)` or `new Thread(target, name)`; the runner starts it. */
-function createJavaThread(className: string, args: unknown[]) {
+function createJavaThread(className: string, args: unknown[]): ThreadObject {
     if (args.length > 2) throw new Error('Thread constructor expects a Runnable and an optional name');
     const [first = null, second = null] = args;
     const isNameOnly = typeof first === 'string';
     return concurrentObject(className, {
         target: isNameOnly ? null : first,
-        threadName: isNameOnly ? first : (second === null ? null : String(second)),
+        threadName: isNameOnly ? first as string : (second === null ? null : String(second)),
     });
 }
 
 /** `new FutureTask(callable)` returns call()'s result; `new FutureTask(runnable, result)` returns `result`. */
-export function createJavaFutureTask(className: string, args: unknown[]) {
+export function createJavaFutureTask(className: string, args: unknown[]): FutureTaskObject {
     if (args.length < 1 || args.length > 2) {
         throw new Error('FutureTask constructor expects a Callable, or a Runnable and its result');
     }
@@ -69,7 +127,7 @@ export function createJavaFutureTask(className: string, args: unknown[]) {
 }
 
 /** `Executors` factories; the pool size bounds how many tasks run at once. */
-function createJavaExecutor(methodName: string, args: unknown[]) {
+function createJavaExecutor(methodName: string, args: unknown[]): ExecutorServiceObject {
     switch (methodName) {
         case 'newFixedThreadPool': {
             if (args.length !== 1) throw new Error('Executors.newFixedThreadPool expects a thread count');
@@ -88,14 +146,14 @@ function createJavaExecutor(methodName: string, args: unknown[]) {
     }
 }
 
-function createJavaCountDownLatch(className: string, args: unknown[]) {
+function createJavaCountDownLatch(className: string, args: unknown[]): CountDownLatchObject {
     if (args.length !== 1) throw new Error('CountDownLatch constructor expects one count argument');
     const count = requireIntegerArgument(args[0], value => value >= 0,
         'IllegalArgumentException', 'count < 0');
     return concurrentObject(className, { initialCount: count });
 }
 
-function createJavaCyclicBarrier(className: string, args: unknown[]) {
+function createJavaCyclicBarrier(className: string, args: unknown[]): CyclicBarrierObject {
     if (args.length < 1 || args.length > 2) {
         throw new Error('CyclicBarrier constructor expects parties and an optional barrier action');
     }
@@ -104,16 +162,16 @@ function createJavaCyclicBarrier(className: string, args: unknown[]) {
     return concurrentObject(className, { parties, barrierAction: args[1] ?? null });
 }
 
-function createJavaExchanger(className: string, args: unknown[]) {
+function createJavaExchanger(className: string, args: unknown[]): LibraryObject {
     if (args.length !== 0) throw new Error('Exchanger constructor expects no arguments');
-    return concurrentObject(className);
+    return concurrentObject(className, {});
 }
 
 /**
  * `new ArrayBlockingQueue(capacity[, fair])`, `new LinkedBlockingQueue([capacity])`,
  * and `new SynchronousQueue([fair])`, which has no capacity at all.
  */
-function createJavaBlockingQueue(className: string, args: unknown[]) {
+function createJavaBlockingQueue(className: string, args: unknown[]): BlockingQueueObject {
     if (SYNCHRONOUS_QUEUE_CLASS_NAMES.has(className)) {
         if (args.length > 1) throw new Error('SynchronousQueue constructor expects at most one fairness flag');
         return concurrentObject(className, { capacity: 0 });
@@ -139,15 +197,15 @@ function isBlockingQueueClassName(className: string) {
 }
 
 /** `new Timer()`, `new Timer(isDaemon)`, `new Timer(name)` and `new Timer(name, isDaemon)`. */
-function createJavaTimer(args: unknown[]) {
+function createJavaTimer(args: unknown[]): TimerObject {
     if (args.length > 2) throw new Error('Timer constructor expects at most two arguments');
     const [first, second] = args;
     const name = typeof first === 'string' ? first : null;
     const isDaemon = Boolean(typeof first === 'boolean' ? first : second);
-    return { __kind: 'object', className: 'Timer', timerName: name, isDaemon, fields: Object.create(null) };
+    return concurrentObject('Timer', { timerName: name, isDaemon });
 }
 
-function createJavaSemaphore(className: string, args: unknown[]) {
+function createJavaSemaphore(className: string, args: unknown[]): SemaphoreObject {
     if (args.length < 1 || args.length > 2) {
         throw new Error('Semaphore constructor expects permits and an optional fairness flag');
     }
@@ -155,26 +213,20 @@ function createJavaSemaphore(className: string, args: unknown[]) {
     if (!Number.isInteger(permits) || permits < 0) {
         throw libraryException('IllegalArgumentException', 'Semaphore permits must be non-negative');
     }
-    return {
-        __kind: 'object',
-        className,
-        initialPermits: permits,
-        fair: Boolean(args[1]),
-        fields: Object.create(null),
-    };
+    return concurrentObject(className, { initialPermits: permits, fair: Boolean(args[1]) });
 }
 
-function createJavaReentrantLock(className: string, args: unknown[]) {
+function createJavaReentrantLock(className: string, args: unknown[]): ReentrantLockObject {
     if (args.length > 1) throw new Error('ReentrantLock constructor expects at most one fairness flag');
-    return { __kind: 'object', className, fair: Boolean(args[0]), fields: Object.create(null) };
+    return concurrentObject(className, { fair: Boolean(args[0]) });
 }
 
-function createJavaAtomicBoolean(className: string, args: unknown[]) {
+function createJavaAtomicBoolean(className: string, args: unknown[]): AtomicBooleanObject {
     if (args.length > 1) throw new Error('AtomicBoolean constructor expects at most one initial value');
-    return { __kind: 'object', className, value: Boolean(args[0]), fields: Object.create(null) };
+    return concurrentObject(className, { value: Boolean(args[0]) });
 }
 
-export function callAtomicBooleanMethod(receiver: LibraryObject, methodName: string, args: unknown[]) {
+export function callAtomicBooleanMethod(receiver: AtomicBooleanObject, methodName: string, args: unknown[]) {
     switch (methodName) {
         case 'get':
             if (args.length !== 0) throw new Error('AtomicBoolean.get expects no arguments');
@@ -201,7 +253,7 @@ export function callAtomicBooleanMethod(receiver: LibraryObject, methodName: str
 }
 
 /** `new` for one of these classes. */
-export function createConcurrentObject(className: string, args: unknown[]) {
+export function createConcurrentObject(className: string, args: unknown[]): LibraryObject | typeof CONCURRENT_OBJECT_NOT_HANDLED {
     if (SEMAPHORE_CLASS_NAMES.has(className)) return createJavaSemaphore(className, args);
     if (REENTRANT_LOCK_CLASS_NAMES.has(className)) return createJavaReentrantLock(className, args);
     if (ATOMIC_BOOLEAN_CLASS_NAMES.has(className)) return createJavaAtomicBoolean(className, args);
@@ -213,7 +265,7 @@ export function createConcurrentObject(className: string, args: unknown[]) {
     if (THREAD_CLASS_NAMES.has(className)) return createJavaThread(className, args);
     if (TIMER_CLASS_NAMES.has(className)) return createJavaTimer(args);
     if (TIMER_TASK_CLASS_NAMES.has(className)) {
-        return { __kind: 'object', className: 'TimerTask', fields: Object.create(null) };
+        return concurrentObject('TimerTask', {});
     }
     return CONCURRENT_OBJECT_NOT_HANDLED;
 }
@@ -226,10 +278,14 @@ export function callConcurrentStatic(simpleReceiverName: string, methodName: str
 
 /** `AtomicBoolean` methods, or `CONCURRENT_OBJECT_NOT_HANDLED` for another receiver. */
 export function callAtomicBooleanObjectMethod(receiver: LibraryObject, methodName: string, args: unknown[]) {
-    if (!ATOMIC_BOOLEAN_CLASS_NAMES.has(receiver.className)) return CONCURRENT_OBJECT_NOT_HANDLED;
+    if (!isAtomicBoolean(receiver)) return CONCURRENT_OBJECT_NOT_HANDLED;
     const result = callAtomicBooleanMethod(receiver, methodName, args);
     if (result !== null) return result;
     throw unprovidedClassError(receiver.className, methodName);
+}
+
+function isAtomicBoolean(object: LibraryObject): object is AtomicBooleanObject {
+    return ATOMIC_BOOLEAN_CLASS_NAMES.has(object.className);
 }
 
 /** Placeholder objects stand in for library classes the simulator doesn't provide. */

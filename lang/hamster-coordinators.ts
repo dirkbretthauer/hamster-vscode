@@ -9,6 +9,10 @@ import {
     interruptedError, javaException,
     type Waiter,
 } from './hamster-parking.ts';
+import type {
+    BlockingQueueObject, CountDownLatchObject, CyclicBarrierObject, ExecutorServiceObject, FutureTaskObject,
+    LibraryObject,
+} from './hamster-java-concurrent.ts';
 import type { RunnerGenerator, SchedulerThread, ThreadState } from './hamster-state.ts';
 import type { SchedulerContext } from './hamster-scheduler.ts';
 
@@ -33,9 +37,6 @@ const COORDINATOR_KINDS = new Set<unknown>(Object.values(CoordinatorKind));
 
 type FutureStateValue = (typeof FutureState)[keyof typeof FutureState];
 
-/** A library object as the runtime adapter creates it; each coordinator reads its own fields. */
-// `any` on purpose: the runtime adapter builds these objects, and each coordinator reads different fields.
-type CoordinatorObject = Record<string, any>;
 
 interface ItemWaiter extends Waiter {
     item?: unknown;
@@ -133,13 +134,13 @@ export function createCoordinators(context: Pick<
 
     /** The record of `object`, created on first use; a record's kind never changes. */
     function coordinatorFor<Record extends CoordinatorRecord>(
-        object: CoordinatorObject,
+        object: LibraryObject,
         kind: Record['kind'],
         createFields: () => Omit<Record, 'kind' | 'className'>
     ): Record {
         let record = coordinators.get(object);
         if (!record) {
-            const className = String(object.className ?? kind);
+            const className = object.className;
             record = {
                 kind,
                 className: className.slice(className.lastIndexOf('.') + 1),
@@ -150,7 +151,7 @@ export function createCoordinators(context: Pick<
         return record as Record;
     }
 
-    function latchFor(latch: CoordinatorObject): LatchRecord {
+    function latchFor(latch: CountDownLatchObject): LatchRecord {
         return coordinatorFor<LatchRecord>(latch, CoordinatorKind.LATCH,
             () => ({ count: latch.initialCount, waiters: [] }));
     }
@@ -159,26 +160,26 @@ export function createCoordinators(context: Pick<
         return { broken: false, waiters: [] };
     }
 
-    function barrierFor(barrier: CoordinatorObject): BarrierRecord {
+    function barrierFor(barrier: CyclicBarrierObject): BarrierRecord {
         return coordinatorFor<BarrierRecord>(barrier, CoordinatorKind.BARRIER,
             () => ({ parties: barrier.parties, generation: newBarrierGeneration() }));
     }
 
-    function exchangerFor(exchanger: CoordinatorObject): ExchangerRecord {
+    function exchangerFor(exchanger: LibraryObject): ExchangerRecord {
         return coordinatorFor<ExchangerRecord>(exchanger, CoordinatorKind.EXCHANGER, () => ({ slot: null }));
     }
 
-    function blockingQueueFor(queue: CoordinatorObject): BlockingQueueRecord {
+    function blockingQueueFor(queue: BlockingQueueObject): BlockingQueueRecord {
         return coordinatorFor<BlockingQueueRecord>(queue, CoordinatorKind.BLOCKING_QUEUE,
             () => ({ capacity: queue.capacity, items: [], takers: [], putters: [] }));
     }
 
-    function futureTaskFor(future: CoordinatorObject): FutureTaskRecord {
+    function futureTaskFor(future: FutureTaskObject): FutureTaskRecord {
         return coordinatorFor<FutureTaskRecord>(future, CoordinatorKind.FUTURE_TASK,
             () => ({ state: FutureState.NEW as FutureStateValue, outcome: null, runner: null, waiters: [] }));
     }
 
-    function executorFor(executor: CoordinatorObject): ExecutorRecord {
+    function executorFor(executor: ExecutorServiceObject): ExecutorRecord {
         return coordinatorFor<ExecutorRecord>(executor, CoordinatorKind.EXECUTOR, () => ({
             poolSize: executor.poolSize,
             poolNumber: nextPoolSerial++,
@@ -351,7 +352,7 @@ export function createCoordinators(context: Pick<
     const operations = {
         // ── CountDownLatch / CyclicBarrier / Exchanger / BlockingQueue ──────
 
-        *latchAwait(latch: CoordinatorObject): RunnerGenerator<void> {
+        *latchAwait(latch: CountDownLatchObject): RunnerGenerator<void> {
             const record = latchFor(latch);
             throwIfInterrupted(currentThread(), 'CountDownLatch.await');
             if (record.count === 0) return;
@@ -361,7 +362,7 @@ export function createCoordinators(context: Pick<
                 () => removeWaiter(record.waiters, waiter.thread), 'CountDownLatch.await');
         },
 
-        latchCountDown(latch: CoordinatorObject): void {
+        latchCountDown(latch: CountDownLatchObject): void {
             const record = latchFor(latch);
             if (record.count === 0) return;
             record.count -= 1;
@@ -370,7 +371,7 @@ export function createCoordinators(context: Pick<
             }
         },
 
-        latchCount(latch: CoordinatorObject): number {
+        latchCount(latch: CountDownLatchObject): number {
             return latchFor(latch).count;
         },
 
@@ -380,7 +381,7 @@ export function createCoordinators(context: Pick<
          * function, or null) before releasing the others.
          */
         *barrierAwait(
-            barrier: CoordinatorObject,
+            barrier: CyclicBarrierObject,
             runBarrierAction: (() => RunnerGenerator<unknown>) | null
         ): RunnerGenerator<number> {
             const record = barrierFor(barrier);
@@ -417,25 +418,25 @@ export function createCoordinators(context: Pick<
             return arrivalIndex;
         },
 
-        barrierReset(barrier: CoordinatorObject): void {
+        barrierReset(barrier: CyclicBarrierObject): void {
             const record = barrierFor(barrier);
             breakBarrier(record);
             record.generation = newBarrierGeneration();
         },
 
-        barrierParties(barrier: CoordinatorObject): number {
+        barrierParties(barrier: CyclicBarrierObject): number {
             return barrierFor(barrier).parties;
         },
 
-        barrierNumberWaiting(barrier: CoordinatorObject): number {
+        barrierNumberWaiting(barrier: CyclicBarrierObject): number {
             return barrierFor(barrier).generation.waiters.length;
         },
 
-        barrierIsBroken(barrier: CoordinatorObject): boolean {
+        barrierIsBroken(barrier: CyclicBarrierObject): boolean {
             return barrierFor(barrier).generation.broken;
         },
 
-        *exchange(exchanger: CoordinatorObject, item: unknown): RunnerGenerator<unknown> {
+        *exchange(exchanger: LibraryObject, item: unknown): RunnerGenerator<unknown> {
             const record = exchangerFor(exchanger);
             throwIfInterrupted(currentThread(), 'Exchanger.exchange');
             const partner = record.slot;
@@ -453,7 +454,7 @@ export function createCoordinators(context: Pick<
             return waiter.received;
         },
 
-        *queuePut(queue: CoordinatorObject, item: unknown): RunnerGenerator<void> {
+        *queuePut(queue: BlockingQueueObject, item: unknown): RunnerGenerator<void> {
             requireQueueElement(item);
             const record = blockingQueueFor(queue);
             throwIfInterrupted(currentThread(), record.className + '.put');
@@ -464,7 +465,7 @@ export function createCoordinators(context: Pick<
                 () => removeWaiter(record.putters, waiter.thread), record.className + '.put');
         },
 
-        *queueTake(queue: CoordinatorObject): RunnerGenerator<unknown> {
+        *queueTake(queue: BlockingQueueObject): RunnerGenerator<unknown> {
             const record = blockingQueueFor(queue);
             throwIfInterrupted(currentThread(), record.className + '.take');
             const polled = pollFromBlockingQueue(record);
@@ -476,31 +477,31 @@ export function createCoordinators(context: Pick<
             return waiter.received;
         },
 
-        queueOffer(queue: CoordinatorObject, item: unknown): boolean {
+        queueOffer(queue: BlockingQueueObject, item: unknown): boolean {
             requireQueueElement(item);
             return offerToBlockingQueue(blockingQueueFor(queue), item);
         },
 
         /** Returns the head, or null if nothing can be taken without blocking. */
-        queuePoll(queue: CoordinatorObject): unknown {
+        queuePoll(queue: BlockingQueueObject): unknown {
             return pollFromBlockingQueue(blockingQueueFor(queue))?.item ?? null;
         },
 
-        queuePeek(queue: CoordinatorObject): unknown {
+        queuePeek(queue: BlockingQueueObject): unknown {
             return blockingQueueFor(queue).items[0] ?? null;
         },
 
-        queueSize(queue: CoordinatorObject): number {
+        queueSize(queue: BlockingQueueObject): number {
             return blockingQueueFor(queue).items.length;
         },
 
-        queueRemainingCapacity(queue: CoordinatorObject): number {
+        queueRemainingCapacity(queue: BlockingQueueObject): number {
             const record = blockingQueueFor(queue);
             const capacity = Number.isFinite(record.capacity) ? record.capacity : JAVA_INT_MAX;
             return capacity - record.items.length;
         },
 
-        queueClear(queue: CoordinatorObject): void {
+        queueClear(queue: BlockingQueueObject): void {
             const record = blockingQueueFor(queue);
             record.items.length = 0;
             refillBlockingQueue(record);
@@ -509,7 +510,7 @@ export function createCoordinators(context: Pick<
         // ── FutureTask / ExecutorService, called by the runner ──────────────
 
         /** Marks a FutureTask as running on the currentThread() thread; false if it already ran or was cancelled. */
-        futureTaskClaim(future: CoordinatorObject): boolean {
+        futureTaskClaim(future: FutureTaskObject): boolean {
             const record = futureTaskFor(future);
             if (record.state !== FutureState.NEW) return false;
             record.state = FutureState.RUNNING;
@@ -518,7 +519,7 @@ export function createCoordinators(context: Pick<
         },
 
         /** Stores `{ value }` or `{ error }`; ignored when the task was cancelled meanwhile. */
-        futureTaskSettle(future: CoordinatorObject, outcome: FutureOutcome): void {
+        futureTaskSettle(future: FutureTaskObject, outcome: FutureOutcome): void {
             const record = futureTaskFor(future);
             record.runner = null;
             if (record.state !== FutureState.RUNNING) return;
@@ -527,7 +528,7 @@ export function createCoordinators(context: Pick<
             for (const waiter of record.waiters.splice(0)) wakeWaiter(waiter);
         },
 
-        futureTaskCancel(future: CoordinatorObject, mayInterruptIfRunning: boolean): boolean {
+        futureTaskCancel(future: FutureTaskObject, mayInterruptIfRunning: boolean): boolean {
             const record = futureTaskFor(future);
             if (record.state === FutureState.DONE || record.state === FutureState.CANCELLED) return false;
             const runner = record.state === FutureState.RUNNING ? record.runner : null;
@@ -538,7 +539,7 @@ export function createCoordinators(context: Pick<
         },
 
         /** `{ isDone, isCancelled, outcome }`; a cancelled task counts as done, as in Java. */
-        futureTaskStatus(future: CoordinatorObject): { isDone: boolean; isCancelled: boolean; outcome: FutureOutcome | null } {
+        futureTaskStatus(future: FutureTaskObject): { isDone: boolean; isCancelled: boolean; outcome: FutureOutcome | null } {
             const record = futureTaskFor(future);
             return {
                 isDone: record.state === FutureState.DONE || record.state === FutureState.CANCELLED,
@@ -547,7 +548,7 @@ export function createCoordinators(context: Pick<
             };
         },
 
-        *futureTaskAwait(future: CoordinatorObject): RunnerGenerator<void> {
+        *futureTaskAwait(future: FutureTaskObject): RunnerGenerator<void> {
             const record = futureTaskFor(future);
             throwIfInterrupted(currentThread(), 'FutureTask.get');
             if (record.state === FutureState.DONE || record.state === FutureState.CANCELLED) return;
@@ -562,7 +563,7 @@ export function createCoordinators(context: Pick<
          * below its size, or queues it. `runTask(task, state)` runs a task on
          * a worker thread.
          */
-        executorExecute(executor: CoordinatorObject, task: unknown, runTask: RunTask): void {
+        executorExecute(executor: ExecutorServiceObject, task: unknown, runTask: RunTask): void {
             const record = executorFor(executor);
             if (record.isShutdown) {
                 throw javaException('RejectedExecutionException', 'the executor has been shut down');
@@ -582,14 +583,14 @@ export function createCoordinators(context: Pick<
         },
 
         /** Queued tasks still run; idle workers end. */
-        executorShutdown(executor: CoordinatorObject): void {
+        executorShutdown(executor: ExecutorServiceObject): void {
             const record = executorFor(executor);
             record.isShutdown = true;
             for (const waiter of record.idleWorkers.splice(0)) wakeWaiter(waiter);
         },
 
         /** Interrupts the running tasks and returns the queued ones, which never run. */
-        executorShutdownNow(executor: CoordinatorObject): unknown[] {
+        executorShutdownNow(executor: ExecutorServiceObject): unknown[] {
             const record = executorFor(executor);
             operations.executorShutdown(executor);
             const pending = record.queue.splice(0);
@@ -597,11 +598,11 @@ export function createCoordinators(context: Pick<
             return pending;
         },
 
-        executorIsShutdown(executor: CoordinatorObject): boolean {
+        executorIsShutdown(executor: ExecutorServiceObject): boolean {
             return executorFor(executor).isShutdown;
         },
 
-        executorIsTerminated(executor: CoordinatorObject): boolean {
+        executorIsTerminated(executor: ExecutorServiceObject): boolean {
             const record = executorFor(executor);
             return record.isShutdown && record.workers.size === 0;
         },
