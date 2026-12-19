@@ -1,5 +1,71 @@
 # Changelog
 
+## 0.6.0
+
+### Java Library for the Course Samples
+
+- `java.util.Random`, seeded or not; seeded instances produce the same numbers as Java
+- Collections: `ArrayList`, `Vector`, `LinkedList`, `Stack`, `HashMap` and `HashSet`, with for-each
+  over lists, queues and sets, and `equals` from your own classes for lookups
+- `java.util.Timer`/`TimerTask`, and `Calendar`/`Date` on the simulation clock
+- Synchronizers: `Semaphore`, `ReentrantLock`, `Condition`, `AtomicBoolean`, `CountDownLatch`,
+  `CyclicBarrier`, `Exchanger` and the blocking queues
+- Thread pools: `ExecutorService` from `Executors`, `FutureTask`, `Callable`, and threads started
+  from a `Runnable`
+- A `java.lang` subset: `String` methods including `split`, `Math`, `Integer`, `Character`,
+  `StringBuilder` and `System.out`
+- A class that extends a library class, such as `class Gate extends Semaphore`, can call the
+  inherited methods directly
+
+### Java Semantics
+
+- `int` arithmetic wraps at 32 bits, `/` truncates, and dividing by zero throws `ArithmeticException`
+- `char` literals and values, which compute as numbers and print as characters
+- Plain `continue` in every loop, and `final` local and for-each variables
+- Out-of-range array and string indices throw `ArrayIndexOutOfBoundsException` and
+  `StringIndexOutOfBoundsException`; calls and field access on `null` throw `NullPointerException`
+- `interrupt()` on a hamster waiting in `wait()` makes it take the monitor back and throw
+  `InterruptedException`
+- Null monitors, enums, threads and runaway recursion throw exceptions a program can catch
+
+### Behaviour of the Reference Simulator
+
+- Hamster creation and `init` match the reference: invalid positions, directions and mouth counts
+  throw `HamsterInitializationException`, and new hamsters get the automatic colour
+- Failed commands report as the reference does, for example `WallInFrontException (0, 2)`, and
+  `getHamster()` returns the hamster that failed
+- An uncaught error is logged with its source line and call stack
+- The log shows every instruction in the reference format, such as `vornFrei() : false`, coloured
+  per hamster
+- The speed slider is the reference's delay after each hamster command. The new Pause button
+  pauses a run; Run or Step continues it, and Reset restores the territory once a run has ended
+- Malformed `.ter` files are rejected with the line of the error instead of loading an empty
+  territory, and saving keeps the file's line endings
+
+### Compile and Editor Checks
+
+- Compile reports every error it finds and highlights the first one
+- The editor and Compile flag unknown functions and variables, wrong argument counts, literal type
+  mismatches, duplicate classes, missing `return` statements, and locals read before they are
+  assigned
+
+### Debugger
+
+- Arrays and objects in the Variables view expand into their elements and fields
+- The Call Stack view lists every hamster thread
+- Evaluating an expression no longer changes the running program
+- While a debug session runs the program, the simulator toolbar ignores commands and points to the
+  debug toolbar
+
+### Fixes
+
+- The terrain editor stays in sync with its file when its tab is hidden, and across undo and redo
+
+### Under the Hood
+
+- The extension is now written in TypeScript and type-checked in CI, and the interpreter is split
+  into smaller modules
+
 ## 0.5.0
 
 ### Cooperative Hamster Threads
