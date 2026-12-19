@@ -2,7 +2,6 @@
  * `java.util.Timer` and `TimerTask` for the cooperative scheduler, on the
  * simulation clock.
  */
-import { createNativeThreadState, invokeObjectMethodGen } from './hamster-runner.ts';
 import { ThreadStatus, park, javaException } from './hamster-parking.ts';
 import type { RunnerGenerator, SchedulerThread, ThreadState } from './hamster-state.ts';
 import type { SchedulerContext } from './hamster-scheduler.ts';
@@ -29,9 +28,9 @@ interface TimerTaskRecord {
 
 export function createTimers(context: Pick<
     SchedulerContext,
-    'programState' | 'requireThreadCapacity' | 'addThread' | 'markStarted' | 'currentTimeMillis' | 'stepAtMillis'
+    'programState' | 'startWorkerThread' | 'currentTimeMillis' | 'stepAtMillis'
 >) {
-    const { programState, requireThreadCapacity, addThread, markStarted, currentTimeMillis, stepAtMillis } = context;
+    const { programState, startWorkerThread, currentTimeMillis, stepAtMillis } = context;
     /** Timer object → its task queue and worker thread. */
     const timers = new Map<TimerObject, TimerRecord>();
     /** TimerTask object → its scheduling state. */
@@ -116,7 +115,7 @@ export function createTimers(context: Pick<
     }
 
     function* timerWorkerBody(record: TimerRecord, state: ThreadState): RunnerGenerator<void> {
-        // addThread registers the thread before its body first runs.
+        // startWorkerThread registers the thread before its body first runs.
         const thread = state.thread!;
         try {
             while (!record.isCancelled) {
@@ -132,7 +131,7 @@ export function createTimers(context: Pick<
                     continue;
                 }
                 claimExecution(record, task, nowMillis);
-                yield* invokeObjectMethodGen(task.task, 'run', [], state);
+                yield* programState.invokeObjectMethodGen(task.task, 'run', [], state);
             }
         } catch (error) {
             // As in Java, an exception escaping a task kills the timer.
@@ -145,11 +144,8 @@ export function createTimers(context: Pick<
     }
 
     function startTimerWorker(record: TimerRecord): void {
-        requireThreadCapacity();
-        const state = createNativeThreadState(programState, threadState => timerWorkerBody(record, threadState));
-        const thread = addThread(record.name, null, state, { daemon: record.isDaemon });
-        record.thread = thread;
-        markStarted(thread);
+        record.thread = startWorkerThread(record.name, threadState => timerWorkerBody(record, threadState),
+            { daemon: record.isDaemon });
     }
 
     const operations = {

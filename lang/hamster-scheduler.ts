@@ -67,16 +67,23 @@ export interface SchedulerContext {
     currentThread(): SchedulerThread | null;
     /** The step at which a wait of `milliseconds` ends. */
     wakeStepAfter(milliseconds: number): number;
-    requireThreadCapacity(): void;
-    addThread(name: string, hamster: unknown, state: ThreadState, settings?: ThreadSettings): SchedulerThread;
-    markStarted(thread: SchedulerThread): void;
+    /**
+     * Creates and starts a library thread, such as a pool worker or a `Timer`
+     * thread, whose body is `makeBody(state)`. The body runs from the next step,
+     * so the caller can record the returned thread first.
+     */
+    startWorkerThread(
+        name: string,
+        makeBody: (state: ThreadState) => RunnerGenerator<unknown>,
+        settings?: ThreadSettings,
+    ): SchedulerThread;
     interrupt(target: SchedulerThread | null): void;
     currentTimeMillis(): number;
     /** The first step at which the simulation clock reaches `epochMillis`. */
     stepAtMillis(epochMillis: number): number;
 }
 
-interface ThreadSettings {
+export interface ThreadSettings {
     daemon?: boolean;
     priority?: number;
 }
@@ -357,9 +364,12 @@ export function createScheduler(programState: ProgramState, options: SchedulerOp
         programState,
         currentThread: () => current,
         wakeStepAfter: milliseconds => stepCount + durationToSteps(milliseconds),
-        requireThreadCapacity,
-        addThread,
-        markStarted,
+        startWorkerThread(name, makeBody, settings) {
+            requireThreadCapacity();
+            const thread = addThread(name, null, createNativeThreadState(programState, makeBody), settings);
+            markStarted(thread);
+            return thread;
+        },
         interrupt: target => scheduler.interrupt(target),
         currentTimeMillis,
         stepAtMillis,

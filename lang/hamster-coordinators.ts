@@ -3,7 +3,6 @@
  * barriers, exchangers, blocking queues, FutureTasks and thread pools. Each is
  * a record keyed by its runtime object whose waiters park in `parkWaiter`.
  */
-import { createNativeThreadState } from './hamster-runner.ts';
 import {
     ThreadStatus, BLOCKED_YIELD, parkWaiter, wakeWaiter, removeWaiter, throwIfInterrupted,
     interruptedError, javaException,
@@ -120,9 +119,9 @@ export function isCoordinatorRecord(record: unknown): record is CoordinatorRecor
 
 export function createCoordinators(context: Pick<
     SchedulerContext,
-    'programState' | 'currentThread' | 'requireThreadCapacity' | 'addThread' | 'markStarted' | 'interrupt'
+    'currentThread' | 'startWorkerThread' | 'interrupt'
 >) {
-    const { programState, currentThread: optionalCurrentThread, requireThreadCapacity, addThread, markStarted, interrupt } = context;
+    const { currentThread: optionalCurrentThread, startWorkerThread, interrupt } = context;
     // Coordinator operations run on a scheduler thread, so one is always current.
     const currentThread = () => optionalCurrentThread()!;
     /** Latch/barrier/exchanger/blocking-queue object → its waiter record. */
@@ -301,13 +300,9 @@ export function createCoordinators(context: Pick<
     // ── thread pools (ExecutorService) ──────────────────────────────────────
 
     function startPoolWorker(record: ExecutorRecord, firstTask: unknown): void {
-        requireThreadCapacity();
         const name = `pool-${record.poolNumber}-thread-${record.nextWorkerNumber++}`;
-        const state = createNativeThreadState(programState,
-            threadState => poolWorkerBody(record, firstTask, threadState));
-        const thread = addThread(name, null, state);
+        const thread = startWorkerThread(name, threadState => poolWorkerBody(record, firstTask, threadState));
         record.workers.add(thread);
-        markStarted(thread);
     }
 
     /**
@@ -332,7 +327,7 @@ export function createCoordinators(context: Pick<
     }
 
     function* poolWorkerBody(record: ExecutorRecord, firstTask: unknown, state: ThreadState): RunnerGenerator<void> {
-        // addThread registers the thread before its body first runs.
+        // startWorkerThread registers the thread before its body first runs.
         const thread = state.thread!;
         try {
             for (let task = firstTask; task; task = yield* takePoolTask(record, thread)) {
