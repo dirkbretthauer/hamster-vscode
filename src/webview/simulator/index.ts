@@ -10,12 +10,11 @@ import { createSimulatorEngine, type LogEntry } from './engine.ts';
 import { createHamsterRuntime } from './runtime.ts';
 import { createSimulatorRenderer, hamsterLogColor, DEFAULT_CELL_SIZE, ZOOM_STEP } from './renderer.ts';
 import { createDebuggerController } from './debugger.ts';
+import { createProgramSession } from './session.ts';
+import type { HamsterLanguageError } from '../../../lang/hamster-lexer.ts';
 import { eventToCell, updateHoverText, readCornAmount, type Cell } from '../shared/terrainHitTest.ts';
-import { parseProgram } from '../../../lang/hamster-parser.ts';
-import { collectDiagnostics } from '../../../lang/hamster-semantics.ts';
-import { createRunnerState, formatUncaughtError, RunnerPause } from '../../../lang/hamster-runner.ts';
-import { createScheduler, STEPS_PER_MILLISECOND, type StepResult } from '../../../lang/hamster-scheduler.ts';
-import type { SchedulerThread, ThreadState } from '../../../lang/hamster-state.ts';
+import { formatUncaughtError, RunnerPause } from '../../../lang/hamster-runner.ts';
+import { STEPS_PER_MILLISECOND, type StepResult } from '../../../lang/hamster-scheduler.ts';
 import { isHostToPanelMessage, type PanelToHostMessage } from '../../webviewProtocol.ts';
 
 /** Like the reference's log, drop the oldest lines once the text exceeds this many characters. */
@@ -54,15 +53,8 @@ export function bootstrap() {
         initialClassSources = JSON.parse(initialDataEl?.getAttribute('data-class-sources') || '[]');
     } catch {}
 
-    let runnerState: ThreadState | null = null;
-    /** The program's scheduler, from whichever of the toolbar or the debugger started it. */
-    const activeScheduler = () => runnerState?.programState?.scheduler ?? null;
-    let currentSource = '';
-    let currentClassSources = Array.isArray(initialClassSources) ? initialClassSources : [];
+    /** Continues the toolbar's or the debugger's run once the user submits terminal input. */
     let resumeAfterInput: (() => void) | null = null;
-    /** The thread parked on terminal input, so only it blocks while others run. */
-    let inputThread: SchedulerThread | null = null;
-    let runTimerId: ReturnType<typeof setTimeout> | null = null;
 
     let logCharacterCount = 0;
     /** `color` is a hamster's log colour; error lines use the theme's error colour instead. */
@@ -92,7 +84,7 @@ export function bootstrap() {
     const renderer = createSimulatorRenderer({
         canvas, ctx, assetsUri, getEngineState,
         getActiveHamsterId: () => {
-            const thread = activeScheduler()?.current();
+            const thread = session.scheduler()?.current();
             const id = (thread?.hamster as { id?: unknown } | null | undefined)?.id;
             return typeof id === 'number' ? id : null;
         },
@@ -111,6 +103,8 @@ export function bootstrap() {
     }
 
     const runtime = createHamsterRuntime({ engine, getEngineState, appendLog, readTerminalValue });
+    const session = createProgramSession({ runtime });
+    session.load(initialProgram ?? '', Array.isArray(initialClassSources) ? initialClassSources : []);
 
     function requestTerminalInput(prompt: string | undefined, resume: () => void) {
         resumeAfterInput = resume;
@@ -123,8 +117,7 @@ export function bootstrap() {
 
     function cancelTerminalInput() {
         resumeAfterInput = null;
-        activeScheduler()?.provideInput(inputThread);
-        inputThread = null;
+        session.releaseInputThread();
         terminalForm.classList.remove('visible');
         const engineState = getEngineState();
         if (engineState) {
@@ -133,19 +126,13 @@ export function bootstrap() {
         }
     }
 
-    function stopRunLoop() {
-        if (runTimerId !== null) { clearTimeout(runTimerId); runTimerId = null; }
-    }
-
     function commandDelayMs() {
         return MAX_COMMAND_DELAY_MS - parseInt(speedInput.value, 10);
     }
 
     /** Running, paused, or waiting for input: a program that has not ended. */
     function isProgramActive() {
-        if (runTimerId !== null || resumeAfterInput) return true;
-        const scheduler = activeScheduler();
-        return Boolean(scheduler && !runnerState!.finished && !scheduler.isFinished());
+        return session.isTicking() || resumeAfterInput !== null || session.isStarted();
     }
 
     /** As in the reference, Reset restores the territory saved at the last run start, and only once the program has ended. */
@@ -153,29 +140,15 @@ export function bootstrap() {
         resetButton.disabled = !engine.hasRunSnapshot() || isProgramActive();
     }
 
-    function parseClassModules() {
-        return currentClassSources.map(source => {
-            const moduleAst = parseProgram(source, { requireMain: false, strict: true });
-            if (!moduleAst.classes?.length) {
-                throw new Error('A discovered class program did not declare a class.');
-            }
-            return moduleAst;
-        });
-    }
-
+    /** Starts the loaded program, reporting a compile error in the log. */
     function compileProgram() {
-        if (!currentSource) {
+        if (!session.hasProgram()) {
             vscodeApi.postMessage({ type: 'error', message: 'No program loaded. Open a .ham file first.' });
             return false;
         }
-        runnerState = null;
         clearLog();
         try {
-            const ast = parseProgram(currentSource);
-            if (ast.programType === 'class') {
-                throw new Error('Class programs cannot be run directly.');
-            }
-            runnerState = createRunnerState(ast, runtime, parseClassModules(), { createScheduler });
+            session.start();
             return true;
         } catch (e) {
             appendLog('Compile error: ' + ((e as Error).message || e), true);
@@ -189,16 +162,13 @@ export function bootstrap() {
         engine,
         render: () => renderer.render(),
         getEngineState,
-        getRunnerState: () => runnerState,
-        setRunnerState: (state) => { runnerState = state; },
+        session,
         compileProgram,
         appendLog,
         setStatus: (text) => { statusEl.textContent = text; updateResetButton(); },
         requestTerminalInput,
         cancelTerminalInput,
-        stopRunLoop,
         clearLog,
-        setCurrentSource: (source) => { currentSource = source; },
         getSpeedMs: commandDelayMs,
     });
 
@@ -214,10 +184,10 @@ export function bootstrap() {
 
     /** Runs one scheduler step; returns whether the program can continue and how long to wait before the next step. */
     function doStepInternal(resumeOnInput: () => void) {
-        const scheduler = activeScheduler();
+        const scheduler = session.scheduler();
         if (!scheduler || scheduler.isFinished()) return { hasMore: false, delayMs: 0 };
         try {
-            const result = scheduler.step();
+            const result = session.step();
 
             // An uncaught error kills only its own hamster; the rest keep going.
             for (const event of result.events) {
@@ -235,7 +205,6 @@ export function bootstrap() {
             }
 
             if (result.status === 'needsInput') {
-                inputThread = result.thread;
                 requestTerminalInput(result.message, resumeOnInput);
                 return { hasMore: true, delayMs: 0 };
             }
@@ -246,14 +215,13 @@ export function bootstrap() {
                 return { hasMore: false, delayMs: 0 };
             }
             if (result.status === 'finished') {
-                runnerState!.finished = true;
                 vscodeApi.postMessage({ type: 'clearHighlight' });
                 return { hasMore: false, delayMs: 0 };
             }
             return { hasMore: true, delayMs: delayAfterStepMs(result) };
         } catch (e) {
             appendLog('Runtime error: ' + ((e as Error).message || e), true);
-            runnerState!.finished = true;
+            session.fail();
             vscodeApi.postMessage({ type: 'clearHighlight' });
             renderer.render();
             return { hasMore: false, delayMs: 0 };
@@ -262,65 +230,62 @@ export function bootstrap() {
 
     function doCompile() {
         doStop();
-        runnerState = null;
-        if (!currentSource) {
+        const result = session.check();
+        if (result.status === 'noProgram') {
             statusEl.textContent = 'No program loaded';
             vscodeApi.postMessage({ type: 'error', message: 'No program loaded. Open a .ham file first.' });
             return;
         }
         clearLog();
-        try {
-            const errors = collectDiagnostics(currentSource);
-            if (errors.length > 0) {
-                for (const error of errors) {
-                    appendLog('Compile error: ' + (error.message || error), true);
-                }
-                statusEl.textContent = `Compile failed (${errors.length} ${errors.length === 1 ? 'error' : 'errors'})`;
-                const firstLocatedError = errors.find(error =>
-                    Number.isInteger(error.token?.line) || Number.isInteger(error.line));
-                const line = firstLocatedError?.token?.line ?? firstLocatedError?.line;
-                if (line !== undefined && line > 0) vscodeApi.postMessage({ type: 'highlightLine', line });
-                vscodeApi.postMessage({
-                    type: 'error',
-                    message: `Compilation failed with ${errors.length} ${errors.length === 1 ? 'error' : 'errors'}. See the simulator log for details.`,
-                });
+        switch (result.status) {
+            case 'ok':
+                appendLog('Compilation successful \u2013 no errors found.');
+                statusEl.textContent = 'Compiled successfully';
+                vscodeApi.postMessage({ type: 'info', message: 'Compilation successful \u2013 no errors found.' });
                 return;
-            }
-            const ast = parseProgram(currentSource, { strict: true });
-            let classModules;
-            try {
-                classModules = parseClassModules();
-            } catch (error) {
-                const message = (error as Error).message || String(error);
-                appendLog('Compile error in a class program: ' + message, true);
+            case 'diagnostics':
+                reportDiagnostics(result.errors);
+                return;
+            case 'classProgramError':
+                appendLog('Compile error in a class program: ' + result.message, true);
                 statusEl.textContent = 'Compile failed';
-                vscodeApi.postMessage({ type: 'error', message: 'Compilation failed in a class program: ' + message });
+                vscodeApi.postMessage({ type: 'error', message: 'Compilation failed in a class program: ' + result.message });
                 return;
-            }
-            if (ast.programType === 'class') {
-                if (!ast.classes?.length) throw new Error('A class program must declare a class.');
-            } else {
-                createRunnerState(ast, runtime, classModules);
-            }
-            appendLog('Compilation successful \u2013 no errors found.');
-            statusEl.textContent = 'Compiled successfully';
-            vscodeApi.postMessage({ type: 'info', message: 'Compilation successful \u2013 no errors found.' });
-        } catch (e) {
-            const msg = (e as Error).message || String(e);
-            appendLog('Compile error: ' + msg, true);
-            statusEl.textContent = 'Compile failed';
-            const token = (e as { token?: { line?: number } | null }).token;
-            if (token && token.line) {
-                vscodeApi.postMessage({ type: 'highlightLine', line: token.line });
-            }
-            vscodeApi.postMessage({ type: 'error', message: 'Compile error: ' + msg });
+            case 'error':
+                appendLog('Compile error: ' + result.message, true);
+                statusEl.textContent = 'Compile failed';
+                if (result.line) vscodeApi.postMessage({ type: 'highlightLine', line: result.line });
+                vscodeApi.postMessage({ type: 'error', message: 'Compile error: ' + result.message });
+                return;
         }
+    }
+
+    function reportDiagnostics(errors: HamsterLanguageError[]) {
+        for (const error of errors) {
+            appendLog('Compile error: ' + (error.message || error), true);
+        }
+        const errorCount = `${errors.length} ${errors.length === 1 ? 'error' : 'errors'}`;
+        statusEl.textContent = `Compile failed (${errorCount})`;
+        const firstLocatedError = errors.find(error =>
+            Number.isInteger(error.token?.line) || Number.isInteger(error.line));
+        const line = firstLocatedError?.token?.line ?? firstLocatedError?.line;
+        if (line !== undefined && line > 0) vscodeApi.postMessage({ type: 'highlightLine', line });
+        vscodeApi.postMessage({
+            type: 'error',
+            message: `Compilation failed with ${errorCount}. See the simulator log for details.`,
+        });
+    }
+
+    /** True when Run or Step must compile and start the program first. */
+    function needsStart() {
+        const scheduler = session.scheduler();
+        return !scheduler || scheduler.isFinished();
     }
 
     /** Starts the program, or continues it after Pause or Step. */
     function doRun() {
-        if (runTimerId !== null) return;
-        if (!activeScheduler() || activeScheduler()!.isFinished()) {
+        if (session.isTicking()) return;
+        if (needsStart()) {
             if (!compileProgram()) return;
             engine.start();
         }
@@ -328,16 +293,12 @@ export function bootstrap() {
         function tick() {
             const step = doStepInternal(() => {
                 statusEl.textContent = 'Running...';
-                runTimerId = setTimeout(tick, 0);
+                session.scheduleTick(tick, 0);
             });
-            if (resumeAfterInput) {
-                runTimerId = null;
-                return;
-            }
+            if (resumeAfterInput) return;
             if (step.hasMore) {
-                runTimerId = setTimeout(tick, step.delayMs);
+                session.scheduleTick(tick, step.delayMs);
             } else {
-                runTimerId = null;
                 statusEl.textContent = 'Finished';
                 updateResetButton();
             }
@@ -348,8 +309,8 @@ export function bootstrap() {
 
     /** Runs one step; during a run it pauses first, as the reference only steps a paused program. */
     function doStep() {
-        stopRunLoop();
-        if (!activeScheduler() || activeScheduler()!.isFinished()) {
+        session.cancelTick();
+        if (needsStart()) {
             if (!compileProgram()) return;
             engine.start();
         }
@@ -361,16 +322,16 @@ export function bootstrap() {
 
     /** Halts the run loop but keeps the program, so Run or Step continues it. */
     function doPause() {
-        if (runTimerId === null) return;
-        stopRunLoop();
+        if (!session.isTicking()) return;
+        session.cancelTick();
         statusEl.textContent = 'Paused';
     }
 
     /** Ends the program; the next Run starts it again on the current territory. */
     function doStop() {
-        stopRunLoop();
         cancelTerminalInput();
-        runnerState = null;
+        session.stop();
+        dbg.programStopped();
         vscodeApi.postMessage({ type: 'clearHighlight' });
         statusEl.textContent = 'Stopped';
         updateResetButton();
@@ -405,8 +366,7 @@ export function bootstrap() {
         const resume = resumeAfterInput;
         engine.provideInput(terminalValue.value);
         // Unpark only the hamster that asked; the others were never blocked.
-        activeScheduler()?.provideInput(inputThread);
-        inputThread = null;
+        session.releaseInputThread();
         resumeAfterInput = null;
         terminalForm.classList.remove('visible');
         resume();
@@ -512,12 +472,9 @@ export function bootstrap() {
         }
         switch (msg.type) {
             case 'loadProgram': {
-                const classSources = msg.classSources;
                 // Run and Step send the saved program first; an unchanged one must not end a paused program.
-                if (msg.source === currentSource && JSON.stringify(classSources) === JSON.stringify(currentClassSources)) break;
+                if (!session.load(msg.source, msg.classSources)) break;
                 doStop();
-                currentSource = msg.source;
-                currentClassSources = classSources;
                 statusEl.textContent = 'Program loaded';
                 break;
             }
@@ -535,10 +492,7 @@ export function bootstrap() {
             case 'command':
                 handleCommand(msg.command);
                 break;
-            case 'dbg:launch':
-                currentClassSources = msg.classSources;
-                dbg.launch(msg);
-                break;
+            case 'dbg:launch': dbg.launch(msg); break;
             case 'dbg:setBreakpoints': dbg.setBreakpoints(msg.lines); break;
             case 'dbg:continue': dbg.continueRun(); break;
             case 'dbg:next': dbg.next(msg.threadId); break;
@@ -572,9 +526,6 @@ export function bootstrap() {
 
     initEngine(STARTUP_TERRAIN_WIDTH, STARTUP_TERRAIN_HEIGHT);
     if (initialTerrain) loadTerrainOrReport(initialTerrain);
-    if (initialProgram) {
-        currentSource = initialProgram;
-    }
 }
 
 bootstrap();
