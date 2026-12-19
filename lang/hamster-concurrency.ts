@@ -14,16 +14,19 @@ import {
     normalizeBuiltinFailure,
 } from './hamster-exceptions.ts';
 import { findMethod } from './hamster-classes.ts';
+import {
+    callAtomicBooleanMethod, createJavaFutureTask, type AtomicBooleanObject, type BlockingQueueObject,
+    type CountDownLatchObject, type CyclicBarrierObject, type ExecutorServiceObject, type FutureTaskObject,
+    type LibraryObject, type SemaphoreObject, type ThreadObject, type TimerObject,
+} from './hamster-java-concurrent.ts';
+import { hasEpochMillis } from './hamster-java-time.ts';
+import type { RuntimeObject } from './hamster-scopes.ts';
+import type { ConditionObject } from './hamster-locks.ts';
+import { createCollection } from './hamster-java-util.ts';
 import type { SourceLocation } from './hamster-parser.ts';
 import type { RunnerGenerator, Scheduler, ThreadState } from './hamster-state.ts';
 import type { FutureOutcome } from './hamster-coordinators.ts';
-import type { JavaCollection } from './hamster-collections.ts';
 
-/**
- * A library object (thread, lock, queue, timer, …) as the runtime adapter creates it.
- * `any` on purpose: each operation reads the fields its own class carries.
- */
-type LibraryObject = Record<string, any>;
 
 interface ConcurrentContext {
     scheduler: Scheduler;
@@ -31,10 +34,25 @@ interface ConcurrentContext {
     className: string;
 }
 
-interface ConcurrentMethod {
+/** What `CONCURRENT_METHODS` holds methods for: library objects and lock conditions. */
+type ConcurrentReceiver = LibraryObject | ConditionObject;
+
+interface ConcurrentMethod<Receiver extends ConcurrentReceiver> {
     /** The allowed argument counts. */
     arity: number | number[];
-    call(receiver: LibraryObject, args: unknown[], context: ConcurrentContext): RunnerGenerator<unknown>;
+    call(receiver: Receiver, args: unknown[], context: ConcurrentContext): RunnerGenerator<unknown>;
+}
+
+type ConcurrentMethods<Receiver extends ConcurrentReceiver> = Record<string, ConcurrentMethod<Receiver>>;
+
+/**
+ * Types one class's methods by its receiver. `CONCURRENT_METHODS` finds them by
+ * the receiver's class name, so they only ever get a receiver of that class.
+ */
+function methodsFor<Receiver extends ConcurrentReceiver>(
+    methods: ConcurrentMethods<Receiver>
+): ConcurrentMethods<ConcurrentReceiver> {
+    return methods as ConcurrentMethods<ConcurrentReceiver>;
 }
 
 /** Returned by `tryThreadOperationGen` when the call is not a thread/monitor operation. */
@@ -69,7 +87,7 @@ export function* tryThreadOperationGen(
     state: ThreadState,
     loc: SourceLocation | null | undefined
 ): RunnerGenerator<unknown> {
-    const receiver = receiverValue as LibraryObject | null | undefined;
+    const receiver = receiverValue as ThreadReceiver | null | undefined;
     const scheduler = state.scheduler;
     if (!scheduler) return THREAD_OPERATION_NOT_HANDLED;
     if (!receiver || typeof receiver !== 'object') return THREAD_OPERATION_NOT_HANDLED;
@@ -182,17 +200,41 @@ export function* tryThreadStaticGen(methodName: string, args: unknown[], state: 
 /** Returned by `tryTimerOperation` when the call is not a Timer/TimerTask operation. */
 export const TIMER_OPERATION_NOT_HANDLED = Symbol('timerOperationNotHandled');
 
-function isLibraryInstance(value: unknown, className: string): boolean {
+/** The library classes this module checks for, by simple class name. */
+interface LibraryObjectsByClass {
+    Thread: ThreadObject;
+    FutureTask: FutureTaskObject;
+    Timer: TimerObject;
+    TimerTask: LibraryObject;
+}
+
+/** The object a thread operation acts on: a hamster, a user `Runnable`, a `Thread`, or a `Thread.currentThread()` handle. */
+interface ThreadReceiver extends RuntimeObject {
+    className?: string;
+    __threadId?: number;
+    target?: unknown;
+    threadName?: string | null;
+}
+
+/** A library object of exactly `className`, without a package. */
+function isLibraryInstance<ClassName extends keyof LibraryObjectsByClass>(
+    value: unknown,
+    className: ClassName
+): value is LibraryObjectsByClass[ClassName] {
     return Boolean(value) && typeof value === 'object' && (value as LibraryObject).__kind === 'object' &&
         (value as LibraryObject).className === className;
 }
 
 export const CONCURRENT_OPERATION_NOT_HANDLED = Symbol('concurrentOperationNotHandled');
 
-function isConcurrentLibraryInstance(value: unknown, className: string): boolean {
+/** A library object of `className`, written with or without its package. */
+function isConcurrentLibraryInstance<ClassName extends keyof LibraryObjectsByClass>(
+    value: unknown,
+    className: ClassName
+): value is LibraryObjectsByClass[ClassName] {
     const object = value as LibraryObject;
-    return Boolean(value) && typeof value === 'object' &&
-        (object.__kind === 'object' || object.__kind === 'condition') &&
+    return Boolean(value) && typeof value === 'object' && object.__kind === 'object' &&
+        // User objects carry `__className` and no `className`.
         object.className?.slice(object.className.lastIndexOf('.') + 1) === className;
 }
 
@@ -219,7 +261,7 @@ function permitCount(args: unknown[]): unknown {
 }
 
 /** Shared by every blocking queue class; `className` names the receiver's class in messages. */
-const BLOCKING_QUEUE_METHODS: Record<string, ConcurrentMethod> = {
+const BLOCKING_QUEUE_METHODS: ConcurrentMethods<BlockingQueueObject> = {
     put: { arity: 1, *call(queue, args, { scheduler }) { yield* scheduler.queuePut(queue, args[0]); } },
     take: { arity: 0, *call(queue, args, { scheduler }) { return yield* scheduler.queueTake(queue); } },
     offer: { arity: 1, *call(queue, args, { scheduler }) { return scheduler.queueOffer(queue, args[0]); } },
@@ -258,19 +300,18 @@ const BLOCKING_QUEUE_METHODS: Record<string, ConcurrentMethod> = {
  * name, each with its allowed argument count. A handler receives the receiver,
  * the arguments, and `{ scheduler, state, className }`.
  */
-const CONCURRENT_METHODS = new Map<string, Record<string, ConcurrentMethod>>([
-    ['AtomicBoolean', {
+const CONCURRENT_METHODS = new Map<string, ConcurrentMethods<ConcurrentReceiver>>([
+    ['AtomicBoolean', methodsFor<AtomicBooleanObject>({
         compareAndSet: {
             arity: 2,
             *call(flag, args, { scheduler, state }) {
-                // The simulator runtime, the only one with atomics, implements callMethod.
-                const changed = state.runtime.callMethod!(flag, 'compareAndSet', args);
+                const changed = callAtomicBooleanMethod(flag, 'compareAndSet', args);
                 if (!changed) yield* scheduler.yieldNow();
                 return changed;
             },
         },
-    }],
-    ['Semaphore', {
+    })],
+    ['Semaphore', methodsFor<SemaphoreObject>({
         acquire: {
             arity: OPTIONAL_PERMIT_COUNT,
             *call(semaphore, args, { scheduler }) {
@@ -291,8 +332,8 @@ const CONCURRENT_METHODS = new Map<string, Record<string, ConcurrentMethod>>([
             arity: 0,
             *call(semaphore, args, { scheduler }) { return scheduler.semaphoreAvailablePermits(semaphore); },
         },
-    }],
-    ['ReentrantLock', {
+    })],
+    ['ReentrantLock', methodsFor<LibraryObject>({
         lock: { arity: 0, *call(lock, args, { scheduler }) { yield* scheduler.lock(lock); } },
         unlock: { arity: 0, *call(lock, args, { scheduler }) { scheduler.unlock(lock); } },
         tryLock: { arity: 0, *call(lock, args, { scheduler }) { return scheduler.tryLock(lock); } },
@@ -303,21 +344,21 @@ const CONCURRENT_METHODS = new Map<string, Record<string, ConcurrentMethod>>([
         },
         getHoldCount: { arity: 0, *call(lock, args, { scheduler }) { return scheduler.lockHoldCount(lock); } },
         newCondition: { arity: 0, *call(lock, args, { scheduler }) { return scheduler.newCondition(lock); } },
-    }],
-    ['Condition', {
+    })],
+    ['Condition', methodsFor<ConditionObject>({
         await: { arity: 0, *call(condition, args, { scheduler }) { yield* scheduler.conditionAwait(condition); } },
         signal: { arity: 0, *call(condition, args, { scheduler }) { scheduler.conditionSignal(condition); } },
         signalAll: {
             arity: 0,
             *call(condition, args, { scheduler }) { scheduler.conditionSignal(condition, true); },
         },
-    }],
-    ['CountDownLatch', {
+    })],
+    ['CountDownLatch', methodsFor<CountDownLatchObject>({
         await: { arity: 0, *call(latch, args, { scheduler }) { yield* scheduler.latchAwait(latch); } },
         countDown: { arity: 0, *call(latch, args, { scheduler }) { scheduler.latchCountDown(latch); } },
         getCount: { arity: 0, *call(latch, args, { scheduler }) { return scheduler.latchCount(latch); } },
-    }],
-    ['CyclicBarrier', {
+    })],
+    ['CyclicBarrier', methodsFor<CyclicBarrierObject>({
         await: {
             arity: 0,
             *call(barrier, args, { scheduler, state }) {
@@ -338,14 +379,14 @@ const CONCURRENT_METHODS = new Map<string, Record<string, ConcurrentMethod>>([
             *call(barrier, args, { scheduler }) { return scheduler.barrierNumberWaiting(barrier); },
         },
         isBroken: { arity: 0, *call(barrier, args, { scheduler }) { return scheduler.barrierIsBroken(barrier); } },
-    }],
-    ['Exchanger', {
+    })],
+    ['Exchanger', methodsFor<LibraryObject>({
         exchange: {
             arity: 1,
             *call(exchanger, args, { scheduler }) { return yield* scheduler.exchange(exchanger, args[0]); },
         },
-    }],
-    ['FutureTask', {
+    })],
+    ['FutureTask', methodsFor<FutureTaskObject>({
         run: { arity: 0, *call(future, args, { state }) { return yield* runFutureTaskGen(future, state); } },
         get: {
             arity: 0,
@@ -363,8 +404,8 @@ const CONCURRENT_METHODS = new Map<string, Record<string, ConcurrentMethod>>([
             arity: 1,
             *call(future, args, { scheduler }) { return scheduler.futureTaskCancel(future, Boolean(args[0])); },
         },
-    }],
-    ['ExecutorService', {
+    })],
+    ['ExecutorService', methodsFor<ExecutorServiceObject>({
         execute: {
             arity: 1,
             *call(executor, args, { scheduler }) {
@@ -378,8 +419,7 @@ const CONCURRENT_METHODS = new Map<string, Record<string, ConcurrentMethod>>([
                 // submit(Callable) keeps call()'s result; submit(Runnable[, result]) runs run().
                 const isCallable = args.length === 1 && task.__className &&
                     findMethod(state, task.__className, 'call', 0, false);
-                // The simulator runtime, the only one with executors, implements createObject.
-                const future = state.runtime.createObject!('FutureTask',
+                const future = createJavaFutureTask('FutureTask',
                     isCallable ? [task] : [task, args.length > 1 ? args[1] : null]);
                 scheduler.executorExecute(executor, future, runRunnableGen);
                 return future;
@@ -389,7 +429,7 @@ const CONCURRENT_METHODS = new Map<string, Record<string, ConcurrentMethod>>([
         shutdownNow: {
             arity: 0,
             *call(executor, args, { scheduler, state }) {
-                const pending = state.runtime.createObject!('ArrayList', []) as JavaCollection; // as above
+                const pending = createCollection('ArrayList')!;
                 pending.values.push(...scheduler.executorShutdownNow(executor));
                 return pending;
             },
@@ -402,10 +442,10 @@ const CONCURRENT_METHODS = new Map<string, Record<string, ConcurrentMethod>>([
             arity: 0,
             *call(executor, args, { scheduler }) { return scheduler.executorIsTerminated(executor); },
         },
-    }],
-    ['ArrayBlockingQueue', BLOCKING_QUEUE_METHODS],
-    ['LinkedBlockingQueue', BLOCKING_QUEUE_METHODS],
-    ['SynchronousQueue', BLOCKING_QUEUE_METHODS],
+    })],
+    ['ArrayBlockingQueue', methodsFor(BLOCKING_QUEUE_METHODS)],
+    ['LinkedBlockingQueue', methodsFor(BLOCKING_QUEUE_METHODS)],
+    ['SynchronousQueue', methodsFor(BLOCKING_QUEUE_METHODS)],
 ]);
 
 /** The simple class name of a library object, such as `Semaphore` for `java.util.concurrent.Semaphore`. */
@@ -433,7 +473,8 @@ export function* tryConcurrentOperationGen(
     const method = methods[methodName];
     try {
         requireConcurrentArity(className, methodName, args, method.arity);
-        return yield* method.call(receiver as LibraryObject, args, { scheduler, state, className });
+        // `concurrentClassName` found a library object or condition whose class has these methods.
+        return yield* method.call(receiver as ConcurrentReceiver, args, { scheduler, state, className });
     } catch (error) {
         throw normalizeBuiltinFailure(error);
     }
@@ -449,7 +490,7 @@ function requireQueueHead(head: unknown, className: string): unknown {
 /** Runs a `Runnable` given to `new Thread(...)` or an executor; a FutureTask runs its task. */
 function* runRunnableGen(target: unknown, state: ThreadState): RunnerGenerator<unknown> {
     if (target === null || target === undefined) return undefined;
-    if (isConcurrentLibraryInstance(target, 'FutureTask')) return yield* runFutureTaskGen(target as LibraryObject, state);
+    if (isConcurrentLibraryInstance(target, 'FutureTask')) return yield* runFutureTaskGen(target, state);
     return yield* state.invokeObjectMethodGen(target, 'run', [], state);
 }
 
@@ -458,7 +499,7 @@ function* runRunnableGen(target: unknown, state: ThreadState): RunnerGenerator<u
  * kept for `get()` instead of ending the thread; an internal error is still
  * reported.
  */
-function* runFutureTaskGen(future: LibraryObject, state: ThreadState): RunnerGenerator<unknown> {
+function* runFutureTaskGen(future: FutureTaskObject, state: ThreadState): RunnerGenerator<unknown> {
     // FutureTasks only run through scheduler operations, so a scheduler is attached.
     const scheduler = state.scheduler!;
     if (!scheduler.futureTaskClaim(future)) return undefined;
@@ -481,7 +522,7 @@ function* runFutureTaskGen(future: LibraryObject, state: ThreadState): RunnerGen
 }
 
 /** Waits for the task; a failure comes back wrapped in `ExecutionException`, as in Java. */
-function* futureTaskGetGen(scheduler: Scheduler, future: LibraryObject): RunnerGenerator<unknown> {
+function* futureTaskGetGen(scheduler: Scheduler, future: FutureTaskObject): RunnerGenerator<unknown> {
     yield* scheduler.futureTaskAwait(future);
     // The await returns once the task is done or cancelled; a done task has its outcome.
     const { isCancelled, outcome } = scheduler.futureTaskStatus(future) as { isCancelled: boolean; outcome: FutureOutcome };
@@ -533,10 +574,9 @@ function timerScheduleArguments(
         throw new Error('Timer.' + methodName + ' expects a TimerTask');
     }
     let firstExecutionMillis: number;
-    const date = when as LibraryObject;
-    if (when && typeof when === 'object' && typeof date.__epochMillis === 'number') {
-        if (date.__epochMillis < 0) throw timerArgumentError('Illegal execution time.');
-        firstExecutionMillis = date.__epochMillis;
+    if (hasEpochMillis(when)) {
+        if (when.__epochMillis < 0) throw timerArgumentError('Illegal execution time.');
+        firstExecutionMillis = when.__epochMillis;
     } else {
         const delay = Number(when);
         if (!Number.isFinite(delay)) throw new Error('Timer.' + methodName + ' expects a delay or a Date');
@@ -577,20 +617,22 @@ export function tryTimerOperation(
             }
             return TIMER_OPERATION_NOT_HANDLED;
         }
+        // Not a TimerTask, so a Timer.
+        const timer = receiver as TimerObject;
         switch (methodName) {
             case 'schedule':
             case 'scheduleAtFixedRate': {
                 const request = timerScheduleArguments(methodName, args, scheduler.currentTimeMillis());
                 scheduler.scheduleTimerTask(
-                    receiver, request.task, request.firstExecutionMillis, request.periodMillis, request.isFixedRate
+                    timer, request.task, request.firstExecutionMillis, request.periodMillis, request.isFixedRate
                 );
                 return undefined;
             }
             case 'cancel':
-                scheduler.cancelTimer(receiver);
+                scheduler.cancelTimer(timer);
                 return undefined;
             case 'purge':
-                return scheduler.purgeTimer(receiver);
+                return scheduler.purgeTimer(timer);
             default:
                 return TIMER_OPERATION_NOT_HANDLED;
         }

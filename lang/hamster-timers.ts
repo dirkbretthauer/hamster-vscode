@@ -6,13 +6,9 @@ import { createNativeThreadState, invokeObjectMethodGen } from './hamster-runner
 import { ThreadStatus, park, javaException } from './hamster-parking.ts';
 import type { RunnerGenerator, SchedulerThread, ThreadState } from './hamster-state.ts';
 import type { SchedulerContext } from './hamster-scheduler.ts';
+import type { TimerObject } from './hamster-java-concurrent.ts';
 
 /** A `java.util.Timer` as the runtime adapter creates it. */
-interface TimerObject {
-    timerName?: string;
-    isDaemon?: unknown;
-}
-
 interface TimerRecord {
     name: string;
     isDaemon: boolean;

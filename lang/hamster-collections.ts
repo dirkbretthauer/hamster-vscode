@@ -11,23 +11,10 @@ import { findMethod, runtimeTypeName } from './hamster-classes.ts';
 import { javaException } from './hamster-exceptions.ts';
 import type { SourceLocation } from './hamster-parser.ts';
 import type { RuntimeObject } from './hamster-scopes.ts';
+import type { JavaCollection, MapEntry } from './hamster-java-util.ts';
 import type { InvokeInstanceMethodGen, RunnerGenerator, ThreadState } from './hamster-state.ts';
 
 export const COLLECTION_METHOD_NOT_HANDLED = Symbol('collectionMethodNotHandled');
-
-/** A `java.util` collection as the runtime adapter creates it; maps keep `entries`, the others `values`. */
-export interface JavaCollection extends RuntimeObject {
-    __kind: 'collection';
-    className: string;
-    collectionType: string;
-    values: unknown[];
-    entries: MapEntry[];
-}
-
-interface MapEntry {
-    key: unknown;
-    value: unknown;
-}
 
 /** What a lookup needs to run user `equals`/`hashCode` methods. */
 interface LookupContext {
