@@ -9,16 +9,15 @@
  */
 import { isJavaChar, javaChar, javaCharAt } from './hamster-char.ts';
 import { libraryException } from './hamster-exceptions.ts';
-import type { RuntimeObject } from './hamster-scopes.ts';
+import { libraryClassName, type LibraryObject } from './hamster-java-value.ts';
 
-/** A `java.lang` library object; `className` says which. */
-interface JavaLangObject extends RuntimeObject {
-    __kind: 'object';
-    className: string;
-    fields: Record<string, unknown>;
+interface PrintStreamObject extends LibraryObject {
+    className: 'PrintStream';
+    /** `System.err` rather than `System.out`. */
+    isError: boolean;
 }
 
-interface StringBuilderObject extends JavaLangObject {
+interface StringBuilderObject extends LibraryObject {
     text: string;
 }
 
@@ -275,7 +274,7 @@ export function createJavaLangObject(className: string, args: unknown[]) {
     if (STRING_BUILDER_CLASS_NAMES.has(className)) return createStringBuilder(className, args);
     if (SCANNER_CLASS_NAMES.has(className)) {
         expectArgs('Scanner constructor', args, 1);
-        if ((args[0] as RuntimeObject | null | undefined)?.className !== 'InputStream') {
+        if (libraryClassName(args[0]) !== 'InputStream') {
             throw new Error('Scanner is only supported on System.in');
         }
         return { __kind: 'object', className: 'Scanner', fields: Object.create(null) };
@@ -284,9 +283,12 @@ export function createJavaLangObject(className: string, args: unknown[]) {
 }
 
 /** `System.out`, `System.err` and `System.in`; `undefined` for other members. */
-export function systemStream(property: string): JavaLangObject | undefined {
+export function systemStream(property: string): LibraryObject | undefined {
     if (property === 'out' || property === 'err') {
-        return { __kind: 'object', className: 'PrintStream', isError: property === 'err', fields: Object.create(null) };
+        const stream: PrintStreamObject = {
+            __kind: 'object', className: 'PrintStream', isError: property === 'err', fields: Object.create(null),
+        };
+        return stream;
     }
     if (property === 'in') return { __kind: 'object', className: 'InputStream', fields: Object.create(null) };
     return undefined;
@@ -334,7 +336,7 @@ function callStringBuilderMethod(builder: StringBuilderObject, methodName: strin
  * `Scanner` objects. `io.print(text, isError)` writes one log line;
  * `io.read(kind)` reads terminal input like `liesZahl`/`liesZeichenkette`.
  */
-export function callJavaLangObjectMethod(receiver: JavaLangObject, methodName: string, args: unknown[], io: JavaLangIo) {
+export function callJavaLangObjectMethod(receiver: LibraryObject, methodName: string, args: unknown[], io: JavaLangIo) {
     if (STRING_BUILDER_CLASS_NAMES.has(receiver.className)) {
         return callStringBuilderMethod(receiver as StringBuilderObject, methodName, args);
     }
@@ -342,7 +344,7 @@ export function callJavaLangObjectMethod(receiver: JavaLangObject, methodName: s
         // Each print is its own log line: the log has no partial lines.
         if (methodName === 'println' || methodName === 'print') {
             expectArgs(methodName, args, methodName === 'println' ? 0 : 1, 1);
-            io.print(args.length > 0 ? String(args[0]) : '', receiver.isError as boolean);
+            io.print(args.length > 0 ? String(args[0]) : '', (receiver as PrintStreamObject).isError);
             return undefined;
         }
         if (methodName === 'flush') return undefined;

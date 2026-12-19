@@ -13,7 +13,7 @@ import {
     type SourceLocation, type Statement,
 } from './hamster-parser.ts';
 import { BUILTIN_EXCEPTION_SUPERTYPES, javaException } from './hamster-exceptions.ts';
-import type { RuntimeObject } from './hamster-scopes.ts';
+import { declaredClassName, isHamsterObject } from './hamster-java-value.ts';
 import type { ClassLiteralValue, ProgramState } from './hamster-state.ts';
 
 /** A frozen singleton per enum constant. */
@@ -214,9 +214,9 @@ export function classHasNativeHamsterBase(state: ProgramState, className: string
 // ── Constructors ────────────────────────────────────────────────────────────
 
 export function isHamsterCreation(className: string, args: unknown[]): boolean {
-    const first = args[0] as RuntimeObject | null | undefined;
+    const first = args[0];
     return className.endsWith('Hamster') && (args.length >= 4 ||
-        (args.length === 1 && first?.__kind === 'hamster' && first.id !== null));
+        (args.length === 1 && isHamsterObject(first) && first.id !== null));
 }
 
 export function getConstructorChainingCall(statement: Statement | undefined): ConstructorChainingCall | null {
@@ -250,11 +250,10 @@ export function simpleTypeName(typeName: string): string {
 
 /** Type name of a runner/runtime object value, or null for primitives, arrays, and class references. */
 export function runtimeTypeName(value: unknown): string | null {
-    if (typeof value !== 'object' || Array.isArray(value)) return null;
-    // Callers rule out null, which would fail on the first property read.
-    const object = value as RuntimeObject;
-    if (typeof object.__className === 'string') return object.__className;
-    if (object.__kind === 'hamster') return (object.className as string) || 'Hamster';
+    if (Array.isArray(value)) return null;
+    const className = declaredClassName(value);
+    if (className !== undefined) return className;
+    if (isHamsterObject(value)) return value.className || 'Hamster';
     return null;
 }
 

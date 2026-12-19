@@ -46,13 +46,13 @@ export interface ConditionRecord {
     waiters: { thread: SchedulerThread; depth: number }[];
 }
 
-/** A record a thread blocked on a lock-like object waits on. */
 /** What `ReentrantLock.newCondition()` returns. */
 export interface ConditionObject {
     __kind: 'condition';
     className: 'Condition';
 }
 
+/** A record a thread blocked on a lock-like object waits on. */
 export type LockRecord = MonitorRecord | ReentrantLockRecord | SemaphoreRecord | ConditionRecord;
 
 export function createLocks(context: Pick<SchedulerContext, 'programState' | 'currentThread' | 'wakeStepAfter'>) {

@@ -5,18 +5,10 @@
  * scheduler; only `AtomicBoolean`'s methods, which never block, are here.
  */
 import { libraryException } from './hamster-exceptions.ts';
+import type { LibraryObject } from './hamster-java-value.ts';
 
 /** Returned when a class or method is not one of these. */
 export const CONCURRENT_OBJECT_NOT_HANDLED = Symbol('concurrentObjectNotHandled');
-
-/** What every library object carries. A user subclass of the class also sets `__className`. */
-export interface LibraryObject {
-    __kind: 'object';
-    className: string;
-    __className?: string;
-    /** Fields a user subclass declares. */
-    fields: Record<string, unknown>;
-}
 
 export interface ThreadObject extends LibraryObject {
     /** The `Runnable` to run, or null when the thread runs its own `run()`. */

@@ -11,8 +11,8 @@ import {
 } from './hamster-parking.ts';
 import type {
     BlockingQueueObject, CountDownLatchObject, CyclicBarrierObject, ExecutorServiceObject, FutureTaskObject,
-    LibraryObject,
 } from './hamster-java-concurrent.ts';
+import type { LibraryObject } from './hamster-java-value.ts';
 import type { RunnerGenerator, SchedulerThread, ThreadState } from './hamster-state.ts';
 import type { SchedulerContext } from './hamster-scheduler.ts';
 

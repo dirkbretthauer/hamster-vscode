@@ -9,14 +9,16 @@ import { parseExpression, type SourceLocation } from '../../../lang/hamster-pars
 import { evaluateExpression, formatUncaughtError } from '../../../lang/hamster-runner.ts';
 import type { SchedulerEvent } from '../../../lang/hamster-scheduler.ts';
 import type { SchedulerThread, SteppedYield, ThreadState } from '../../../lang/hamster-state.ts';
+import {
+    isClassLiteral, isClassReference, isCollectionIterator, isEnumConstant, isHamsterObject, isJavaChar,
+    isJavaCollection, isJavaObject,
+} from '../../../lang/hamster-java-value.ts';
+import type { JavaCollection } from '../../../lang/hamster-java-util.ts';
 import type { DebugHostToPanelMessage, DebugThreadInfo } from '../../webviewProtocol.ts';
 import type { VsCodeApi } from '../globals.d.ts';
 import type { SimulatorEngine, SimulatorState } from './engine.ts';
 
 type LaunchMessage = Extract<DebugHostToPanelMessage, { type: 'dbg:launch' }>;
-
-/** A runtime value as the debugger shows it: any Java value, so each check reads its shape first. */
-type DebugValue = any;
 
 const DEBUG_STEP_BATCH_SIZE = 100;
 const DEBUG_STEP_TIME_SLICE_MS = 8;
@@ -49,40 +51,37 @@ function decodeFrameId(frameId: number) {
 }
 
 /** Name/value pairs shown when a variable is expanded; null when the value has no children. */
-function dbgChildEntries(v: DebugValue): [string, unknown][] | null {
+function dbgChildEntries(v: unknown): [string, unknown][] | null {
     if (Array.isArray(v)) return v.map((element, index) => [String(index), element]);
-    if (!v || typeof v !== 'object') return null;
-    if (v.__kind === 'collection') return dbgCollectionEntries(v);
-    if (v.__kind === 'object' && v.fields) return Object.entries(v.fields);
+    if (isJavaCollection(v)) return dbgCollectionEntries(v);
+    if (isJavaObject(v)) return Object.entries(v.fields);
     return null;
 }
 
 /** A library collection, or a user subclass of one: its own fields, then its elements or map entries. */
-function dbgCollectionEntries(collection: DebugValue): [string, unknown][] {
-    const fieldEntries = Object.entries(collection.fields || {});
+function dbgCollectionEntries(collection: JavaCollection): [string, unknown][] {
+    const fieldEntries = Object.entries(collection.fields);
     const elementEntries = collection.collectionType === 'map'
-        ? collection.entries.map((entry: { key: unknown; value: unknown }): [string, unknown] => [dbgFormatValue(entry.key), entry.value])
-        : collection.values.map((value: unknown, index: number): [string, unknown] => ['[' + index + ']', value]);
+        ? collection.entries.map((entry): [string, unknown] => [dbgFormatValue(entry.key), entry.value])
+        : collection.values.map((value, index): [string, unknown] => ['[' + index + ']', value]);
     return [...fieldEntries, ...elementEntries];
 }
 
-function dbgCollectionSize(collection: DebugValue) {
+function dbgCollectionSize(collection: JavaCollection) {
     return collection.collectionType === 'map' ? collection.entries.length : collection.values.length;
 }
 
-function dbgFormatValue(v: DebugValue): string {
+function dbgFormatValue(v: unknown): string {
     if (v === null || v === undefined) return String(v);
     if (Array.isArray(v)) return 'Array(' + v.length + ')';
     if (typeof v === 'object') {
-        if (v.__kind === 'object') return v.__className || v.className || 'Object';
-        if (v.__kind === 'collection') {
-            return (v.__className || v.className) + '(size=' + dbgCollectionSize(v) + ')';
-        }
-        if (v.__kind === 'collectionIterator') return 'Iterator';
-        if (v.__kind === 'hamster') return 'Hamster #' + v.id;
-        if (v.__kind === 'class' || v.__kind === 'classLiteral') return 'class ' + (v.name || '');
-        if (v.__kind === 'enum') return v.__className + '.' + v.name;
-        if (v.__kind === 'char') return "'" + String(v) + "'";
+        if (isJavaObject(v)) return v.__className || v.className || 'Object';
+        if (isJavaCollection(v)) return (v.__className || v.className) + '(size=' + dbgCollectionSize(v) + ')';
+        if (isCollectionIterator(v)) return 'Iterator';
+        if (isHamsterObject(v)) return 'Hamster #' + v.id;
+        if (isClassReference(v) || isClassLiteral(v)) return 'class ' + (v.name || '');
+        if (isEnumConstant(v)) return v.__className + '.' + v.name;
+        if (isJavaChar(v)) return "'" + String(v) + "'";
         try { return JSON.stringify(v); } catch (e) { return String(v); }
     }
     if (typeof v === 'string') return JSON.stringify(v);

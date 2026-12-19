@@ -10,8 +10,8 @@
 import { findMethod, runtimeTypeName } from './hamster-classes.ts';
 import { javaException } from './hamster-exceptions.ts';
 import type { SourceLocation } from './hamster-parser.ts';
-import type { RuntimeObject } from './hamster-scopes.ts';
-import type { JavaCollection, MapEntry } from './hamster-java-util.ts';
+import type { MapEntry } from './hamster-java-util.ts';
+import { isJavaCollection, libraryClassName } from './hamster-java-value.ts';
 import type { InvokeInstanceMethodGen, RunnerGenerator, ThreadState } from './hamster-state.ts';
 
 export const COLLECTION_METHOD_NOT_HANDLED = Symbol('collectionMethodNotHandled');
@@ -39,8 +39,8 @@ export function* tryCollectionMethodGen(
     args: unknown[],
     context: LookupContext
 ): RunnerGenerator<unknown> {
-    const collection = receiver as JavaCollection | null | undefined;
-    if (collection?.__kind !== 'collection') return COLLECTION_METHOD_NOT_HANDLED;
+    if (!isJavaCollection(receiver)) return COLLECTION_METHOD_NOT_HANDLED;
+    const collection = receiver;
     switch (collection.collectionType) {
         case 'stack':
             if (methodName === 'search' && args.length === 1) {
@@ -188,10 +188,7 @@ export function forEachElements(value: unknown): unknown[] {
         throw javaException('NullPointerException', 'Cannot iterate over null');
     }
     if (Array.isArray(value)) return value;
-    const object = value as RuntimeObject;
-    if (object.__kind === 'collection' && object.collectionType !== 'map') {
-        return (object as JavaCollection).values;
-    }
-    const typeName = runtimeTypeName(value) ?? object.className ?? typeof value;
+    if (isJavaCollection(value) && value.collectionType !== 'map') return value.values;
+    const typeName = runtimeTypeName(value) ?? libraryClassName(value) ?? typeof value;
     throw new Error(`for-each over ${typeName} is not supported (arrays and collections only)`);
 }

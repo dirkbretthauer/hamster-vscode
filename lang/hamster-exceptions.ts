@@ -4,13 +4,15 @@
  * of runtime failures tagged with `hamsterExceptionType` into catchable
  * exceptions.
  */
+import { declaredClassName } from './hamster-java-value.ts';
 
 /**
  * An exception object a `.ham` program sees: a built-in exception created here,
  * or a user exception instance, which also carries `fields`.
  */
 export interface ExceptionValue {
-    __kind?: string;
+    /** `object` for an instance of a user exception class. */
+    __kind: 'exception' | 'object';
     __className: string;
     message?: string | null;
     cause?: unknown;
@@ -20,6 +22,11 @@ export interface ExceptionValue {
     referenceText?: string;
     fields?: Record<string, unknown>;
     toString(): string;
+}
+
+/** An exception the library creates, rather than an instance of a user exception class. */
+export interface BuiltinException extends ExceptionValue {
+    __kind: 'exception';
 }
 
 /** Thrown to unwind a Java `throw`; `value` is whatever the program threw. */
@@ -91,7 +98,7 @@ export function nullPointerException(action: string): HamsterLanguageException {
     return javaException('NullPointerException', action + ' on null');
 }
 
-export function createExceptionValue(typeName: string, args: unknown[] = [], cause: unknown = null): ExceptionValue {
+export function createExceptionValue(typeName: string, args: unknown[] = [], cause: unknown = null): BuiltinException {
     const message = args.length > 0 ? String(args[0]) : '';
     return {
         __kind: 'exception',
@@ -114,7 +121,7 @@ function createHamsterFailureValue(
     text: string,
     tile: { row: number; col: number } | null,
     hamster: unknown,
-): ExceptionValue {
+): BuiltinException {
     return {
         __kind: 'exception',
         __className: typeName,
@@ -170,7 +177,7 @@ export function invokeExceptionMethod(exception: ExceptionValue, methodName: str
 }
 
 function exceptionTypeName(value: unknown): string {
-    const className = value && typeof value === 'object' ? (value as { __className?: string }).__className : undefined;
+    const className = declaredClassName(value);
     if (className) {
         return className;
     }

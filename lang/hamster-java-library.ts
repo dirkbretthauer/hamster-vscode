@@ -16,12 +16,16 @@ import {
 } from './hamster-java-lang.ts';
 import {
     CALENDAR_CONSTANTS, TIME_METHOD_NOT_HANDLED, callJavaCalendarMethod, callJavaDateMethod, createJavaCalendar,
-    createJavaDate, isCalendarClassName, isDateClassName,
+    createJavaDate, hasEpochMillis, isCalendarClassName, isDateClassName,
 } from './hamster-java-time.ts';
 import {
-    RANDOM_METHOD_NOT_HANDLED, callCollectionMethod, callJavaRandomMethod, createCollection, createRandom,
-    isRandomClassName,
+    RANDOM_METHOD_NOT_HANDLED, callCollectionMethod, callIteratorMethod, callJavaRandomMethod, createCollection,
+    createRandom, isJavaRandom, isRandomClassName,
 } from './hamster-java-util.ts';
+import {
+    isClassReference, isCollectionIterator, isJavaCollection, isJavaObject, isLibraryObject, isPackageReference,
+    type ClassReference, type LibraryObject, type PackageReference,
+} from './hamster-java-value.ts';
 
 /** Returned by `callStatic` for a class or method the library does not provide. */
 export const JAVA_LIBRARY_NOT_HANDLED = Symbol('javaLibraryNotHandled');
@@ -43,6 +47,19 @@ export function simpleClassName(name: string): string {
     return name.slice(name.lastIndexOf('.') + 1);
 }
 
+function classReference(name: string): ClassReference {
+    return { __kind: 'class', name };
+}
+
+function packageReference(name: string): PackageReference {
+    return { __kind: 'package', name };
+}
+
+/** The values whose `fields` hold what a user subclass declares. */
+function hasLibraryFields(value: unknown) {
+    return isJavaObject(value) || isJavaCollection(value);
+}
+
 export function createJavaLibrary({ io, currentTimeMillis }: JavaLibraryOptions) {
     const wallClock = typeof currentTimeMillis === 'function' ? currentTimeMillis : () => Date.now();
     let clock = wallClock;
@@ -58,6 +75,26 @@ export function createJavaLibrary({ io, currentTimeMillis }: JavaLibraryOptions)
         return calendar;
     }
 
+    function callLibraryObjectMethod(receiver: LibraryObject, methodName: string, args: unknown[]): unknown {
+        if (isJavaRandom(receiver)) {
+            const result = callJavaRandomMethod(receiver, methodName, args);
+            if (result !== RANDOM_METHOD_NOT_HANDLED) return result;
+        }
+        const atomicResult = callAtomicBooleanObjectMethod(receiver, methodName, args);
+        if (atomicResult !== CONCURRENT_OBJECT_NOT_HANDLED) return atomicResult;
+        if (hasEpochMillis(receiver)) {
+            const result = isDateClassName(receiver.className)
+                ? callJavaDateMethod(receiver, methodName, args)
+                : isCalendarClassName(receiver.className)
+                    ? callJavaCalendarMethod(receiver, methodName, args)
+                    : TIME_METHOD_NOT_HANDLED;
+            if (result !== TIME_METHOD_NOT_HANDLED) return result;
+        }
+        const javaLangResult = callJavaLangObjectMethod(receiver, methodName, args, io);
+        if (javaLangResult !== JAVA_LANG_NOT_HANDLED) return javaLangResult;
+        return JAVA_LIBRARY_NOT_HANDLED;
+    }
+
     return {
         /**
          * Installs the time source for `new Date()`, `Calendar.getInstance()` and
@@ -68,9 +105,9 @@ export function createJavaLibrary({ io, currentTimeMillis }: JavaLibraryOptions)
             clock = typeof source === 'function' ? source : wallClock;
         },
 
-        resolveIdentifier(name: string) {
-            if (/^[A-Z][A-Za-z0-9_]*$/.test(name)) return { __kind: 'class', name };
-            if (JAVA_PACKAGE_ROOTS.has(name)) return { __kind: 'package', name };
+        resolveIdentifier(name: string): ClassReference | PackageReference | undefined {
+            if (/^[A-Z][A-Za-z0-9_]*$/.test(name)) return classReference(name);
+            if (JAVA_PACKAGE_ROOTS.has(name)) return packageReference(name);
             return undefined;
         },
 
@@ -86,62 +123,40 @@ export function createJavaLibrary({ io, currentTimeMillis }: JavaLibraryOptions)
             if (isCalendarClassName(className)) return createCalendarFromArgs(args);
             const javaLangObject = createJavaLangObject(className, args);
             if (javaLangObject !== JAVA_LANG_NOT_HANDLED) return javaLangObject;
-            return createCollection(className) ?? { __kind: 'object', className, fields: Object.create(null) };
+            const placeholder: LibraryObject = { __kind: 'object', className, fields: Object.create(null) };
+            return createCollection(className) ?? placeholder;
         },
 
-        // The runner hands these any Java value; each branch checks `__kind` or `typeof` before reading it.
-        getMember(receiver: any, property: string): unknown {
-            if (receiver && receiver.__kind === 'package') {
+        getMember(receiver: unknown, property: string): unknown {
+            if (isPackageReference(receiver)) {
                 // `java.util.Calendar` names the same class as an imported `Calendar`.
                 return /^[A-Z]/.test(property)
-                    ? { __kind: 'class', name: property }
-                    : { __kind: 'package', name: receiver.name + '.' + property };
+                    ? classReference(property)
+                    : packageReference(receiver.name + '.' + property);
             }
-            if (receiver && receiver.__kind === 'class') {
+            if (isClassReference(receiver)) {
                 const className = simpleClassName(receiver.name);
                 const value = className === 'System' ? systemStream(property) : javaLangConstant(className, property);
                 if (value !== undefined) return value;
+                if (isCalendarClassName(receiver.name) && Object.prototype.hasOwnProperty.call(CALENDAR_CONSTANTS, property)) {
+                    return CALENDAR_CONSTANTS[property as keyof typeof CALENDAR_CONSTANTS];
+                }
             }
-            if (receiver && receiver.__kind === 'class' && isCalendarClassName(receiver.name) &&
-                Object.prototype.hasOwnProperty.call(CALENDAR_CONSTANTS, property)) {
-                return CALENDAR_CONSTANTS[property as keyof typeof CALENDAR_CONSTANTS];
-            }
-            if (receiver && (receiver.__kind === 'object' || receiver.__kind === 'collection')) {
-                return receiver.fields[property];
-            }
+            if (hasLibraryFields(receiver)) return receiver.fields[property];
             return undefined;
         },
 
         /** Returns true when it stored the value. */
-        setMember(receiver: any, property: string, value: unknown): boolean {
-            if (receiver && (receiver.__kind === 'object' || receiver.__kind === 'collection')) {
-                receiver.fields[property] = value;
-                return true;
-            }
-            return false;
+        setMember(receiver: unknown, property: string, value: unknown): boolean {
+            if (!hasLibraryFields(receiver)) return false;
+            receiver.fields[property] = value;
+            return true;
         },
 
         /** A method of a library object, string or number; throws for anything else. */
-        callMethod(receiver: any, methodName: string, args: unknown[]): unknown {
-            if (receiver && (receiver.__kind === 'collection' || receiver.__kind === 'collectionIterator')) {
-                return callCollectionMethod(receiver, methodName, args);
-            }
-            if (receiver && receiver.__kind === 'object' && receiver.className === 'Random') {
-                const result = callJavaRandomMethod(receiver, methodName, args);
-                if (result !== RANDOM_METHOD_NOT_HANDLED) return result;
-            }
-            if (receiver && receiver.__kind === 'object') {
-                const result = callAtomicBooleanObjectMethod(receiver, methodName, args);
-                if (result !== CONCURRENT_OBJECT_NOT_HANDLED) return result;
-            }
-            if (receiver && receiver.__kind === 'object' && isDateClassName(receiver.className)) {
-                const result = callJavaDateMethod(receiver, methodName, args);
-                if (result !== TIME_METHOD_NOT_HANDLED) return result;
-            }
-            if (receiver && receiver.__kind === 'object' && isCalendarClassName(receiver.className)) {
-                const result = callJavaCalendarMethod(receiver, methodName, args);
-                if (result !== TIME_METHOD_NOT_HANDLED) return result;
-            }
+        callMethod(receiver: unknown, methodName: string, args: unknown[]): unknown {
+            if (isJavaCollection(receiver)) return callCollectionMethod(receiver, methodName, args);
+            if (isCollectionIterator(receiver)) return callIteratorMethod(receiver, methodName, args);
             if (typeof receiver === 'string') {
                 const result = callStringMethod(receiver, methodName, args);
                 if (result !== JAVA_LANG_NOT_HANDLED) return result;
@@ -150,12 +165,11 @@ export function createJavaLibrary({ io, currentTimeMillis }: JavaLibraryOptions)
                 const result = callNumberMethod(receiver, methodName, args);
                 if (result !== JAVA_LANG_NOT_HANDLED) return result;
             }
-            if (receiver && receiver.__kind === 'object') {
-                const result = callJavaLangObjectMethod(receiver, methodName, args, io);
-                if (result !== JAVA_LANG_NOT_HANDLED) return result;
-            }
-            if (receiver && receiver.__kind === 'object' && !receiver.__className) {
-                throw unprovidedClassError(receiver.className, methodName);
+            if (isLibraryObject(receiver)) {
+                const result = callLibraryObjectMethod(receiver, methodName, args);
+                if (result !== JAVA_LIBRARY_NOT_HANDLED) return result;
+                // A user subclass falls back to the generic error below.
+                if (!receiver.__className) throw unprovidedClassError(receiver.className, methodName);
             }
             throw new Error('Unsupported method call: ' + methodName);
         },

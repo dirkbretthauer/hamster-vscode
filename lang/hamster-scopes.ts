@@ -6,18 +6,10 @@
 import { ASTNodeType, type Expression } from './hamster-parser.ts';
 import { nullPointerException } from './hamster-exceptions.ts';
 import { findInstanceFieldOwner, findStaticFieldOwner } from './hamster-classes.ts';
+import {
+    declaredClassName, fieldsOf, isClassReference, isUserInstance, type ClassReference, type UserInstance,
+} from './hamster-java-value.ts';
 import type { ThreadState } from './hamster-state.ts';
-
-/** A Java object as the runner stores it: a user instance, a class reference, or a library object. */
-export interface RuntimeObject {
-    [property: string]: unknown;
-    __kind?: string;
-    __className?: string;
-    name?: string;
-    /** User instance fields, one record per declaring class. */
-    __fieldScopes?: Record<string, Record<string, unknown>>;
-    fields?: Record<string, unknown>;
-}
 
 /** The callee of a call or `new`: a name, or an identifier or member access node. */
 type CalleeNode = string | Expression | null | undefined;
@@ -87,12 +79,12 @@ export function resolveIdentifierValue(state: ThreadState, name: string): unknow
             return state.scopes[index].get(name);
         }
     }
-    const receiver = tryGetVariable(state, 'this') as RuntimeObject | undefined;
+    const receiver = thisInstance(state);
     const fieldOwner = receiver
         ? findInstanceFieldOwner(state, currentClassName(state), name)
         : null;
-    if (fieldOwner && receiver!.__fieldScopes?.[fieldOwner]) {
-        return receiver!.__fieldScopes[fieldOwner][name];
+    if (fieldOwner && receiver?.__fieldScopes[fieldOwner]) {
+        return receiver.__fieldScopes[fieldOwner][name];
     }
     const staticOwner = findStaticFieldOwner(state, currentClassName(state), name);
     if (staticOwner) {
@@ -102,7 +94,8 @@ export function resolveIdentifierValue(state: ThreadState, name: string): unknow
         return state.scopes[0].get(name);
     }
     if (state.classes.has(name)) {
-        return { __kind: 'class', name };
+        const classReference: ClassReference = { __kind: 'class', name };
+        return classReference;
     }
     if (typeof state.runtime.resolveIdentifier === 'function') {
         const resolved = state.runtime.resolveIdentifier(name, state.functions);
@@ -111,6 +104,12 @@ export function resolveIdentifierValue(state: ThreadState, name: string): unknow
         }
     }
     throw new Error('Unknown variable: ' + name);
+}
+
+/** `this` when it has instance fields; undefined in a static method, outside a class, or in an enum constant. */
+export function thisInstance(state: ThreadState): UserInstance | undefined {
+    const receiver = tryGetVariable(state, 'this');
+    return isUserInstance(receiver) ? receiver : undefined;
 }
 
 export function currentClassName(state: ThreadState): string | null {
@@ -127,32 +126,33 @@ export function readMemberValue(
     if (Array.isArray(value) && property === 'length') {
         return value.length;
     }
-    const receiver = value as RuntimeObject;
-    if (receiver.__kind === 'class') {
-        const owner = findStaticFieldOwner(state, receiver.name, property);
+    if (isClassReference(value)) {
+        const owner = findStaticFieldOwner(state, value.name, property);
         if (owner) {
             return state.staticFields.get(owner)!.get(property);
         }
     }
     const fieldOwner = findInstanceFieldOwner(
         state,
-        startClass || receiver.__className,
+        startClass || declaredClassName(value),
         property
     );
-    if (fieldOwner && receiver.__fieldScopes?.[fieldOwner]) {
-        return receiver.__fieldScopes[fieldOwner][property];
+    if (fieldOwner && isUserInstance(value) && value.__fieldScopes[fieldOwner]) {
+        return value.__fieldScopes[fieldOwner][property];
     }
-    if (receiver.fields && Object.prototype.hasOwnProperty.call(receiver.fields, property)) {
-        return receiver.fields[property];
+    const fields = fieldsOf(value);
+    if (fields && Object.prototype.hasOwnProperty.call(fields, property)) {
+        return fields[property];
     }
     if (typeof state.runtime.getMember === 'function') {
-        const resolved = state.runtime.getMember(receiver, property, state.functions);
+        const resolved = state.runtime.getMember(value, property, state.functions);
         if (resolved !== undefined) {
             return resolved;
         }
     }
-    if (typeof receiver === 'object' && Object.prototype.hasOwnProperty.call(receiver, property)) {
-        return receiver[property];
+    // A member the value's own representation carries, such as a library object's state.
+    if (typeof value === 'object' && Object.prototype.hasOwnProperty.call(value, property)) {
+        return (value as Record<string, unknown>)[property];
     }
     throw new Error('Unknown member: ' + property);
 }

@@ -29,17 +29,21 @@ import {
     defaultValueForType,
     toArrayLength,
 } from './hamster-values.ts';
-import { resolveCalleeName, type RuntimeObject } from './hamster-scopes.ts';
+import { resolveCalleeName } from './hamster-scopes.ts';
+import type { JavaObject, UserInstanceMembers } from './hamster-java-value.ts';
 import type {
     ClassInitializer, Interpreter, RunnerGenerator, ThreadState,
 } from './hamster-state.ts';
 
-/** An instance of a user class: its fields, and the same fields kept per declaring class. */
-export interface UserObject extends RuntimeObject {
+/**
+ * An instance of a user class as `new` creates it. Extending a library class
+ * or `Hamster` copies that object's members, and its kind, onto it.
+ */
+export interface UserObject extends UserInstanceMembers {
     __kind: 'object';
-    __className: string;
-    fields: Record<string, unknown>;
-    __fieldScopes: Record<string, Record<string, unknown>>;
+    /** Set when the class extends a built-in exception. */
+    message?: string | null;
+    cause?: unknown;
 }
 
 export function createConstruction(interpreter: Pick<Interpreter, 'evalExpressionGen' | 'executeStatementGen'>) {
@@ -138,11 +142,8 @@ export function createConstruction(interpreter: Pick<Interpreter, 'evalExpressio
                 throw normalizeBuiltinFailure(e);
             }
         }
-        return {
-            __className: className,
-            __args: args,
-            fields: Object.create(null),
-        };
+        const placeholder: JavaObject = { __kind: 'object', __className: className, fields: Object.create(null) };
+        return placeholder;
     }
 
     /**

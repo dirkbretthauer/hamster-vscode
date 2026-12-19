@@ -10,20 +10,9 @@ import type { RuntimeAdapter } from '../../../lang/hamster-state.ts';
 import { canonicalHamsterCommandName, HAMSTER_CONSTANTS } from '../../../lang/hamster-api.ts';
 import { libraryException } from '../../../lang/hamster-exceptions.ts';
 import { JAVA_LIBRARY_NOT_HANDLED, createJavaLibrary } from '../../../lang/hamster-java-library.ts';
-
-/**
- * A library object this adapter builds for the runner (collections, timers,
- * locks, `Random`, …). Each class reads different fields, so they stay loosely
- * typed, as in `lang/hamster-concurrency.ts`.
- */
-type LibraryObject = Record<string, any>;
-
-/** A `Hamster` value; `id` is null until `init` places it on the territory. */
-interface HamsterRef {
-    __kind: 'hamster';
-    id: number | null;
-    className: string;
-}
+import {
+    isClassReference, isHamsterObject, type HamsterObject, type LibraryObject,
+} from '../../../lang/hamster-java-value.ts';
 
 
 /** Commands whose first argument is their text or prompt rather than a hamster. */
@@ -55,7 +44,7 @@ function describeHamster(terrain: Terrain, id: number) {
 function defaultHamsterId(args: unknown[]) {
     if (!args || args.length === 0) return -1;
     const first = args[0];
-    if (first && typeof first === 'object' && (first as HamsterRef).__kind === 'hamster') return Number((first as HamsterRef).id);
+    if (isHamsterObject(first)) return Number(first.id);
     return Number(first);
 }
 
@@ -88,7 +77,7 @@ export function createHamsterRuntime(
 
     /** Hamster handle whose toString makes string concatenation print the description, as in Java. */
     function createHamsterRef(id: number | null, className: string) {
-        const ref: HamsterRef = { __kind: 'hamster', id, className };
+        const ref: HamsterObject = { __kind: 'hamster', id, className };
         Object.defineProperty(ref, 'toString', {
             value: () => (ref.id === null ? UNINITIALIZED_HAMSTER_TEXT : describeHamster(getEngineState()!.terrain, ref.id)),
             enumerable: false,
@@ -100,7 +89,7 @@ export function createHamsterRuntime(
      * Records which hamster a failed command ran on, for `HamsterException.getHamster()`.
      * An explicit receiver keeps its identity; implicit calls only know the engine's id.
      */
-    function withFailingHamster<T>(receiver: LibraryObject | null, action: () => T): T {
+    function withFailingHamster<T>(receiver: HamsterObject | null, action: () => T): T {
         try {
             return action();
         } catch (error) {
@@ -264,8 +253,8 @@ export function createHamsterRuntime(
             if (args.length === 0) {
                 return createHamsterRef(null, className);
             }
-            const template = args[0] as HamsterRef | null | undefined;
-            if (args.length === 1 && template?.__kind === 'hamster') {
+            const template = args[0];
+            if (args.length === 1 && isHamsterObject(template)) {
                 if (template.id === null) return createHamsterRef(null, className);
                 const source = findHamster(getEngineState()!.terrain, template.id);
                 if (!source) {
@@ -281,17 +270,16 @@ export function createHamsterRuntime(
             );
             return createHamsterRef(id, className);
         },
-        // The runner hands these any Java value; each branch checks `__kind` or `typeof` before reading it.
-        getMember(receiver: any, property: string) {
-            if (receiver && receiver.__kind === 'class' && receiver.name === 'Hamster' &&
+        getMember(receiver: unknown, property: string) {
+            if (isClassReference(receiver) && receiver.name === 'Hamster' &&
                 Object.hasOwn(HAMSTER_CONSTANTS, property)) {
                 return HAMSTER_CONSTANTS[property];
             }
             return library.getMember(receiver, property);
         },
         setMember: library.setMember,
-        callMethod(receiver: any, methodName: string, args: unknown[]): unknown {
-            if (receiver && receiver.__kind === 'hamster') {
+        callMethod(receiver: unknown, methodName: string, args: unknown[]): unknown {
+            if (isHamsterObject(receiver)) {
                 const commandName = canonicalHamsterCommandName(methodName);
                 if (commandName === 'init') {
                     // The reference ignores a repeated init().
@@ -312,7 +300,7 @@ export function createHamsterRuntime(
                 const result = withFailingHamster(receiver, () => callHamsterCommand(hid, commandName, args));
                 if (result !== HAMSTER_METHOD_NOT_HANDLED) return result;
             }
-            if (receiver && receiver.__kind === 'class') return callBuiltin(receiver.name + '.' + methodName, args);
+            if (isClassReference(receiver)) return callBuiltin(receiver.name + '.' + methodName, args);
             return library.callMethod(receiver, methodName, args);
         },
         callBuiltin,
