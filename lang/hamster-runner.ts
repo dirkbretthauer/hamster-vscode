@@ -30,8 +30,8 @@ import {
     getVariable,
     readMemberValue,
     resolveIdentifierValue,
-    type RuntimeObject,
 } from './hamster-scopes.ts';
+import { declaredClassName, isClassReference, isEnumConstant, libraryClassName } from './hamster-java-value.ts';
 import {
     applyAssignmentOperator,
     castValue,
@@ -280,7 +280,7 @@ function* threadBodyGenerator(
         if (runMethod) {
             yield* invokeUserFunctionGen(
                 runMethod, [], state, 1, receiver,
-                runMethod.owner || (receiver as RuntimeObject | null | undefined)?.__className || null
+                runMethod.owner || declaredClassName(receiver) || null
             );
         }
     } finally {
@@ -315,10 +315,9 @@ export function* invokeObjectMethodGen(
     args: unknown[],
     state: ThreadState
 ): RunnerGenerator<unknown> {
-    const object = receiver as RuntimeObject | null | undefined;
-    const className = object?.__className;
+    const className = declaredClassName(receiver);
     if (!className || !findMethod(state, className, methodName, args.length, false)) {
-        throw new Error((className || object?.className || 'object') + ' does not implement ' +
+        throw new Error((className || libraryClassName(receiver) || 'object') + ' does not implement ' +
             methodName + '()');
     }
     return yield* invokeInstanceMethodGen(receiver, methodName, args, state, 0, className, null);
@@ -541,9 +540,8 @@ function* executeStatementGen(
                     continue;
                 }
                 // Java writes enum case labels unqualified (`case NORD:`), resolved against the switched enum.
-                const caseValue = (discriminant as RuntimeObject | null | undefined)?.__kind === 'enum' &&
-                    switchCase.test.type === ASTNodeType.Identifier
-                    ? enumConstantNamed(state, (discriminant as EnumConstant).__className, switchCase.test.name)
+                const caseValue = isEnumConstant(discriminant) && switchCase.test.type === ASTNodeType.Identifier
+                    ? enumConstantNamed(state, discriminant.__className, switchCase.test.name)
                     : yield* evalExpressionGen(switchCase.test, state, callDepth);
                 if (javaEquals(discriminant, caseValue)) {
                     startIndex = i;
@@ -845,8 +843,8 @@ function* evalMemberExpressionGen(node: MemberExpression, state: ThreadState, ca
     const lexicalClass = node.object?.type === ASTNodeType.ThisExpression
         ? currentClassName(state)
         : null;
-    if ((receiver as RuntimeObject | null | undefined)?.__kind === 'class') {
-        const owner = findStaticFieldOwner(state, (receiver as RuntimeObject).name, node.property);
+    if (isClassReference(receiver)) {
+        const owner = findStaticFieldOwner(state, receiver.name, node.property);
         if (owner) yield* initializeClassGen(state, owner, callDepth, node.loc);
     }
     return readMemberValue(state, receiver, node.property, lexicalClass);

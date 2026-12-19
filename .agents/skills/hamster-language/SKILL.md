@@ -17,6 +17,7 @@ lang/hamster-state.ts → types only: ProgramState, ThreadState, RunnerYield, Ru
 lang/hamster-calls.ts → method calls and dispatchLibraryMethodGen (factory: createCalls)
 lang/hamster-construction.ts → new, constructors, static initialization (factory: createConstruction)
 lang/hamster-assignment.ts → assignment targets for =, compound assignment, ++/-- (factory: createAssignment)
+lang/hamster-java-value.ts → the JavaValue union and one type guard per value kind
 lang/hamster-values.ts → Java value semantics: int arithmetic, casts, equality, defaults, arrays
 lang/hamster-scopes.ts → variable, field and callee-name lookup
 lang/hamster-signals.ts → RunnerPause, return/break/continue signals, uncaught-error stack
@@ -35,6 +36,12 @@ lang/hamster-parking.ts → thread states, the park() loop, blocking-operation e
 To make a runtime failure catchable, throw `javaException('SomeException', message)` from
 `hamster-exceptions.ts`, and add the type to `BUILTIN_EXCEPTION_SUPERTYPES` with its Java
 superclass if it is new. A plain `Error` cannot be caught by a `.ham` program.
+
+A new kind of runtime value gets an interface with its own `__kind`, a place in the `JavaReference`
+union in `hamster-java-value.ts`, and a guard there. Code that reads a value narrows it with a guard
+(`isClassReference(receiver)`, `isUserInstance(value)`, …) rather than comparing `__kind` or casting.
+A user subclass of a library class or `Hamster` keeps that class's kind and adds the user members,
+so check `isUserInstance` or `declaredClassName` for the user class, not the kind.
 
 Additional touchpoints when changing language features:
 

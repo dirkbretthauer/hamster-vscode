@@ -5,12 +5,11 @@
  * time zone, as `Calendar.getInstance()` does in the reference.
  */
 
+import type { LibraryObject } from './hamster-java-value.ts';
+
 /** A `Date` or `Calendar`: an absolute instant in epoch milliseconds. */
-export interface JavaInstant {
-    __kind: 'object';
-    className: string;
+export interface JavaInstant extends LibraryObject {
     __epochMillis: number;
-    fields: Record<string, unknown>;
 }
 
 /** Sentinel returned when a method is not part of the supported subset. */

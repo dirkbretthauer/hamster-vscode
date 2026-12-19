@@ -17,10 +17,12 @@ import { findMethod } from './hamster-classes.ts';
 import {
     callAtomicBooleanMethod, createJavaFutureTask, type AtomicBooleanObject, type BlockingQueueObject,
     type CountDownLatchObject, type CyclicBarrierObject, type ExecutorServiceObject, type FutureTaskObject,
-    type LibraryObject, type SemaphoreObject, type ThreadObject, type TimerObject,
+    type SemaphoreObject, type ThreadObject, type TimerObject,
 } from './hamster-java-concurrent.ts';
 import { hasEpochMillis } from './hamster-java-time.ts';
-import type { RuntimeObject } from './hamster-scopes.ts';
+import {
+    declaredClassName, isConditionObject, isJavaObject, isThreadHandle, libraryClassName, type LibraryObject,
+} from './hamster-java-value.ts';
 import type { ConditionObject } from './hamster-locks.ts';
 import { createCollection } from './hamster-java-util.ts';
 import type { SourceLocation } from './hamster-parser.ts';
@@ -81,15 +83,15 @@ function requireThreadPriority(value: unknown): number {
  * something the synchronous adapter cannot do.
  */
 export function* tryThreadOperationGen(
-    receiverValue: unknown,
+    receiver: unknown,
     methodName: string,
     args: unknown[],
     state: ThreadState,
     loc: SourceLocation | null | undefined
 ): RunnerGenerator<unknown> {
-    const receiver = receiverValue as ThreadReceiver | null | undefined;
     const scheduler = state.scheduler;
     if (!scheduler) return THREAD_OPERATION_NOT_HANDLED;
+    // Any object: a hamster, a user `Runnable` or `Thread` subclass, a `Thread`, or a `Thread.currentThread()` handle.
     if (!receiver || typeof receiver !== 'object') return THREAD_OPERATION_NOT_HANDLED;
 
     if (MONITOR_OPERATIONS.has(methodName)) {
@@ -107,9 +109,10 @@ export function* tryThreadOperationGen(
 
     if (!THREAD_INSTANCE_OPERATIONS.has(methodName)) return THREAD_OPERATION_NOT_HANDLED;
 
-    const className = receiver.__className || receiver.className || null;
+    const className = declaredClassName(receiver) || libraryClassName(receiver) || null;
+    const threadName = isConcurrentLibraryInstance(receiver, 'Thread') ? receiver.threadName : null;
     // `Thread.currentThread()` on a thread without a hamster object (main, pool and timer threads) returns a handle.
-    let thread = receiver.__kind === 'threadHandle'
+    let thread = isThreadHandle(receiver)
         ? scheduler.threadById(receiver.__threadId)
         : scheduler.threadFor(receiver);
 
@@ -164,7 +167,7 @@ export function* tryThreadOperationGen(
                 scheduler.setThreadName(receiver, String(args[0] ?? ''), thread);
                 return undefined;
             case 'getName':
-                return thread ? thread.name : scheduler.pendingName(receiver, receiver.threadName || className);
+                return thread ? thread.name : scheduler.pendingName(receiver, threadName || className);
             default:
                 return THREAD_OPERATION_NOT_HANDLED;
         }
@@ -208,21 +211,12 @@ interface LibraryObjectsByClass {
     TimerTask: LibraryObject;
 }
 
-/** The object a thread operation acts on: a hamster, a user `Runnable`, a `Thread`, or a `Thread.currentThread()` handle. */
-interface ThreadReceiver extends RuntimeObject {
-    className?: string;
-    __threadId?: number;
-    target?: unknown;
-    threadName?: string | null;
-}
-
 /** A library object of exactly `className`, without a package. */
 function isLibraryInstance<ClassName extends keyof LibraryObjectsByClass>(
     value: unknown,
     className: ClassName
 ): value is LibraryObjectsByClass[ClassName] {
-    return Boolean(value) && typeof value === 'object' && (value as LibraryObject).__kind === 'object' &&
-        (value as LibraryObject).className === className;
+    return isJavaObject(value) && value.className === className;
 }
 
 export const CONCURRENT_OPERATION_NOT_HANDLED = Symbol('concurrentOperationNotHandled');
@@ -232,10 +226,8 @@ function isConcurrentLibraryInstance<ClassName extends keyof LibraryObjectsByCla
     value: unknown,
     className: ClassName
 ): value is LibraryObjectsByClass[ClassName] {
-    const object = value as LibraryObject;
-    return Boolean(value) && typeof value === 'object' && object.__kind === 'object' &&
-        // User objects carry `__className` and no `className`.
-        object.className?.slice(object.className.lastIndexOf('.') + 1) === className;
+    // User objects carry `__className` and no `className`.
+    return isJavaObject(value) && value.className?.slice(value.className.lastIndexOf('.') + 1) === className;
 }
 
 /**
@@ -417,8 +409,9 @@ const CONCURRENT_METHODS = new Map<string, ConcurrentMethods<ConcurrentReceiver>
             *call(executor, args, { scheduler, state }) {
                 const task = requireExecutorTask(args[0]);
                 // submit(Callable) keeps call()'s result; submit(Runnable[, result]) runs run().
-                const isCallable = args.length === 1 && task.__className &&
-                    findMethod(state, task.__className, 'call', 0, false);
+                const taskClass = declaredClassName(task);
+                const isCallable = args.length === 1 && taskClass &&
+                    findMethod(state, taskClass, 'call', 0, false);
                 const future = createJavaFutureTask('FutureTask',
                     isCallable ? [task] : [task, args.length > 1 ? args[1] : null]);
                 scheduler.executorExecute(executor, future, runRunnableGen);
@@ -450,10 +443,8 @@ const CONCURRENT_METHODS = new Map<string, ConcurrentMethods<ConcurrentReceiver>
 
 /** The simple class name of a library object, such as `Semaphore` for `java.util.concurrent.Semaphore`. */
 function concurrentClassName(receiver: unknown): string | null {
-    if (!receiver || typeof receiver !== 'object') return null;
-    const object = receiver as LibraryObject;
-    if (object.__kind !== 'object' && object.__kind !== 'condition') return null;
-    const name = String(object.className ?? '');
+    if (!isJavaObject(receiver) && !isConditionObject(receiver)) return null;
+    const name = receiver.className ?? '';
     return name.slice(name.lastIndexOf('.') + 1);
 }
 
@@ -533,11 +524,12 @@ function* futureTaskGetGen(scheduler: Scheduler, future: FutureTaskObject): Runn
         'ExecutionException', [outcome.error.message], outcome.error.value));
 }
 
-function requireExecutorTask(task: unknown): LibraryObject {
+/** A `Runnable`, `Callable` or `FutureTask` an executor runs. */
+function requireExecutorTask(task: unknown): unknown {
     if (task === null || task === undefined) {
         throw queueException('NullPointerException', 'An executor cannot run a null task');
     }
-    return task as LibraryObject;
+    return task;
 }
 
 function queueException(typeName: string, message: string): Error {
@@ -602,10 +594,11 @@ export function tryTimerOperation(
     args: unknown[],
     state: ThreadState
 ): unknown {
-    const receiver = receiverValue as LibraryObject;
-    const isTimer = isLibraryInstance(receiver, 'Timer');
-    const isTimerTask = isLibraryInstance(receiver, 'TimerTask');
-    if (!isTimer && !isTimerTask) return TIMER_OPERATION_NOT_HANDLED;
+    const receiver = isLibraryInstance(receiverValue, 'Timer') || isLibraryInstance(receiverValue, 'TimerTask')
+        ? receiverValue
+        : null;
+    if (!receiver) return TIMER_OPERATION_NOT_HANDLED;
+    const isTimerTask = receiver.className === 'TimerTask';
     const scheduler = state.scheduler;
     if (!scheduler) throw new Error(receiver.className + '.' + methodName + ' needs the thread scheduler');
 

@@ -24,6 +24,10 @@ programs (`.ham` files) with an integrated simulator webview, terrain editor, an
     (`dispatchLibraryMethodGen`); `new`, constructors and static initialization; assignment
     targets. Each exports a factory (`createCalls`, …) the runner calls once with its
     `evalExpressionGen`/`executeStatementGen`, so they do not import the runner
+  - `hamster-java-value.ts` – the `JavaValue` union of every value a program computes, and one
+    type guard per kind (`isJavaObject`, `isClassReference`, `isHamsterObject`, `isUserInstance`,
+    …). Values travel through the runner as `unknown`; read one only after narrowing it with these
+    guards, not with `__kind` string checks or casts. It imports only types, so any module can use it
   - `hamster-values.ts` – Java value semantics: `int` arithmetic, casts, equality, defaults,
     declared-type conversion, array creation and index bounds
   - `hamster-scopes.ts` – variable, field and callee-name lookup

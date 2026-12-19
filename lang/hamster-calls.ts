@@ -35,7 +35,6 @@ import {
     invokeEnumStaticMethod,
     runtimeTypeName,
     selectByArity,
-    type EnumConstant,
 } from './hamster-classes.ts';
 import { HAMSTER_BUILTIN_STEP_NAMES, HAMSTER_STEP_NAMES } from './hamster-api.ts';
 import { COLLECTION_METHOD_NOT_HANDLED, tryCollectionMethodGen } from './hamster-collections.ts';
@@ -46,8 +45,10 @@ import {
     getVariable,
     resolveCalleeName,
     tryGetVariable,
-    type RuntimeObject,
 } from './hamster-scopes.ts';
+import {
+    declaredClassName, isBuiltinException, isClassReference, isEnumConstant,
+} from './hamster-java-value.ts';
 import type { ExceptionValue } from './hamster-exceptions.ts';
 import type { Interpreter, ProgramState, RunnerGenerator, ThreadState } from './hamster-state.ts';
 
@@ -103,13 +104,8 @@ function synchronizedMethodLock(
 }
 
 function stringifyReceiver(receiver: unknown): string {
-    if (receiver && typeof receiver === 'object' && typeof (receiver as RuntimeObject).__className === 'string') {
-        return (receiver as RuntimeObject).__className as string;
-    }
-    if (typeof receiver === 'string') {
-        return receiver;
-    }
-    return 'object';
+    if (typeof receiver === 'string') return receiver;
+    return declaredClassName(receiver) ?? 'object';
 }
 
 export function createCalls(interpreter: Interpreter) {
@@ -148,12 +144,11 @@ export function createCalls(interpreter: Interpreter) {
                 );
             }
 
-            // Any Java value; only property reads happen before dispatch, which are safe on primitives too.
-            const receiver = (yield* evalExpressionGen(node.callee.object, state, callDepth)) as RuntimeObject | null | undefined;
+            const receiver = yield* evalExpressionGen(node.callee.object, state, callDepth);
             if (receiver === null) throw nullPointerException('Cannot invoke ' + methodName + '()');
 
             // Compatibility: static class calls → user functions
-            if (receiver && receiver.__kind === 'class') {
+            if (isClassReference(receiver)) {
                 const fn = findMethod(state, receiver.name, methodName, args.length, true);
                 if (fn) {
                     // A method found on a class always names its owner.
@@ -163,9 +158,9 @@ export function createCalls(interpreter: Interpreter) {
                 }
             }
 
-            if (receiver && typeof receiver === 'object' && receiver.__className &&
-                state.classes.has(receiver.__className)) {
-                const fn = findMethod(state, receiver.__className, methodName, args.length, false);
+            const receiverClass = declaredClassName(receiver);
+            if (receiverClass && state.classes.has(receiverClass)) {
+                const fn = findMethod(state, receiverClass, methodName, args.length, false);
                 if (fn) {
                     yield { kind: 'call', name: fn.name, loc: node.loc || null };
                     return yield* invokeUserFunctionGen(
@@ -192,8 +187,9 @@ export function createCalls(interpreter: Interpreter) {
             throw new Error('Unsupported call expression callee');
         }
 
-        const receiver = tryGetVariable(state, 'this') as RuntimeObject | undefined;
-        const activeClass = receiver?.__className || currentClassName(state);
+        // A user instance or an enum constant; both are receivers of instance methods.
+        const receiver = tryGetVariable(state, 'this');
+        const activeClass = declaredClassName(receiver) || currentClassName(state);
         if (activeClass) {
             const method = findMethod(state, activeClass, calleeName, args.length, receiver == null);
             if (method) {
@@ -351,9 +347,7 @@ export function createCalls(interpreter: Interpreter) {
             return classLiteralFor(state, runtimeTypeName(receiver)!);
         }
 
-        // Any Java value; the checks below only read properties, which are safe on primitives too.
-        const object = receiver as RuntimeObject | null | undefined;
-        if (object?.__kind === 'class' && object.name === 'Thread') {
+        if (isClassReference(receiver) && receiver.name === 'Thread') {
             const staticResult = yield* tryThreadStaticGen(methodName, args, state);
             if (staticResult !== THREAD_OPERATION_NOT_HANDLED) return staticResult;
         }
@@ -372,16 +366,18 @@ export function createCalls(interpreter: Interpreter) {
         );
         if (collectionResult !== COLLECTION_METHOD_NOT_HANDLED) return collectionResult;
 
-        if (object?.__kind === 'enum') {
-            return invokeEnumMethod(receiver as EnumConstant, methodName, args);
+        if (isEnumConstant(receiver)) {
+            return invokeEnumMethod(receiver, methodName, args);
         }
-        // Class references always carry their name.
-        if (object?.__kind === 'class' && state.classes.get(object.name!)?.isEnum) {
-            return invokeEnumStaticMethod(state, object.name!, methodName, args);
+        if (isClassReference(receiver) && state.classes.get(receiver.name)?.isEnum) {
+            return invokeEnumStaticMethod(state, receiver.name, methodName, args);
         }
 
-        if (object?.__kind === 'exception' ||
-            (object?.__className && exceptionMatchesType(receiver, 'Throwable', state))) {
+        if (isBuiltinException(receiver)) {
+            return invokeExceptionMethod(receiver, methodName, args);
+        }
+        if (declaredClassName(receiver) && exceptionMatchesType(receiver, 'Throwable', state)) {
+            // An instance of a user exception class, which carries its message and cause like a built-in one.
             return invokeExceptionMethod(receiver as ExceptionValue, methodName, args);
         }
 

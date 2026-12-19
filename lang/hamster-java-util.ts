@@ -6,15 +6,17 @@
  * without one.
  */
 import { libraryException } from './hamster-exceptions.ts';
-import type { RuntimeObject } from './hamster-scopes.ts';
+import type { LibraryObject } from './hamster-java-value.ts';
 
 /** How a collection stores its elements: maps keep `entries`, the others `values`. */
 export type CollectionType = 'list' | 'stack' | 'queue' | 'set' | 'map';
 
 /** A `java.util` collection, or a user subclass of one. */
-export interface JavaCollection extends RuntimeObject {
+export interface JavaCollection {
     __kind: 'collection';
     className: string;
+    /** The user subclass, for an instance of one. */
+    __className?: string;
     collectionType: CollectionType;
     values: unknown[];
     entries: MapEntry[];
@@ -26,14 +28,24 @@ export interface MapEntry {
     value: unknown;
 }
 
-type LibraryObject = Record<string, any>;
+/** What `iterator()` returns: a snapshot of the elements and the position in it. */
+export interface CollectionIterator {
+    __kind: 'collectionIterator';
+    className: 'Iterator';
+    values: unknown[];
+    index: number;
+}
+
+export interface RandomObject extends LibraryObject {
+    nextRandomBits(bitCount: number): number;
+}
 
 export const RANDOM_METHOD_NOT_HANDLED = Symbol('randomMethodNotHandled');
 const JAVA_RANDOM_MULTIPLIER = 0x5DEECE66Dn;
 const JAVA_RANDOM_ADDEND = 0xBn;
 const JAVA_RANDOM_MASK = (1n << 48n) - 1n;
 
-function createJavaRandom(seed: unknown) {
+function createJavaRandom(seed: unknown): RandomObject {
     let numericSeed = Number(seed);
     if (!Number.isFinite(numericSeed) || !Number.isInteger(numericSeed)) {
         throw new Error('Random constructor seed must be an integer');
@@ -50,7 +62,7 @@ function createJavaRandom(seed: unknown) {
     };
 }
 
-export function callJavaRandomMethod(receiver: LibraryObject, methodName: string, args: unknown[]) {
+export function callJavaRandomMethod(receiver: RandomObject, methodName: string, args: unknown[]) {
     if (methodName !== 'nextInt') return RANDOM_METHOD_NOT_HANDLED;
     if (args.length !== 1) throw new Error('Random.nextInt expects exactly one bound');
 
@@ -90,7 +102,7 @@ function requireCollectionArguments(className: string, methodName: string, args:
     }
 }
 
-function collectionError(receiver: LibraryObject, methodName: string) {
+function collectionError(receiver: JavaCollection | CollectionIterator, methodName: string) {
     return new Error(`${receiver.className}.${methodName}: unsupported collection method`);
 }
 
@@ -105,7 +117,7 @@ function indexOutOfBoundsTypeFor(className: string) {
         : 'IndexOutOfBoundsException';
 }
 
-function requireCollectionIndex(receiver: LibraryObject, index: unknown, isEndAllowed: boolean) {
+function requireCollectionIndex(receiver: JavaCollection, index: unknown, isEndAllowed: boolean) {
     const limit = isEndAllowed ? receiver.values.length : receiver.values.length - 1;
     if (Number.isInteger(index) && (index as number) >= 0 && (index as number) <= limit) return;
     throw libraryException(
@@ -134,7 +146,7 @@ function isListValueMethod(methodName: string, args: unknown[]) {
     return methodName === 'remove' && typeof args[0] !== 'number';
 }
 
-function callStackMethod(receiver: LibraryObject, methodName: string, args: unknown[]) {
+function callStackMethod(receiver: JavaCollection, methodName: string, args: unknown[]) {
     const values = receiver.values;
     const hasArgument = methodName === 'push' || methodName === 'search';
     requireCollectionArguments(receiver.className, methodName, args, hasArgument ? 1 : 0);
@@ -155,22 +167,20 @@ function callStackMethod(receiver: LibraryObject, methodName: string, args: unkn
     return methodName === 'pop' ? values.pop() : values[values.length - 1];
 }
 
-export function callCollectionMethod(receiver: LibraryObject, methodName: string, args: unknown[]) {
-    const values: unknown[] = receiver.values;
-    const entries: { key: unknown; value: unknown }[] = receiver.entries;
-    const className = receiver.className;
-
-    if (receiver.__kind === 'collectionIterator') {
-        requireCollectionArguments(className, methodName, args, 0);
-        if (methodName === 'hasNext') return receiver.index < values.length;
-        if (methodName === 'next') {
-            if (receiver.index >= values.length) {
-                throw libraryException('NoSuchElementException', 'Iterator has no more elements');
-            }
-            return values[receiver.index++];
+export function callIteratorMethod(iterator: CollectionIterator, methodName: string, args: unknown[]) {
+    requireCollectionArguments(iterator.className, methodName, args, 0);
+    if (methodName === 'hasNext') return iterator.index < iterator.values.length;
+    if (methodName === 'next') {
+        if (iterator.index >= iterator.values.length) {
+            throw libraryException('NoSuchElementException', 'Iterator has no more elements');
         }
-        throw collectionError(receiver, methodName);
+        return iterator.values[iterator.index++];
     }
+    throw collectionError(iterator, methodName);
+}
+
+export function callCollectionMethod(receiver: JavaCollection, methodName: string, args: unknown[]) {
+    const { values, entries, className } = receiver;
 
     if (receiver.collectionType === 'stack' &&
         ['push', 'pop', 'peek', 'empty', 'search'].includes(methodName)) {
@@ -188,7 +198,8 @@ export function callCollectionMethod(receiver: LibraryObject, methodName: string
             return undefined;
         }
         if (receiver.collectionType === 'map') throw collectionError(receiver, methodName);
-        return { __kind: 'collectionIterator', className: 'Iterator', values: [...values], index: 0 };
+        const iterator: CollectionIterator = { __kind: 'collectionIterator', className: 'Iterator', values: [...values], index: 0 };
+        return iterator;
     }
 
     switch (receiver.collectionType) {
@@ -277,12 +288,16 @@ export function createCollection(className: string): JavaCollection | null {
 }
 
 /** `new Random()` or `new Random(seed)`. */
-export function createRandom(args: unknown[]) {
+export function createRandom(args: unknown[]): RandomObject {
     if (args.length > 1) throw new Error('Random constructor expects zero or one seed argument');
     const seed = args.length === 0
         ? Math.floor(Math.random() * 2 ** 48)
         : args[0];
     return createJavaRandom(seed);
+}
+
+export function isJavaRandom(object: LibraryObject): object is RandomObject {
+    return object.className === 'Random';
 }
 
 export function isRandomClassName(className: string) {
