@@ -29,8 +29,7 @@ function createFakePanel(threads: DebugThreadInfo[], replies: Replies = {}): Ham
         onDidDispose: () => noDisposable,
         reveal() {},
         setProgramUri() {},
-        resetTerrain() {},
-        sendTerrainContent() {},
+        async sendTerrain() {},
         postDebug(message: DebugHostToPanelMessage) {
             if (message.type === 'dbg:threads') {
                 deliverToHost({ type: 'dbg:threads', requestId: message.requestId, threads });

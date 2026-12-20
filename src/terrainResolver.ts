@@ -1,7 +1,24 @@
 import * as vscode from 'vscode';
 
+/** A `.ter` file and the text the simulator loads from it. */
+export interface TerrainFile {
+    uri: vscode.Uri;
+    content: string;
+}
+
 /**
- * Resolves the `.ter` terrain file content associated with a `.ham` program file.
+ * Reads a `.ter` file, preferring an open document's text so unsaved edits,
+ * such as those made in the terrain editor, are what the simulator shows.
+ */
+export async function readTerrainFile(uri: vscode.Uri): Promise<TerrainFile> {
+    const document = vscode.workspace.textDocuments.find(doc => doc.uri.toString() === uri.toString());
+    if (document) return { uri, content: document.getText() };
+    const data = await vscode.workspace.fs.readFile(uri);
+    return { uri, content: new TextDecoder('utf-8').decode(data) };
+}
+
+/**
+ * Resolves the `.ter` terrain file associated with a `.ham` program file.
  *
  * Resolution policy (deterministic, same for normal runs and debug launches):
  * 1. Prefer the `.ter` file that shares the program's exact basename (e.g. `foo.ham` → `foo.ter`).
@@ -10,28 +27,29 @@ import * as vscode from 'vscode';
  * 3. Otherwise, no terrain is associated with the program (returns `undefined`), and callers
  *    should reset the simulator to its default terrain rather than keep a stale one.
  */
-export async function resolveTerrain(hamUri: vscode.Uri): Promise<string | undefined> {
+export async function resolveTerrain(hamUri: vscode.Uri): Promise<TerrainFile | undefined> {
     const dirUri = vscode.Uri.joinPath(hamUri, '..');
     const uriPath = hamUri.path;
     const lastSlash = uriPath.lastIndexOf('/');
     const fileName = uriPath.substring(lastSlash + 1);
     const baseName = fileName.endsWith('.ham') ? fileName.slice(0, -4) : fileName;
-    const exactTerUri = vscode.Uri.joinPath(dirUri, baseName + '.ter');
-    const decoder = new TextDecoder('utf-8');
 
     try {
-        const data = await vscode.workspace.fs.readFile(exactTerUri);
-        return decoder.decode(data);
+        return await readTerrainFile(vscode.Uri.joinPath(dirUri, baseName + '.ter'));
     } catch { /* no exact match, fall through to the unambiguous folder fallback */ }
 
     try {
         const entries = await vscode.workspace.fs.readDirectory(dirUri);
         const terEntries = entries.filter(([name]) => name.endsWith('.ter'));
         if (terEntries.length === 1) {
-            const data = await vscode.workspace.fs.readFile(vscode.Uri.joinPath(dirUri, terEntries[0][0]));
-            return decoder.decode(data);
+            return await readTerrainFile(vscode.Uri.joinPath(dirUri, terEntries[0][0]));
         }
     } catch { /* directory listing failed, e.g. folder doesn't exist */ }
 
     return undefined;
+}
+
+/** The file name of a terrain, as the simulator shows it. */
+export function terrainFileName(uri: vscode.Uri): string {
+    return uri.path.substring(uri.path.lastIndexOf('/') + 1);
 }

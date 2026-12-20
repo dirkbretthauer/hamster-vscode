@@ -16,7 +16,9 @@ A VS Code extension for writing and running [Hamster Simulator](https://www.java
 2. Click the ▶ icon in the editor title bar (or run **Hamster: Open Simulator** from the command palette)
 3. Click **Run** to execute the program or **Step** to step through it
 
-Terrain files (`.ter`) placed alongside `.ham` files are loaded automatically. Open a `.ter` file directly to edit the terrain visually.
+By default the simulator loads the program's terrain: the `.ter` file with the same name as the `.ham` file, or the only `.ter` file in its folder. Open a `.ter` file directly to edit the terrain visually.
+
+To use another terrain, run **Hamster: Load Terrain in Simulator**, from the command palette, the terrain editor's title bar, or the Explorer context menu of a `.ter` file. The simulator then keeps that terrain (📌) while you switch programs, until you run **Hamster: Use the Program's Terrain in Simulator**.
 
 ## Commands
 
@@ -28,6 +30,8 @@ Terrain files (`.ter`) placed alongside `.ham` files are loaded automatically. O
 | `Hamster: Step` | Execute one step |
 | `Hamster: Stop` | Stop execution |
 | `Hamster: Reset` | Restore the territory from the start of the last run |
+| `Hamster: Load Terrain in Simulator` | Load a `.ter` file into the simulator and keep it while programs change |
+| `Hamster: Use the Program's Terrain in Simulator` | Go back to loading the program's own terrain |
 
 ## Development
 

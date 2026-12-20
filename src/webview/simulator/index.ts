@@ -15,7 +15,7 @@ import type { HamsterLanguageError } from '../../../lang/hamster-lexer.ts';
 import { eventToCell, updateHoverText, readCornAmount, type Cell } from '../shared/terrainHitTest.ts';
 import { formatUncaughtError, RunnerPause } from '../../../lang/hamster-runner.ts';
 import { STEPS_PER_MILLISECOND, type StepResult } from '../../../lang/hamster-scheduler.ts';
-import { isHostToPanelMessage, type PanelToHostMessage } from '../../webviewProtocol.ts';
+import { isHostToPanelMessage, type PanelToHostMessage, type TerrainSource } from '../../webviewProtocol.ts';
 
 /** Like the reference's log, drop the oldest lines once the text exceeds this many characters. */
 const LOG_CHARACTER_LIMIT = 20000;
@@ -26,6 +26,9 @@ const MAX_COMMAND_DELAY_MS = 1000;
 /** Size of the territory the reference simulator starts with (`SimulationModel`). */
 const STARTUP_TERRAIN_WIDTH = 14;
 const STARTUP_TERRAIN_HEIGHT = 10;
+
+const PINNED_TERRAIN_TOOLTIP = 'Pinned: stays loaded when you switch programs. ' +
+    'Run "Hamster: Use the Program\'s Terrain in Simulator" to load the program\'s terrain again.';
 
 export function bootstrap() {
     const vscodeApi = acquireVsCodeApi<PanelToHostMessage>();
@@ -43,10 +46,17 @@ export function bootstrap() {
     const zoomValue = document.getElementById('zoom-value')!;
     const resetButton = document.getElementById('btn-reset') as HTMLButtonElement;
     const mouthInput = document.getElementById('mouth-amount') as HTMLInputElement;
+    const terrainNameEl = document.getElementById('terrain-name')!;
 
     const initialDataEl = document.getElementById('initial-data');
     const assetsUri = initialDataEl ? initialDataEl.getAttribute('data-assets-uri') : '';
     const initialTerrain = initialDataEl ? initialDataEl.getAttribute('data-terrain') : null;
+    let initialTerrainSource: TerrainSource | null = null;
+    try {
+        initialTerrainSource = JSON.parse(initialDataEl?.getAttribute('data-terrain-source') || 'null') as TerrainSource | null;
+    } catch {
+        // Malformed data only loses the terrain's name.
+    }
     const initialProgram = initialDataEl ? initialDataEl.getAttribute('data-program') : null;
     let initialClassSources: string[] = [];
     try {
@@ -411,6 +421,7 @@ export function bootstrap() {
         doStop();
         initEngine(w, h);
         clearLog();
+        showTerrainName('New territory', 'Not saved to a file');
         statusEl.textContent = 'New terrain ' + w + '\u00d7' + h;
         updateResetButton();
     });
@@ -481,12 +492,16 @@ export function bootstrap() {
             }
             case 'loadTerrain':
                 doStop();
-                if (loadTerrainOrReport(msg.terrain)) statusEl.textContent = 'Terrain loaded';
+                if (loadTerrainOrReport(msg.terrain)) {
+                    showTerrainSource(msg.source);
+                    statusEl.textContent = 'Terrain loaded';
+                }
                 updateResetButton();
                 break;
             case 'resetTerrain':
                 doStop();
                 initEngine(STARTUP_TERRAIN_WIDTH, STARTUP_TERRAIN_HEIGHT);
+                showDefaultTerrainName();
                 statusEl.textContent = 'Terrain reset to default';
                 updateResetButton();
                 break;
@@ -525,8 +540,30 @@ export function bootstrap() {
         }
     }
 
+    /** Names the territory, so the user can tell whether it follows the program or stays pinned. */
+    function showTerrainName(text: string, tooltip: string) {
+        terrainNameEl.textContent = text;
+        terrainNameEl.title = tooltip;
+    }
+
+    function showTerrainSource(source: TerrainSource) {
+        if (source.pinned) {
+            showTerrainName('\u{1F4CC} ' + source.name, PINNED_TERRAIN_TOOLTIP);
+        } else {
+            showTerrainName(source.name + ' (from program)', 'The .ter file that belongs to the program');
+        }
+    }
+
+    function showDefaultTerrainName() {
+        showTerrainName('Default territory', 'The program has no .ter file');
+    }
+
     initEngine(STARTUP_TERRAIN_WIDTH, STARTUP_TERRAIN_HEIGHT);
-    if (initialTerrain) loadTerrainOrReport(initialTerrain);
+    if (initialTerrain && loadTerrainOrReport(initialTerrain) && initialTerrainSource) {
+        showTerrainSource(initialTerrainSource);
+    } else {
+        showDefaultTerrainName();
+    }
 }
 
 bootstrap();

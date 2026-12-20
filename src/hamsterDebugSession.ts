@@ -6,7 +6,6 @@ import {
     parseProgram,
 } from '../lang/hamster-parser.ts';
 import type { HamsterPanel } from './hamsterPanel';
-import { resolveTerrain } from './terrainResolver';
 import { resolveHamsterClassSources } from './hamsterClassResolver';
 import type { DebugHostToPanelMessage, DebugPanelToHostMessage } from './webviewProtocol';
 
@@ -339,9 +338,6 @@ export class HamsterDebugSession implements vscode.DebugAdapter {
         this._programSource = source;
         const classSources = await resolveHamsterClassSources(fileUri);
 
-        // Resolve the matching terrain file (.ter) next to the .ham file, if any.
-        const terrain = await resolveTerrain(fileUri);
-
         // Ensure the simulator panel exists and wire up the message bridge.
         try {
             this._panel = await this.deps.ensurePanel();
@@ -357,11 +353,8 @@ export class HamsterDebugSession implements vscode.DebugAdapter {
         this._panel.reveal();
         this._panel.setProgramUri(fileUri);
 
-        if (terrain) {
-            this._panel.sendTerrainContent(terrain);
-        } else {
-            this._panel.resetTerrain();
-        }
+        // A launch starts from the program's terrain file, unless the user pinned a terrain.
+        await this._panel.sendTerrain(fileUri, { force: true });
 
         // Collect breakpoints already registered for this source (if any).
         const bps = this._breakpointsBySource.get(this.normalizePath(programPath)) || [];

@@ -114,7 +114,9 @@ test('isPanelToHostMessage checks each stack frame, scope and variable a debugge
 
 test('isHostToPanelMessage accepts what the extension host posts to the simulator webview', () => {
     assert.equal(isHostToPanelMessage({ type: 'loadProgram', source: 'void main() {}', classSources: [] }), true);
-    assert.equal(isHostToPanelMessage({ type: 'loadTerrain', terrain: '10\n8\n' }), true);
+    assert.equal(isHostToPanelMessage({
+        type: 'loadTerrain', terrain: '10\n8\n', source: { name: 'maze.ter', pinned: true },
+    }), true);
     assert.equal(isHostToPanelMessage({ type: 'resetTerrain' }), true);
     assert.equal(isHostToPanelMessage({ type: 'command', command: 'stop' }), true);
     assert.equal(isHostToPanelMessage({
@@ -133,6 +135,10 @@ test('isHostToPanelMessage rejects malformed or unknown host messages', () => {
     assert.equal(isHostToPanelMessage({ type: 'loadProgram', source: 'x' }), false, 'classSources required');
     assert.equal(isHostToPanelMessage({ type: 'loadProgram', source: 'x', classSources: [1] }), false);
     assert.equal(isHostToPanelMessage({ type: 'command', command: 'launch' }), false);
+    assert.equal(isHostToPanelMessage({ type: 'loadTerrain', terrain: 'x' }), false, 'source required');
+    assert.equal(isHostToPanelMessage({
+        type: 'loadTerrain', terrain: 'x', source: { name: 'maze.ter', pinned: 'yes' },
+    }), false);
     assert.equal(isHostToPanelMessage({
         type: 'dbg:launch', source: 'x', classSources: [], stopOnEntry: 'yes', breakpoints: [],
     }), false);

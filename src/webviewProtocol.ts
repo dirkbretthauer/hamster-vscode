@@ -44,9 +44,17 @@ export interface DebugThreadInfo {
     detail?: string;
 }
 
+/** Where the simulator's terrain came from, shown next to the terrain tools. */
+export interface TerrainSource {
+    /** The `.ter` file name. */
+    name: string;
+    /** Pinned terrains stay when the program changes; others follow the program's `.ter` file. */
+    pinned: boolean;
+}
+
 export type HostToPanelMessage =
     | { type: 'loadProgram'; source: string; classSources: string[] }
-    | { type: 'loadTerrain'; terrain: string }
+    | { type: 'loadTerrain'; terrain: string; source: TerrainSource }
     | { type: 'resetTerrain' }
     | { type: 'command'; command: SimulatorCommand }
     | DebugHostToPanelMessage;
@@ -141,6 +149,10 @@ function isDebugVariable(value: unknown): value is DebugVariable {
     return isRecord(value) && isString(value.name) && isString(value.value) && isNumber(value.variablesReference);
 }
 
+function isTerrainSource(value: unknown): value is TerrainSource {
+    return isRecord(value) && isString(value.name) && typeof value.pinned === 'boolean';
+}
+
 const hasThreadId = (message: MessageFields) => isNumber(message.threadId);
 const hasRequestId = (message: MessageFields) => isNumber(message.requestId);
 
@@ -170,7 +182,7 @@ export const isPanelToHostMessage = createMessageGuard<PanelToHostMessage>({
 /** Validates a message the extension host posts to the simulator webview. */
 export const isHostToPanelMessage = createMessageGuard<HostToPanelMessage>({
     'loadProgram': message => isString(message.source) && isArrayOf(message.classSources, isString),
-    'loadTerrain': message => isString(message.terrain),
+    'loadTerrain': message => isString(message.terrain) && isTerrainSource(message.source),
     'resetTerrain': always,
     'command': message => isSimulatorCommand(message.command),
     'dbg:launch': message => isString(message.source) && isArrayOf(message.classSources, isString) &&

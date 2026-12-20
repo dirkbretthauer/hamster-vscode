@@ -2,7 +2,8 @@
  * Minimal, filesystem-backed stand-in for the `vscode` module, covering only
  * the surface the tested host modules use (`Uri`, `workspace.fs`,
  * `workspace.saveAll`, `EventEmitter`, and the edit types). Tests replace
- * `workspace.applyEdit`/`onDidChangeTextDocument` with fakes. Lets the host
+ * `workspace.applyEdit`/`onDidChangeTextDocument` and `window.createWebviewPanel`
+ * with fakes. Lets the host
  * modules be unit tested against a real temp directory without a full
  * Extension Host.
  */
@@ -63,8 +64,17 @@ class WorkspaceEdit {
     }
 }
 
+class ThemeColor {
+    id: string;
+    constructor(id: string) {
+        this.id = id;
+    }
+}
+
 const vscode = {
     EventEmitter,
+    ThemeColor,
+    ViewColumn: { Beside: -2 },
     Position,
     Range,
     WorkspaceEdit,
@@ -73,6 +83,11 @@ const vscode = {
         errors: [] as string[],
         showErrorMessage(message: string) {
             this.errors.push(message);
+        },
+        createTextEditorDecorationType: () => ({ dispose() {} }),
+        /** Replaced by tests that open a webview panel. */
+        createWebviewPanel: (): vscodeTypes.WebviewPanel => {
+            throw new Error('createWebviewPanel is not mocked');
         },
     },
     FileType,
