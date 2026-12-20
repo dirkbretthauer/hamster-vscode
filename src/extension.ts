@@ -81,11 +81,15 @@ export function activate(context: vscode.ExtensionContext) {
                 return;
             }
             try {
+                if (!await currentPanel.confirmDiscardTerrainEdits()) return;
                 await currentPanel.useAutomaticTerrain();
             } catch (err) {
                 vscode.window.showErrorMessage(`Hamster: Could not load the program's terrain: ${err}`);
             }
         }),
+
+        vscode.commands.registerCommand('hamster.saveTerrain', () => requestTerrainSave(false)),
+        vscode.commands.registerCommand('hamster.saveTerrainAs', () => requestTerrainSave(true)),
 
         vscode.commands.registerCommand('hamster.stop', () => {
             currentPanel?.postCommand('stop');
@@ -160,8 +164,18 @@ async function loadTerrainInSimulator(context: vscode.ExtensionContext, terrainU
         return;
     }
     const panel = await ensurePanel(context);
+    if (!await panel.confirmDiscardTerrainEdits()) return;
     panel.pinTerrain(terrain);
     panel.reveal();
+}
+
+/** Saves the simulator's territory; the simulator decides whether it may, as for its Save buttons. */
+function requestTerrainSave(saveAs: boolean) {
+    if (!currentPanel) {
+        vscode.window.showInformationMessage('Hamster: Open the simulator to save its terrain.');
+        return;
+    }
+    currentPanel.requestTerrainSave(saveAs);
 }
 
 /** Asks for one of the workspace's `.ter` files, those next to the active program first. */

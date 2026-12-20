@@ -66,6 +66,10 @@ export type HostToPanelMessage =
     | { type: 'loadTerrain'; terrain: string; source: TerrainSource }
     /** `selectedId` is the pinned terrain's id, or null while the program's terrain applies. */
     | { type: 'terrainList'; items: TerrainListItem[]; selectedId: string | null }
+    /** Asks the webview to save its territory, as its Save buttons do; it may refuse while a program has run. */
+    | { type: 'requestTerrainSave'; saveAs: boolean }
+    /** The territory was written to `source`'s file, so it has no unsaved edits. */
+    | { type: 'terrainSaved'; source: TerrainSource }
     | { type: 'resetTerrain' }
     | { type: 'command'; command: SimulatorCommand }
     | DebugHostToPanelMessage;
@@ -99,6 +103,10 @@ export type PanelToHostMessage =
     | { type: 'requestTerrainList' }
     /** Pins the terrain with this id from the last `terrainList`, or with null goes back to the program's terrain. */
     | { type: 'selectTerrain'; id: string | null }
+    /** The territory as `.ter` text; without `saveAs`, for the file it came from. */
+    | { type: 'saveTerrain'; content: string; saveAs: boolean }
+    /** Whether the territory has edits made in the simulator that no file has. */
+    | { type: 'terrainEdited'; isEdited: boolean }
     | DebugPanelToHostMessage;
 
 const DEBUG_MESSAGE_PREFIX = 'dbg:';
@@ -183,6 +191,8 @@ export const isPanelToHostMessage = createMessageGuard<PanelToHostMessage>({
     'clearHighlight': always,
     'requestTerrainList': always,
     'selectTerrain': message => message.id === null || isString(message.id),
+    'saveTerrain': message => isString(message.content) && typeof message.saveAs === 'boolean',
+    'terrainEdited': message => typeof message.isEdited === 'boolean',
     'dbg:stopped': message => isString(message.reason) && hasThreadId(message) &&
         isOptional(message.line, isNumber) && isOptional(message.column, isNumber) && isOptional(message.text, isString),
     'dbg:terminated': always,
@@ -206,6 +216,8 @@ export const isHostToPanelMessage = createMessageGuard<HostToPanelMessage>({
     'resetTerrain': always,
     'terrainList': message => isArrayOf(message.items, isTerrainListItem) &&
         (message.selectedId === null || isString(message.selectedId)),
+    'requestTerrainSave': message => typeof message.saveAs === 'boolean',
+    'terrainSaved': message => isTerrainSource(message.source),
     'command': message => isSimulatorCommand(message.command),
     'dbg:launch': message => isString(message.source) && isArrayOf(message.classSources, isString) &&
         typeof message.stopOnEntry === 'boolean' && isArrayOf(message.breakpoints, isNumber),

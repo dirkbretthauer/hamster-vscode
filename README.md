@@ -20,6 +20,8 @@ By default the simulator loads the program's terrain: the `.ter` file with the s
 
 To use another terrain, pick it in the terrain dropdown at the start of the simulator's terrain toolbar, which lists the workspace's `.ter` files, or run **Hamster: Load Terrain in Simulator** from the command palette, the terrain editor's title bar, or the Explorer context menu of a `.ter` file. The simulator then keeps that terrain (📌) while you switch programs, until you choose **From program** in the dropdown or run **Hamster: Use the Program's Terrain in Simulator**.
 
+Edits made in the simulator (walls, corn, the hamster, or a New territory) are marked ● in the dropdown. **Save** writes them to the terrain's `.ter` file and **Save As...** to another file, which the simulator then keeps. A run changes the territory, so saving waits until the program has stopped and **Reset** has restored the territory from before the run.
+
 ## Commands
 
 | Command | Description |
@@ -32,6 +34,8 @@ To use another terrain, pick it in the terrain dropdown at the start of the simu
 | `Hamster: Reset` | Restore the territory from the start of the last run |
 | `Hamster: Load Terrain in Simulator` | Load a `.ter` file into the simulator and keep it while programs change |
 | `Hamster: Use the Program's Terrain in Simulator` | Go back to loading the program's own terrain |
+| `Hamster: Save Simulator Terrain` | Save the simulator's territory to its `.ter` file |
+| `Hamster: Save Simulator Terrain As...` | Save the simulator's territory to another `.ter` file and keep that one |
 
 ## Development
 

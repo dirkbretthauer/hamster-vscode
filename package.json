@@ -79,6 +79,14 @@
       {
         "command": "hamster.useAutomaticTerrain",
         "title": "Hamster: Use the Program's Terrain in Simulator"
+      },
+      {
+        "command": "hamster.saveTerrain",
+        "title": "Hamster: Save Simulator Terrain"
+      },
+      {
+        "command": "hamster.saveTerrainAs",
+        "title": "Hamster: Save Simulator Terrain As..."
       }
     ],
     "customEditors": [

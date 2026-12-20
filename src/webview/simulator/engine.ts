@@ -5,7 +5,7 @@
  * additionally tracks run/debug `state`, the instruction log, and terminal
  * input needed to actually execute `.ham` programs.
  */
-import { parseTerrainFile } from '../../../lang/hamster-terrain.ts';
+import { parseTerrainFile, serializeTerrainFile } from '../../../lang/hamster-terrain.ts';
 import {
     DX, DY, makeTerrain, cloneState, insideTerrain, isWallAt, findHamster, type Terrain,
 } from '../shared/terrainEngineState.ts';
@@ -66,6 +66,8 @@ export function createSimulatorEngine(renderCallback?: () => void, onLogEntry?: 
     // Null until `initEngine`; every operation below runs after it.
     let engineState: SimulatorState | null = null;
     let snapshot: SimulatorState | null = null;
+    /** The loaded file's line ending, so saving it back keeps it. */
+    let lineEnding: '\r\n' | '\n' = '\n';
     let nextId = 0;
     /** Hamster id → value typed for it. Per hamster, so only the asking one blocks. */
     const pendingInput = new Map<number, string>();
@@ -118,6 +120,7 @@ export function createSimulatorEngine(renderCallback?: () => void, onLogEntry?: 
             terminal: { needsInput: false, prompt: '', output: [] },
         };
         snapshot = null;
+        lineEnding = '\n';
         nextId = 0;
         pendingInput.clear();
         askingHamsterId = null;
@@ -152,6 +155,7 @@ export function createSimulatorEngine(renderCallback?: () => void, onLogEntry?: 
             // Throws TerrainFormatError before touching the current terrain.
             const parsed = parseTerrainFile(terString);
             initEngine(parsed.width, parsed.height);
+            lineEnding = parsed.lineEnding;
             for (let row = 0; row < parsed.height; row++) {
                 for (let col = 0; col < parsed.width; col++) {
                     engineState!.terrain.walls[row][col] = parsed.walls[row][col];
@@ -321,5 +325,7 @@ export function createSimulatorEngine(renderCallback?: () => void, onLogEntry?: 
         getHamster,
         /** Live (non-cloned) state reference, read directly by the renderer/runtime/debugger. */
         getEngineState: () => engineState,
+        /** The territory as `.ter` text. */
+        terrainToTer: () => (engineState ? serializeTerrainFile(engineState.terrain, lineEnding) : ''),
     };
 }

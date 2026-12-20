@@ -156,8 +156,12 @@ export function buildSimulatorHtml(params: SimulatorHtmlParams): string {
             border-radius: 2px;
             font-size: 12px;
         }
-        .edit-toolbar button:hover {
+        .edit-toolbar button:not(:disabled):hover {
             background: var(--vscode-button-secondaryHoverBackground, #454a50);
+        }
+        .edit-toolbar button:disabled {
+            cursor: default;
+            opacity: 0.5;
         }
         .edit-toolbar button.active {
             background: var(--vscode-button-background);
@@ -217,6 +221,8 @@ export function buildSimulatorHtml(params: SimulatorHtmlParams): string {
     </div>
     <div class="edit-toolbar">
         <select id="terrain-select" aria-label="Terrain"></select>
+        <button id="btn-save-terrain">Save</button>
+        <button id="btn-save-terrain-as">Save As...</button>
         <span style="opacity:0.4;margin:0 2px">|</span>
         <label>W <input type="number" id="ter-w" value="10" min="1" max="30"></label>
         <label>H <input type="number" id="ter-h" value="10" min="1" max="20"></label>

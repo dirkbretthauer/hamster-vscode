@@ -3,7 +3,7 @@
  * the surface the tested host modules use (`Uri`, `workspace.fs`,
  * `workspace.saveAll`, `EventEmitter`, and the edit types). Tests replace
  * `workspace.applyEdit`/`onDidChangeTextDocument`/`findFiles` and
- * `window.createWebviewPanel` with fakes. Lets the host
+ * `window.createWebviewPanel`/`showSaveDialog`/`showWarningMessage` with fakes. Lets the host
  * modules be unit tested against a real temp directory without a full
  * Extension Host.
  */
@@ -84,6 +84,14 @@ const vscode = {
         showErrorMessage(message: string) {
             this.errors.push(message);
         },
+        infos: [] as string[],
+        showInformationMessage(message: string) {
+            this.infos.push(message);
+        },
+        /** Replaced by tests that save files; the default cancels. */
+        showSaveDialog: async (_options?: vscodeTypes.SaveDialogOptions): Promise<vscodeTypes.Uri | undefined> => undefined,
+        /** Replaced by tests that answer questions; the default dismisses them. */
+        showWarningMessage: async (_message: string, ..._rest: unknown[]): Promise<string | undefined> => undefined,
         createTextEditorDecorationType: () => ({ dispose() {} }),
         /** Replaced by tests that open a webview panel. */
         createWebviewPanel: (): vscodeTypes.WebviewPanel => {
@@ -116,6 +124,9 @@ const vscode = {
         fs: {
             async readFile(uri: vscodeTypes.Uri) {
                 return new Uint8Array(fs.readFileSync(uri.fsPath));
+            },
+            async writeFile(uri: vscodeTypes.Uri, content: Uint8Array) {
+                fs.writeFileSync(uri.fsPath, content);
             },
             async readDirectory(uri: vscodeTypes.Uri): Promise<[string, number][]> {
                 const entries = fs.readdirSync(uri.fsPath, { withFileTypes: true });
