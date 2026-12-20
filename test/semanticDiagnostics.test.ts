@@ -3,16 +3,17 @@ import test from 'node:test';
 import { readFileSync } from 'node:fs';
 import { stripTypeScriptTypes } from 'node:module';
 import { collectDiagnostics } from '../lang/hamster-semantics.ts';
+import type { PanelToHostMessage } from '../src/webviewProtocol.ts';
 
-const messagesFor = source =>
+const messagesFor = (source: string) =>
     collectDiagnostics(source, { requireMain: false }).map(error => error.message.replace(/ \(line.*$/, ''));
 
 test('reports unknown functions and variables with a location', () => {
     const errors = collectDiagnostics('void main() {\n  vro();\n  x = 1;\n}', { requireMain: false });
     assert.equal(errors.length, 2);
     assert.match(errors[0].message, /Unknown function 'vro'/);
-    assert.equal(errors[0].token.line, 2);
-    assert.equal(errors[0].token.length, 3);
+    assert.equal(errors[0].token?.line, 2);
+    assert.equal(errors[0].token?.length, 3);
     assert.match(errors[1].message, /Unknown variable 'x'/);
 });
 
@@ -98,11 +99,11 @@ test('varargs arity message and mismatch underline length', () => {
         ["Function 'v' expects at least 1 argument(s) but got 0"]
     );
     const [error] = collectDiagnostics('void main() { int a = "hello"; }', { requireMain: false });
-    assert.equal(error.token.length, '"hello"'.length);
+    assert.equal(error.token?.length, '"hello"'.length);
 });
 
 test('reports a non-void method that can end without return', () => {
-    const missing = body => messagesFor(`int f(int n) { ${body} }`);
+    const missing = (body: string) => messagesFor(`int f(int n) { ${body} }`);
     const error = ["Missing return statement in 'f'"];
     assert.deepEqual(missing('if (n > 0) { return 1; }'), error);
     assert.deepEqual(missing('while (true) { if (vornFrei()) break; }'), error);
@@ -112,7 +113,7 @@ test('reports a non-void method that can end without return', () => {
     assert.deepEqual(missing('try { return 1; } catch (Exception e) { vor(); }'), error);
     assert.deepEqual(missing('boolean weiter = true; while (weiter) { weiter = vornFrei(); }'), error);
     const located = collectDiagnostics('class A {\n  int get() { vor(); }\n}', { requireMain: false });
-    assert.deepEqual([located[0].token.line, located[0].token.column, located[0].token.length], [2, 7, 3]);
+    assert.deepEqual([located[0].token?.line, located[0].token?.column, located[0].token?.length], [2, 7, 3]);
 });
 
 test('accepts every way a method body can avoid completing normally', () => {
@@ -134,7 +135,7 @@ test('accepts every way a method body can avoid completing normally', () => {
 });
 
 test('reports locals read before they are definitely assigned, once each', () => {
-    const uninitialised = body => messagesFor(`void main() { int x; ${body} }`);
+    const uninitialised = (body: string) => messagesFor(`void main() { int x; ${body} }`);
     const error = ["Variable 'x' might not have been initialized"];
     assert.deepEqual(uninitialised('if (vornFrei()) { x = 1; } schreib("" + x); schreib("" + x);'), error);
     assert.deepEqual(uninitialised('x += 1;'), error);
@@ -188,13 +189,20 @@ test('a local read in its own initializer is reported, not looped on', { timeout
     assert.deepEqual(messagesFor(`void main() { ${chain} while (x30 > 0) { vor(); } }`), []);
 });
 
-function moduleUrl(source) {
+function moduleUrl(source: string) {
     return 'data:text/javascript;base64,' + Buffer.from(source).toString('base64');
 }
 
-function fakeElement() {
+/** The parts of a DOM element the simulator's bootstrap touches. */
+interface FakeElement {
+    children: FakeElement[];
+    textContent: string;
+    [member: string]: unknown;
+}
+
+function fakeElement(): FakeElement {
     return {
-        children: [],
+        children: [] as FakeElement[],
         textContent: '',
         value: '',
         classList: { add() {}, remove() {}, toggle() {} },
@@ -203,31 +211,33 @@ function fakeElement() {
         getAttribute() { return null; },
         getContext() { return {}; },
         focus() {},
-        appendChild(child) { this.children.push(child); },
-        removeChild(child) { this.children.splice(this.children.indexOf(child), 1); },
+        appendChild(child: FakeElement) { this.children.push(child); },
+        removeChild(child: FakeElement) { this.children.splice(this.children.indexOf(child), 1); },
         get firstChild() { return this.children[0] ?? null; },
-        set innerHTML(value) { this.children.length = 0; },
+        set innerHTML(_value: string) { this.children.length = 0; },
     };
 }
 
 test('the simulator compile command reports diagnostics without rejecting valid class modules', async () => {
     const savedGlobals = ['window', 'document', 'acquireVsCodeApi']
-        .map(name => [name, Object.getOwnPropertyDescriptor(globalThis, name)]);
-    const elements = new Map();
-    const listeners = new Map();
-    const messages = [];
-    globalThis.document = {
-        getElementById(id) {
-            if (!elements.has(id)) elements.set(id, fakeElement());
-            return elements.get(id);
+        .map(name => [name, Object.getOwnPropertyDescriptor(globalThis, name)] as const);
+    const elements = new Map<string, FakeElement>();
+    const listeners = new Map<string, (event: { data: unknown }) => void>();
+    const messages: PanelToHostMessage[] = [];
+    Object.assign(globalThis, {
+        document: {
+            getElementById(id: string) {
+                if (!elements.has(id)) elements.set(id, fakeElement());
+                return elements.get(id);
+            },
+            createElement: fakeElement,
+            querySelectorAll: () => [],
         },
-        createElement: fakeElement,
-        querySelectorAll: () => [],
-    };
-    globalThis.window = {
-        addEventListener(type, listener) { listeners.set(type, listener); },
-    };
-    globalThis.acquireVsCodeApi = () => ({ postMessage: message => messages.push(message) });
+        window: {
+            addEventListener(type: string, listener: (event: { data: unknown }) => void) { listeners.set(type, listener); },
+        },
+        acquireVsCodeApi: () => ({ postMessage: (message: PanelToHostMessage) => messages.push(message) }),
+    });
 
     try {
         // Counts runner setups by standing in for the runner module the simulator imports.
@@ -261,11 +271,11 @@ test('the simulator compile command reports diagnostics without rejecting valid 
             export function readCornAmount() {}
         `);
         // A data: module resolves only absolute URLs, so the real language modules get theirs.
-        const withLanguageUrls = source => source.replace(/'(?:\.\.\/)+(lang\/[\w-]+\.ts)'/g, (_, file) =>
+        const withLanguageUrls = (source: string) => source.replace(/'(?:\.\.\/)+(lang\/[\w-]+\.ts)'/g, (_, file: string) =>
             file === 'lang/hamster-runner.ts'
                 ? JSON.stringify(countingRunnerUrl)
                 : JSON.stringify(new URL('../' + file, import.meta.url).href));
-        const readSimulatorModule = file => withLanguageUrls(stripTypeScriptTypes(readFileSync(
+        const readSimulatorModule = (file: string) => withLanguageUrls(stripTypeScriptTypes(readFileSync(
             new URL('../src/webview/simulator/' + file, import.meta.url), 'utf8')));
         const sessionUrl = moduleUrl(readSimulatorModule('session.ts'));
         let simulator = readSimulatorModule('index.ts').replace("'./session.ts'", JSON.stringify(sessionUrl));
@@ -278,15 +288,15 @@ test('the simulator compile command reports diagnostics without rejecting valid 
         simulator = simulator.replace("'../../webviewProtocol.ts'",
             JSON.stringify(new URL('../src/webviewProtocol.ts', import.meta.url).href));
         await import(moduleUrl(simulator));
-        const send = message => listeners.get('message')({ data: message });
-        const compile = (source, classSources = []) => {
+        const send = (message: unknown) => listeners.get('message')!({ data: message });
+        const compile = (source: string, classSources: string[] = []) => {
             send({ type: 'loadProgram', source, classSources });
             messages.length = 0;
             setups.count = 0;
             send({ type: 'command', command: 'compile' });
             return {
-                status: elements.get('status').textContent,
-                log: elements.get('log').children.map(child => child.textContent),
+                status: elements.get('status')!.textContent,
+                log: elements.get('log')!.children.map(child => child.textContent),
                 messages: [...messages],
                 runnerSetups: setups.count,
             };
@@ -337,7 +347,7 @@ test('the simulator compile command reports diagnostics without rejecting valid 
     } finally {
         for (const [name, descriptor] of savedGlobals) {
             if (descriptor) Object.defineProperty(globalThis, name, descriptor);
-            else delete globalThis[name];
+            else delete (globalThis as Record<string, unknown>)[name];
         }
     }
 });

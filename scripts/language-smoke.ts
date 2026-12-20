@@ -1,19 +1,61 @@
-const assert = require('node:assert/strict');
+import assert from 'node:assert/strict';
+import * as parser from '../lang/hamster-parser.ts';
+import type { HamsterLanguageError, TokenLocation } from '../lang/hamster-lexer.ts';
+import type { AstNode, ParseOptions } from '../lang/hamster-parser.ts';
+import * as runner from '../lang/hamster-runner.ts';
+import type { RuntimeAdapter } from '../lang/hamster-state.ts';
 
-async function loadLanguageModules() {
-    return {
-        parser: await import('../lang/hamster-parser.ts'),
-        runner: await import('../lang/hamster-runner.ts'),
-    };
+type NodeOfType<K extends AstNode['type']> = Extract<AstNode, { type: K }>;
+
+/** Checks that `node` is a `type` node, and narrows it for the checks that follow. */
+function asNode<K extends AstNode['type']>(node: AstNode | null | undefined, type: K): NodeOfType<K> {
+    assert.equal(node?.type, type);
+    return node as NodeOfType<K>;
 }
 
-function createRuntime(failures = new Set()) {
+/** Walks an AST and returns the first `type` node satisfying `predicate`, for asserting on nested shapes. */
+function findNode<K extends AstNode['type']>(
+    root: unknown, type: K, predicate: (node: NodeOfType<K>) => boolean = () => true,
+): NodeOfType<K> {
+    const found = searchNode(root, node => node.type === type && predicate(node as NodeOfType<K>));
+    assert.ok(found, `expected a ${type} node`);
+    return found as NodeOfType<K>;
+}
+
+function searchNode(node: unknown, predicate: (node: AstNode) => boolean): AstNode | null {
+    if (!node || typeof node !== 'object') return null;
+    if ('type' in node && predicate(node as AstNode)) return node as AstNode;
+    for (const value of Object.values(node)) {
+        const children: unknown[] = Array.isArray(value) ? value : [value];
+        for (const child of children) {
+            const found = searchNode(child, predicate);
+            if (found) return found;
+        }
+    }
+    return null;
+}
+
+/** The token an error points at; the parser stores the whole token, with its text. */
+function tokenOf(error: HamsterLanguageError): TokenLocation & { value?: unknown } {
+    assert.ok(error.token, 'expected the error to point at a token');
+    return error.token;
+}
+
+/** The fake hamsters, classes and objects `createRuntime` hands the runner. */
+interface FakeValue {
+    __kind: 'class' | 'hamster' | 'object';
+    name?: string;
+    id?: number | null;
+    className?: string;
+}
+
+function createRuntime(failures = new Set<string>()): RuntimeAdapter {
     const failureTypes = new Map([
         ['vor', 'WallInFrontException'],
         ['nimm', 'TileEmptyException'],
         ['gib', 'MouthEmptyException'],
     ]);
-    function throwFailure(name) {
+    function throwFailure(name: string) {
         const error = new Error('runtime failure from ' + name);
         error.hamsterExceptionType = failureTypes.get(name);
         throw error;
@@ -29,7 +71,8 @@ function createRuntime(failures = new Set()) {
             }
             return undefined;
         },
-        callMethod(receiver, name) {
+        callMethod(value, name) {
+            const receiver = value as FakeValue | null;
             if (failures.has(name)) {
                 throwFailure(name);
             }
@@ -58,7 +101,7 @@ function createRuntime(failures = new Set()) {
     };
 }
 
-function runProgram(parser, runner, source, runtime = createRuntime()) {
+function runProgram(source: string, runtime: RuntimeAdapter = createRuntime()) {
     const ast = parser.parseProgram(source, { compatibility: true, strict: true });
     const state = runner.createRunnerState(ast, runtime);
     let steps = 0;
@@ -69,36 +112,20 @@ function runProgram(parser, runner, source, runtime = createRuntime()) {
 }
 
 (async () => {
-    const { parser, runner } = await loadLanguageModules();
-
-    function parses(source, options = {}) {
+    function parses(source: string, options: ParseOptions = {}) {
         return parser.parseProgram(source, { strict: true, ...options });
     }
 
-    function parseFails(source, pattern) {
-        let caught = null;
+    function parseFails(source: string, pattern: RegExp) {
+        let caught: HamsterLanguageError | null = null;
         try {
             parser.parseProgram(source, { strict: true });
         } catch (error) {
-            caught = error;
+            caught = error as HamsterLanguageError;
         }
         assert.ok(caught, 'expected a parse error for: ' + source);
         assert.match(caught.message, pattern);
         return caught;
-    }
-
-    /** Walks an AST and returns the first node satisfying `predicate`, for asserting on nested shapes. */
-    function findNode(node, predicate) {
-        if (!node || typeof node !== 'object') return null;
-        if (predicate(node)) return node;
-        for (const value of Object.values(node)) {
-            const children = Array.isArray(value) ? value : [value];
-            for (const child of children) {
-                const found = findNode(child, predicate);
-                if (found) return found;
-            }
-        }
-        return null;
     }
 
     assert.equal(
@@ -222,15 +249,15 @@ function runProgram(parser, runner, source, runtime = createRuntime()) {
             static int value = markUnused();
         }`,
     ].map(source => parser.parseProgram(source, { requireMain: false, strict: true }));
-    const initializationOrder = [];
+    const initializationOrder: string[] = [];
     const lazyRuntime = createRuntime();
     const lazyCallBuiltin = lazyRuntime.callBuiltin;
-    lazyRuntime.callBuiltin = name => {
+    lazyRuntime.callBuiltin = (name, args, functions) => {
         if (name.startsWith('mark')) {
             initializationOrder.push(name);
             return 10;
         }
-        return lazyCallBuiltin(name);
+        return lazyCallBuiltin(name, args, functions);
     };
     const lazyInitializationState = runner.createRunnerState(
         lazyInitializationProgram,
@@ -240,7 +267,7 @@ function runProgram(parser, runner, source, runtime = createRuntime()) {
     while (runner.executeRunnerStep(lazyInitializationState)) {}
     assert.deepEqual(initializationOrder, ['markBase', 'markChild', 'markConstructed']);
     assert.equal(lazyInitializationState.scopes[0].get('result'), 20);
-    assert.equal(lazyInitializationState.classInitialization.get('Unused').status, 'uninitialized');
+    assert.equal(lazyInitializationState.classInitialization.get('Unused')?.status, 'uninitialized');
 
     const incompleteProgram = parser.parseProgram('int result = 1;', {
         requireMain: false,
@@ -254,11 +281,13 @@ function runProgram(parser, runner, source, runtime = createRuntime()) {
         void main() {}
     `, { strict: true });
     const expressionState = runner.createRunnerState(expressionProgram, createRuntime());
-    expressionState.scopes.push(new Map([['value', 4], ['items', [2, 3, 5]]]));
+    expressionState.scopes.push(new Map<string, unknown>([['value', 4], ['items', [2, 3, 5]]]));
     expressionState.frames.push({
         name: 'main',
         scopeIndex: 1,
         loc: { line: 5, column: 9 },
+        callerLoc: null,
+        className: null,
     });
     assert.equal(
         runner.evaluateExpression(
@@ -281,6 +310,8 @@ function runProgram(parser, runner, source, runtime = createRuntime()) {
         name: 'doubled',
         scopeIndex: 2,
         loc: { line: 2, column: 9 },
+        callerLoc: null,
+        className: null,
     });
     assert.equal(
         runner.evaluateExpression(parser.parseExpression('value'), expressionState, 1),
@@ -329,7 +360,7 @@ function runProgram(parser, runner, source, runtime = createRuntime()) {
         return undefined;
     };
     const isolatedState = runner.createRunnerState(isolatedEvaluationProgram, isolatedRuntime);
-    isolatedState.frames.push({ name: 'main', scopeIndex: 1, loc: { line: 17, column: 9 } });
+    isolatedState.frames.push({ name: 'main', scopeIndex: 1, loc: { line: 17, column: 9 }, callerLoc: null, className: null });
     isolatedState.scopes.push(new Map());
     assert.equal(
         runner.evaluateExpression(parser.parseExpression('increment()'), isolatedState),
@@ -361,16 +392,16 @@ function runProgram(parser, runner, source, runtime = createRuntime()) {
         }
     `, { requireMain: false });
     assert.equal(syntaxErrors.length, 2);
-    assert.equal(syntaxErrors[0].token.value, ';');
-    assert.equal(syntaxErrors[0].token.length, 1);
-    assert.equal(syntaxErrors[1].token.value, ';');
+    assert.equal(tokenOf(syntaxErrors[0]).value, ';');
+    assert.equal(tokenOf(syntaxErrors[0]).length, 1);
+    assert.equal(tokenOf(syntaxErrors[1]).value, ';');
 
     const tokenLengthError = parser.collectProgramErrors(
         'void main() { int value duplicate; }',
         { requireMain: false }
     );
-    assert.equal(tokenLengthError[0].token.value, 'duplicate');
-    assert.equal(tokenLengthError[0].token.length, 'duplicate'.length);
+    assert.equal(tokenOf(tokenLengthError[0]).value, 'duplicate');
+    assert.equal(tokenOf(tokenLengthError[0]).length, 'duplicate'.length);
 
     const lexerErrors = parser.collectProgramErrors(`
         void main() {
@@ -423,7 +454,7 @@ function runProgram(parser, runner, source, runtime = createRuntime()) {
                 int second = ;
             }
         `, { requireMain: false, strict: true }),
-        error => error.token?.line === 3
+        (error: HamsterLanguageError) => error.token?.line === 3
     );
 
     assert.deepEqual(
@@ -461,7 +492,7 @@ function runProgram(parser, runner, source, runtime = createRuntime()) {
     ].join('\n'));
     assert.deepEqual(parser.collectExecutableLines(classBreakpointAst), [5, 9]);
 
-    const switchState = runProgram(parser, runner, `
+    const switchState = runProgram(`
         int result = 0;
         void main() {
             int i = 0;
@@ -498,7 +529,7 @@ function runProgram(parser, runner, source, runtime = createRuntime()) {
     `);
     assert.equal(switchState.scopes[0].get('result'), 221);
 
-    const runtimeObjectState = runProgram(parser, runner, `
+    const runtimeObjectState = runProgram(`
         int calls = 0;
         void main() {
             Hamster hamster = new Hamster();
@@ -513,7 +544,7 @@ function runProgram(parser, runner, source, runtime = createRuntime()) {
     `);
     assert.equal(runtimeObjectState.scopes[0].get('calls'), 4);
 
-    const exceptionState = runProgram(parser, runner, `
+    const exceptionState = runProgram(`
         class CustomException extends HamsterException {
             CustomException(String message) {
                 super(message);
@@ -574,8 +605,6 @@ function runProgram(parser, runner, source, runtime = createRuntime()) {
     assert.equal(exceptionState.scopes.length, 1);
 
     const builtinState = runProgram(
-        parser,
-        runner,
         `
             int failures = 0;
             String message = "";
@@ -597,12 +626,12 @@ function runProgram(parser, runner, source, runtime = createRuntime()) {
         createRuntime(new Set(['vor', 'nimm', 'gib']))
     );
     assert.equal(builtinState.scopes[0].get('failures'), 3);
-    assert.match(builtinState.scopes[0].get('message'), /runtime failure from vor/);
+    assert.match(String(builtinState.scopes[0].get('message')), /runtime failure from vor/);
     // Like the reference, a failed hamster command carries no message, only its toString text.
     assert.equal(builtinState.scopes[0].get('getMessageResult'), null);
 
     assert.throws(
-        () => runProgram(parser, runner, `
+        () => runProgram(`
             void main() {
                 String text = "not a hamster";
                 try {
@@ -615,7 +644,7 @@ function runProgram(parser, runner, source, runtime = createRuntime()) {
         /Unsupported method call: vor/
     );
 
-    const loopState = runProgram(parser, runner, `
+    const loopState = runProgram(`
         int loopResult = 0;
         void main() {
             while (true) {
@@ -639,8 +668,6 @@ function runProgram(parser, runner, source, runtime = createRuntime()) {
     assert.equal(loopState.scopes[0].get('loopResult'), 2);
 
     const inheritedBuiltinState = runProgram(
-        parser,
-        runner,
         `
             class TestHamster extends Hamster {
                 void trigger() {
@@ -660,7 +687,7 @@ function runProgram(parser, runner, source, runtime = createRuntime()) {
     assert.equal(inheritedBuiltinState.scopes[0].get('inheritedCaught'), 1);
 
     assert.throws(
-        () => runProgram(parser, runner, `
+        () => runProgram(`
             void main() {
                 throw new MouthEmptyException("empty");
             }
@@ -696,19 +723,18 @@ function runProgram(parser, runner, source, runtime = createRuntime()) {
         /break is only valid inside a loop or switch/
     );
     // ── try with multiple catch clauses and finally (US1, T009) ──
-    const isTry = node => node.type === parser.ASTNodeType.TryStatement;
-    const multiCatchTry = findNode(parses('void main() { try {} catch (A a) {} catch (B b) {} }'), isTry);
+    const multiCatchTry = findNode(parses('void main() { try {} catch (A a) {} catch (B b) {} }'), parser.ASTNodeType.TryStatement);
     assert.equal(multiCatchTry.handlers.length, 2);
     assert.ok(multiCatchTry.handlers.every(handler => handler.type === parser.ASTNodeType.CatchClause));
     assert.deepEqual(multiCatchTry.handlers.map(handler => handler.paramType), ['A', 'B']);
     assert.deepEqual(multiCatchTry.handlers.map(handler => handler.paramName), ['a', 'b']);
     assert.equal(multiCatchTry.finalizer, null);
-    const catchFinallyTry = findNode(parses('void main() { try {} catch (A a) {} finally {} }'), isTry);
+    const catchFinallyTry = findNode(parses('void main() { try {} catch (A a) {} finally {} }'), parser.ASTNodeType.TryStatement);
     assert.equal(catchFinallyTry.handlers.length, 1);
-    assert.equal(catchFinallyTry.finalizer.type, parser.ASTNodeType.Block);
-    const finallyOnlyTry = findNode(parses('void main() { try {} finally {} }'), isTry);
+    assert.equal(catchFinallyTry.finalizer?.type, parser.ASTNodeType.Block);
+    const finallyOnlyTry = findNode(parses('void main() { try {} finally {} }'), parser.ASTNodeType.TryStatement);
     assert.equal(finallyOnlyTry.handlers.length, 0);
-    assert.equal(finallyOnlyTry.finalizer.type, parser.ASTNodeType.Block);
+    assert.equal(finallyOnlyTry.finalizer?.type, parser.ASTNodeType.Block);
     parses('void main() { try {} catch (final A a) {} }');
     parseFails('void main() { try {} }', /Expected catch or finally after try block/);
     assert.deepEqual(parser.collectExecutableLines(parses([
@@ -725,7 +751,7 @@ function runProgram(parser, runner, source, runtime = createRuntime()) {
         '}',
     ].join('\n'))), [2, 3, 5, 7, 9]);
 
-    const arrayState = runProgram(parser, runner, `
+    const arrayState = runProgram(`
         int[] counts = null;
         boolean[][] visited = null;
         int[][] jagged = null;
@@ -755,17 +781,17 @@ function runProgram(parser, runner, source, runtime = createRuntime()) {
     assert.equal(parser.parseExpression('(a) + b').type, parser.ASTNodeType.BinaryExpression);
     assert.equal(parser.parseExpression('(a) - 1').type, parser.ASTNodeType.BinaryExpression);
     assert.equal(parser.parseExpression('(int) -x').type, parser.ASTNodeType.CastExpression);
-    assert.equal(parser.parseExpression('(a.b.Type[]) x').targetType, 'a.b.Type');
+    assert.equal(asNode(parser.parseExpression('(a.b.Type[]) x'), 'CastExpression').targetType, 'a.b.Type');
     assert.equal(parser.parseExpression('((Base) b).value()').type, parser.ASTNodeType.CallExpression);
 
     const castRuntime = createRuntime();
     // Mirrors the webview runtime, which resolves capitalized names to class references.
     castRuntime.resolveIdentifier = name => (name === 'Math' ? { __kind: 'class', name } : undefined);
     castRuntime.callMethod = (receiver, name) => {
-        if (receiver?.name === 'Math' && name === 'random') return 0.75;
+        if ((receiver as FakeValue | null)?.name === 'Math' && name === 'random') return 0.75;
         throw new Error('Unsupported method call: ' + name);
     };
-    const castState = runProgram(parser, runner, `
+    const castState = runProgram(`
         interface Marker {}
         class Base {
             int value() { return 1; }
@@ -810,9 +836,9 @@ function runProgram(parser, runner, source, runtime = createRuntime()) {
             Speicher<Integer> k = new Speicher<Integer>();
         }
     `);
-    const genericLocal = findNode(genericLocalProgram, node => node.type === 'VariableDeclaration' && node.name === 'k');
+    const genericLocal = findNode(genericLocalProgram, 'VariableDeclaration', node => node.name === 'k');
     assert.equal(genericLocal.varType, 'Speicher');
-    assert.equal(genericLocal.initializer.callee.name, 'Speicher');
+    assert.equal(asNode(asNode(genericLocal.initializer, 'NewExpression').callee, 'Identifier').name, 'Speicher');
     const genericClassProgram = parses(`
         /*class*/
         class Pair<K, V> {
@@ -828,13 +854,13 @@ function runProgram(parser, runner, source, runtime = createRuntime()) {
     const [pairClass, boxClass, summeClass] = genericClassProgram.classes;
     assert.deepEqual(pairClass.typeParameters, ['K', 'V']);
     assert.equal(pairClass.fields[0].varType, 'Array');
-    const pairGet = pairClass.methods.find(method => method.name === 'get');
+    const pairGet = pairClass.methods.find(method => method.name === 'get')!;
     assert.equal(pairGet.returnType, 'Pair');
     assert.deepEqual(pairGet.parameters.map(parameter => parameter.paramType), ['Array', 'Box', 'Box']);
     assert.deepEqual(pairGet.typeParameters, []);
-    assert.deepEqual(pairClass.methods.find(method => method.name === 'replace').typeParameters, ['T']);
-    assert.equal(findNode(pairClass, node => node.type === 'CastExpression').targetType, 'Speicher');
-    assert.equal(findNode(pairClass, node => node.type === 'NewExpression').callee.name, 'Box');
+    assert.deepEqual(pairClass.methods.find(method => method.name === 'replace')?.typeParameters, ['T']);
+    assert.equal(findNode(pairClass, 'CastExpression').targetType, 'Speicher');
+    assert.equal(asNode(findNode(pairClass, 'NewExpression').callee, 'Identifier').name, 'Box');
     assert.deepEqual(boxClass.typeParameters, ['T']);
     assert.deepEqual(summeClass.interfaces, ['Callable']);
     assert.deepEqual(summeClass.typeParameters, []);
@@ -844,8 +870,8 @@ function runProgram(parser, runner, source, runtime = createRuntime()) {
     assert.equal(parses('Speicher<Integer> s = null; void main() {}').globals[0].varType, 'Speicher');
     parseFails('void main() { Speicher<> k = null; }', /Unexpected token in expression/);
     assert.equal(parser.parseExpression('a < b').type, parser.ASTNodeType.BinaryExpression);
-    assert.equal(parser.parseExpression('i < n && j > m').operator, '&&');
-    assert.equal(parser.parseExpression('x < y == z').operator, '==');
+    assert.equal(asNode(parser.parseExpression('i < n && j > m'), 'BinaryExpression').operator, '&&');
+    assert.equal(asNode(parser.parseExpression('x < y == z'), 'BinaryExpression').operator, '==');
 
     // ── synchronized (US1, T008) ──
     const synchronizedProgram = parses([
@@ -864,34 +890,37 @@ function runProgram(parser, runner, source, runtime = createRuntime()) {
     ].join('\n'));
     const lagerMethods = synchronizedProgram.classes[0].methods;
     assert.equal(lagerMethods.length, 4);
-    assert.ok(['synchronized', 'static'].every(modifier => lagerMethods[0].modifiers.includes(modifier)));
-    assert.ok(lagerMethods[1].modifiers.includes('synchronized'));
-    const synchronizedBlock = findNode(lagerMethods[3], node => node.type === parser.ASTNodeType.SynchronizedStatement);
+    assert.ok(['synchronized', 'static'].every(modifier => lagerMethods[0].modifiers?.includes(modifier)));
+    assert.ok(lagerMethods[1].modifiers?.includes('synchronized'));
+    const synchronizedBlock = findNode(lagerMethods[3], parser.ASTNodeType.SynchronizedStatement);
     assert.ok(synchronizedBlock, 'synchronized block should parse to a SynchronizedStatement');
     assert.equal(synchronizedBlock.lock.type, parser.ASTNodeType.CallExpression);
     assert.deepEqual(parser.collectExecutableLines(synchronizedProgram), [7, 9]);
 
     // ── instanceof (US1, T010) ──
-    const simpleInstanceof = parser.parseExpression('h instanceof BeuteHamster');
+    const simpleInstanceof = asNode(parser.parseExpression('h instanceof BeuteHamster'), 'InstanceofExpression');
     assert.equal(simpleInstanceof.type, parser.ASTNodeType.InstanceofExpression);
     assert.equal(simpleInstanceof.targetType, 'BeuteHamster');
     assert.equal(simpleInstanceof.arrayDimensions, 0);
-    const instanceofAnd = parser.parseExpression('a instanceof B && c');
+    const instanceofAnd = asNode(parser.parseExpression('a instanceof B && c'), 'BinaryExpression');
     assert.equal(instanceofAnd.operator, '&&');
     assert.equal(instanceofAnd.left.type, parser.ASTNodeType.InstanceofExpression);
     assert.equal(parser.parseExpression('!(a instanceof B)').type, parser.ASTNodeType.UnaryExpression);
-    const arrayInstanceof = parser.parseExpression('x instanceof pkg.Foo[]');
+    const arrayInstanceof = asNode(parser.parseExpression('x instanceof pkg.Foo[]'), 'InstanceofExpression');
     assert.equal(arrayInstanceof.targetType, 'pkg.Foo');
     assert.equal(arrayInstanceof.arrayDimensions, 1);
-    assert.equal(parser.parseExpression('x instanceof Box<T>').targetType, 'Box');
-    assert.equal(parser.parseExpression('x instanceof int[]').targetType, 'int');
+    assert.equal(asNode(parser.parseExpression('x instanceof Box<T>'), 'InstanceofExpression').targetType, 'Box');
+    assert.equal(asNode(parser.parseExpression('x instanceof int[]'), 'InstanceofExpression').targetType, 'int');
     assert.throws(() => parser.parseExpression('x instanceof int'), /instanceof requires a reference type/);
     parses('void main() { if (hamster[i] instanceof BeuteHamster) { vor(); } }');
 
     // ── Array initializers (US1, T011) ──
-    const isInitializer = node => node.type === parser.ASTNodeType.ArrayInitializer;
-    const initializerOf = (source, name) =>
-        findNode(parses(source), node => node.name === name && node.initializer).initializer;
+    const isInitializer = (node: AstNode | null | undefined) => node?.type === parser.ASTNodeType.ArrayInitializer;
+    /** The array initializer of the local or field `name`. */
+    const initializerOf = (source: string, name: string) => {
+        const declaration = searchNode(parses(source), node => 'name' in node && node.name === name && 'initializer' in node);
+        return asNode((declaration as { initializer?: AstNode | null } | null)?.initializer, 'ArrayInitializer');
+    };
     assert.equal(initializerOf('void main() { int[] a = { 1, 2, 3 }; }', 'a').elements.length, 3);
     assert.equal(initializerOf('void main() { int[] e = {}; }', 'e').elements.length, 0);
     assert.equal(initializerOf('void main() { int[] t = { 1, 2, }; }', 't').elements.length, 2);
@@ -904,19 +933,19 @@ function runProgram(parser, runner, source, runtime = createRuntime()) {
     assert.ok(isInitializer(parses('boolean[] g = { true }; void main() {}').globals[0].initializer));
     assert.ok(isInitializer(initializerOf('void main() { for (int[] r = { 1 }; false;) {} }', 'r')));
     const newWithInitializer = findNode(parses('void main() { int[] n = new int[] { 1, 2 }; }'),
-        node => node.type === parser.ASTNodeType.NewExpression);
+        parser.ASTNodeType.NewExpression);
     assert.deepEqual(newWithInitializer.dimensions, [null]);
-    assert.equal(newWithInitializer.initializer.elements.length, 2);
+    assert.equal(newWithInitializer.initializer?.elements.length, 2);
     const newNestedInitializer = findNode(parses('void main() { int[][] n = new int[][] { { 1 }, { 2 } }; }'),
-        node => node.type === parser.ASTNodeType.NewExpression);
+        parser.ASTNodeType.NewExpression);
     assert.deepEqual(newNestedInitializer.dimensions, [null, null]);
-    assert.ok(newNestedInitializer.initializer.elements.every(isInitializer));
+    assert.ok(newNestedInitializer.initializer?.elements.every(isInitializer));
     assert.equal(findNode(parses('void main() { int[] s = new int[2]; }'),
-        node => node.type === parser.ASTNodeType.NewExpression).initializer, null);
+        parser.ASTNodeType.NewExpression).initializer, null);
     parseFails('void main() { int[] a = new int[3] { 1 }; }', /Array initializer not allowed with explicit dimensions/);
 
     // ── Diagnostics stay precise around the new constructs (US1, T012) ──
-    const errorsAt = lines => parser.collectProgramErrors(lines.join('\n'), { requireMain: false });
+    const errorsAt = (lines: string[]) => parser.collectProgramErrors(lines.join('\n'), { requireMain: false });
     assert.ok(errorsAt([
         'void main() {',
         '    try {',
@@ -931,7 +960,7 @@ function runProgram(parser, runner, source, runtime = createRuntime()) {
     }
 
     // ── Runtime: multiple catch clauses (US2, T021) ──
-    const multiCatchState = runProgram(parser, runner, `
+    const multiCatchState = runProgram(`
         int specific = 0;
         int second = 0;
         int general = 0;
@@ -951,7 +980,7 @@ function runProgram(parser, runner, source, runtime = createRuntime()) {
     assert.equal(multiCatchState.scopes[0].get('second'), 1);
     assert.equal(multiCatchState.scopes[0].get('general'), 1);
     assert.throws(
-        () => runProgram(parser, runner, `
+        () => runProgram(`
             void main() {
                 try { throw new MauerDaException("w"); }
                 catch (KachelLeerException e) {}
@@ -962,7 +991,7 @@ function runProgram(parser, runner, source, runtime = createRuntime()) {
     );
 
     // ── Runtime: finally on every exit path (US2, T022, T028) ──
-    const finallyState = runProgram(parser, runner, `
+    const finallyState = runProgram(`
         int count = 0;
         int caughtAt = 0;
         int returned = 0;
@@ -1024,7 +1053,7 @@ function runProgram(parser, runner, source, runtime = createRuntime()) {
     assert.equal(uncaughtFinallyState.scopes[0].get('count'), 1);
 
     // ── Known gaps: out-of-scope constructs report a targeted, tagged error (US4, T036) ──
-    const knownGapCases = [
+    const knownGapCases: [string, string, RegExp][] = [
         ['/*object-oriented program*/enum E { A(1) } void main() {}', 'enum-body', /Enums with constructors, fields, or methods are not supported/],
         ['/*class*/ class C { enum E { A; void f() {} } }', 'enum-body', /Enums with constructors, fields, or methods are not supported/],
         ['/*class*/ enum E { A { } }', 'enum-body', /Enums with constructors, fields, or methods are not supported/],
@@ -1036,7 +1065,7 @@ function runProgram(parser, runner, source, runtime = createRuntime()) {
         assert.ok(
             diagnostics.some(diagnostic => diagnostic.unsupportedConstruct === code &&
                 (diagnostic.token?.line ?? diagnostic.line) === 1 &&
-                (diagnostic.token?.column ?? diagnostic.column) > 0),
+                (diagnostic.token?.column ?? diagnostic.column ?? 0) > 0),
             'expected a located diagnostic for: ' + source
         );
     }
@@ -1053,7 +1082,7 @@ function runProgram(parser, runner, source, runtime = createRuntime()) {
     );
 
     // ── Runtime: instanceof (US2, T023) ──
-    const instanceofState = runProgram(parser, runner, `
+    const instanceofState = runProgram(`
         interface Marker {}
         class Base {}
         class Derived extends Base implements Marker {}
@@ -1084,7 +1113,7 @@ function runProgram(parser, runner, source, runtime = createRuntime()) {
     ]);
 
     // ── Runtime: array initializers (US2, T024) ──
-    const initializerState = runProgram(parser, runner, `
+    const initializerState = runProgram(`
         class Semaphor {
             boolean[] kritisch = { false, false };
             boolean[] get() { return kritisch; }
@@ -1154,14 +1183,14 @@ function runProgram(parser, runner, source, runtime = createRuntime()) {
         erasedRuntimeSource = erasedRuntimeSource.replace(/<[^<>]*>/g, '');
     }
     const genericResults = ['fromInt', 'fromStatic', 'emptyIsNull']
-        .map(name => runProgram(parser, runner, genericRuntimeSource).scopes[0].get(name));
+        .map(name => runProgram(genericRuntimeSource).scopes[0].get(name));
     const erasedResults = ['fromInt', 'fromStatic', 'emptyIsNull']
-        .map(name => runProgram(parser, runner, erasedRuntimeSource).scopes[0].get(name));
+        .map(name => runProgram(erasedRuntimeSource).scopes[0].get(name));
     assert.deepEqual(genericResults, [5, 5, true]);
     assert.deepEqual(genericResults, erasedResults);
 
     // ── Runtime: synchronized (US3, T031) ──
-    const synchronizedState = runProgram(parser, runner, `
+    const synchronizedState = runProgram(`
         class Counter {
             synchronized void inc() { methodCalls = methodCalls + 1; }
         }
@@ -1196,7 +1225,7 @@ function runProgram(parser, runner, source, runtime = createRuntime()) {
     assert.equal(synchronizedGlobals.get('afterBreak'), 1);
     assert.equal(synchronizedGlobals.get('methodCalls'), 1);
     assert.throws(
-        () => runProgram(parser, runner, 'void main() { synchronized (null) {} }'),
+        () => runProgram('void main() { synchronized (null) {} }'),
         error => error instanceof runner.HamsterLanguageException && error.name === 'NullPointerException'
     );
 
@@ -1205,19 +1234,19 @@ function runProgram(parser, runner, source, runtime = createRuntime()) {
     const longLiteral = parser.parseExpression('9223372036854775807L');
     assert.equal(longLiteral.type, parser.ASTNodeType.Literal);
     assert.equal(longLiteral.value, 9223372036854775807);
-    assert.equal(parser.parseExpression('7l').value, 7);
-    assert.equal(runProgram(parser, runner, `
+    assert.equal(asNode(parser.parseExpression('7l'), 'Literal').value, 7);
+    assert.equal(runProgram(`
         int x = 0;
         void main() { x = 5L + 1; }
     `).scopes[0].get('x'), 6);
 
     // ── Several declarators in one declaration (002, T005) ──
     const declarationGroup = findNode(parses('void main() { MeinHamster paul = null, willi = null; }'),
-        node => node.type === parser.ASTNodeType.VariableDeclarationGroup);
+        parser.ASTNodeType.VariableDeclarationGroup);
     assert.deepEqual(declarationGroup.declarations.map(declaration => declaration.name), ['paul', 'willi']);
     assert.ok(declarationGroup.declarations.every(declaration => declaration.varType === 'MeinHamster'));
     assert.deepEqual(parses('int a = 1, b = 2; void main() {}').globals.map(global => global.name), ['a', 'b']);
-    const declaratorState = runProgram(parser, runner, `
+    const declaratorState = runProgram(`
         int second = 0;
         int loops = 0;
         void main() {
@@ -1239,7 +1268,7 @@ function runProgram(parser, runner, source, runtime = createRuntime()) {
 
     // ── Qualified type names resolve by simple name (002, T008) ──
     const qualifiedLocal = findNode(parses('void main() { reversi.ReversiHamster paul = null; }'),
-        node => node.type === parser.ASTNodeType.VariableDecl);
+        parser.ASTNodeType.VariableDecl);
     assert.equal(qualifiedLocal.varType, 'ReversiHamster');
     const qualifiedClass = parses(`
         /*class*/
@@ -1254,10 +1283,10 @@ function runProgram(parser, runner, source, runtime = createRuntime()) {
     assert.equal(qualifiedClass.superClass, 'Base');
     assert.deepEqual(qualifiedClass.interfaces, ['Marker', 'Named']);
     assert.equal(findNode(parses('void main() { Territorium.getAnzahlReihen(); }'),
-        node => node.type === parser.ASTNodeType.ExpressionStmt).expression.type, parser.ASTNodeType.CallExpression);
+        parser.ASTNodeType.ExpressionStmt).expression.type, parser.ASTNodeType.CallExpression);
     assert.equal(findNode(parses('void main() { a.b = 1; }'),
-        node => node.type === parser.ASTNodeType.Assignment).target.type, parser.ASTNodeType.MemberExpression);
-    const qualifiedState = runProgram(parser, runner, `
+        parser.ASTNodeType.Assignment).target.type, parser.ASTNodeType.MemberExpression);
+    const qualifiedState = runProgram(`
         class Box {
             int value;
             Box(int v) { value = v; }
@@ -1281,10 +1310,9 @@ function runProgram(parser, runner, source, runtime = createRuntime()) {
     assert.equal(qualifiedState.scopes[0].get('nested'), 42);
 
     // ── Class literals and getClass() (002, T011) ──
-    const isClassLiteral = node => node.type === parser.ASTNodeType.ClassLiteral;
-    assert.equal(findNode(parses('void main() { Object o = Hamster.class; }'), isClassLiteral).typeName, 'Hamster');
-    assert.equal(parser.parseExpression('pkg.Foo.class').typeName, 'Foo');
-    const classLiteralState = runProgram(parser, runner, `
+    assert.equal(findNode(parses('void main() { Object o = Hamster.class; }'), parser.ASTNodeType.ClassLiteral).typeName, 'Hamster');
+    assert.equal(asNode(parser.parseExpression('pkg.Foo.class'), 'ClassLiteral').typeName, 'Foo');
+    const classLiteralState = runProgram(`
         class Foo {}
         class Bar {}
         boolean same = false;
@@ -1310,11 +1338,11 @@ function runProgram(parser, runner, source, runtime = createRuntime()) {
 
     // ── for-each loops over arrays and runtime collections (002, T014) ──
     const forEachNode = findNode(parses('/*class*/ class C { Belegung[] belegungen; void f() { for (Belegung b : this.belegungen) {} } }'),
-        node => node.type === parser.ASTNodeType.ForEachStatement);
+        parser.ASTNodeType.ForEachStatement);
     assert.equal(forEachNode.varType, 'Belegung');
     assert.equal(forEachNode.name, 'b');
     assert.equal(forEachNode.iterable.type, parser.ASTNodeType.MemberExpression);
-    const forEachState = runProgram(parser, runner, `
+    const forEachState = runProgram(`
         int sum = 0;
         int firstOnly = 0;
         int found = 0;
@@ -1343,11 +1371,11 @@ function runProgram(parser, runner, source, runtime = createRuntime()) {
     assert.equal(forEachGlobals.get('nestedSum'), 6);
     assert.equal(forEachState.scopes.length, 1);
     assert.throws(
-        () => runProgram(parser, runner, 'void main() { int[] xs = null; for (int x : xs) {} }'),
+        () => runProgram('void main() { int[] xs = null; for (int x : xs) {} }'),
         /Cannot iterate over null/
     );
     assert.throws(
-        () => runProgram(parser, runner, 'void main() { for (Object value : new HashMap()) {} }'),
+        () => runProgram('void main() { for (Object value : new HashMap()) {} }'),
         /for-each over HashMap is not supported \(arrays and collections only\)/
     );
     assert.deepEqual(parser.collectExecutableLines(parses([
@@ -1378,7 +1406,7 @@ function runProgram(parser, runner, source, runtime = createRuntime()) {
     assert.equal(addAllMethod.parameters[1].paramType, 'T');
     parseFails('void f(int... a, int b) {} void main() {}', /Varargs parameter must be last/);
     parseFails('/*class*/ class C { void f(int... a, int b) {} }', /Varargs parameter must be last/);
-    const varargsState = runProgram(parser, runner, `
+    const varargsState = runProgram(`
         class Box {
             int count = 0;
             int total = 0;
@@ -1451,7 +1479,7 @@ function runProgram(parser, runner, source, runtime = createRuntime()) {
     const nestedEnum = parses('/*class*/ class C { enum Farbe { ROT, BLAU } }').classes[0].nestedClasses[0];
     assert.equal(nestedEnum.isEnum, true);
     parseFails('/*object-oriented program*/enum E { , } void main() {}', /Expected enum constant name/);
-    const enumState = runProgram(parser, runner, `
+    const enumState = runProgram(`
         enum Richtung { NORD, WEST, SUED, OST }
         class Kompass {
             Richtung richtung;
@@ -1506,11 +1534,11 @@ function runProgram(parser, runner, source, runtime = createRuntime()) {
         [true, true, 'OST', 3, 'OST', 'OST', 4, 'NORD,WEST,SUED,OST,', true, true, -2, true, 3, true, true]
     );
     assert.throws(
-        () => runProgram(parser, runner, 'enum Richtung { NORD } void main() { Richtung r = Richtung.valueOf("X"); }'),
+        () => runProgram('enum Richtung { NORD } void main() { Richtung r = Richtung.valueOf("X"); }'),
         /No enum constant Richtung\.X/
     );
     assert.throws(
-        () => runProgram(parser, runner, 'enum Richtung { NORD } void main() { Object r = new Richtung(); }'),
+        () => runProgram('enum Richtung { NORD } void main() { Object r = new Richtung(); }'),
         /Cannot instantiate enum Richtung/
     );
     const enumModuleState = runner.createRunnerState(

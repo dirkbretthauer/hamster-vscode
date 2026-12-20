@@ -1,8 +1,16 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-async function loadSimulatorRuntime(options = {}) {
-    const { createSimulatorEngine } = await import('../src/webview/simulator/engine.ts');
-    const { createHamsterRuntime } = await import('../src/webview/simulator/runtime.ts');
+import * as parser from '../lang/hamster-parser.ts';
+import * as runner from '../lang/hamster-runner.ts';
+import type { CyclicBarrierObject, BlockingQueueObject, CountDownLatchObject } from '../lang/hamster-java-concurrent.ts';
+import type { HamsterObject, JavaObject } from '../lang/hamster-java-value.ts';
+import { createSimulatorEngine } from '../src/webview/simulator/engine.ts';
+import { hamsterColorIndex, hamsterLogColor } from '../src/webview/simulator/renderer.ts';
+import { createHamsterRuntime } from '../src/webview/simulator/runtime.ts';
+
+type HamsterRuntimeDeps = Parameters<typeof createHamsterRuntime>[0];
+
+async function loadSimulatorRuntime(options: Partial<HamsterRuntimeDeps> = {}) {
     const { engine, initEngine, getEngineState } = createSimulatorEngine();
     initEngine(5, 5);
     return createHamsterRuntime({
@@ -15,10 +23,7 @@ async function loadSimulatorRuntime(options = {}) {
 }
 
 async function loadLanguageRunner() {
-    return {
-        parser: await import('../lang/hamster-parser.ts'),
-        runner: await import('../lang/hamster-runner.ts'),
-    };
+    return { parser, runner };
 }
 
 test('uncaught array bounds failures carry the index expression source location', async () => {
@@ -31,12 +36,12 @@ test('uncaught array bounds failures carry the index expression source location'
         const state = runner.createRunnerState(ast, await loadSimulatorRuntime());
         assert.throws(() => {
             while (!state.finished) runner.executeRunnerStep(state);
-        }, error => {
+        }, (error: Error) => {
             assert.ok(error instanceof runner.HamsterLanguageException);
             assert.equal(error.name, 'ArrayIndexOutOfBoundsException');
             assert.equal(error.line, 3);
-            assert.ok(error.column > 0);
-            assert.equal(error.loc.line, 3);
+            assert.ok((error.column ?? 0) > 0);
+            assert.equal(error.loc?.line, 3);
             assert.match(error.message, /Index 5 out of bounds for length 1/);
             return true;
         });
@@ -76,7 +81,7 @@ test('collection classes expose the supported collection APIs', async () => {
     assert.equal(runtime.callMethod(iterator, 'hasNext', []), false);
     assert.throws(
         () => runtime.callMethod(iterator, 'next', []),
-        error => error.name === 'NoSuchElementException'
+        (error: Error) => error.name === 'NoSuchElementException'
     );
 });
 
@@ -93,13 +98,13 @@ test('Stack supports LIFO operations, top-relative search and inherited Vector A
     const runtime = await loadSimulatorRuntime();
     for (const className of ['Stack', 'java.util.Stack']) {
         const stack = runtime.createObject(className, []);
-        const call = (method, ...args) => runtime.callMethod(stack, method, args);
+        const call = (method: string, ...args: unknown[]) => runtime.callMethod(stack, method, args);
         assert.equal(call('empty'), true);
         assert.equal(call('isEmpty'), true);
         assert.equal(call('size'), 0);
         assert.equal(call('search', 'missing'), -1);
         for (const method of ['pop', 'peek']) {
-            assert.throws(() => call(method), error =>
+            assert.throws(() => call(method), (error: Error) =>
                 error.name === 'EmptyStackException' &&
                 error.hamsterExceptionType === 'EmptyStackException');
         }
@@ -137,8 +142,8 @@ test('Stack supports LIFO operations, top-relative search and inherited Vector A
         assert.equal(call('get', 0), 'bottom');
         assert.equal(call('remove', 0), 'bottom');
         assert.equal(call('pop'), 'top');
-        for (const [method, args] of [['get', [0]], ['remove', [-1]], ['add', [1, 'bad']]]) {
-            assert.throws(() => call(method, ...args), error =>
+        for (const [method, args] of [['get', [0]], ['remove', [-1]], ['add', [1, 'bad']]] satisfies [string, unknown[]][]) {
+            assert.throws(() => call(method, ...args), (error: Error) =>
                 error.hamsterExceptionType === 'ArrayIndexOutOfBoundsException');
         }
         call('push', 'cleared');
@@ -154,7 +159,7 @@ test('AtomicBoolean supports atomic reads, writes, swaps, and compare-and-set', 
     const runtime = await loadSimulatorRuntime();
     for (const className of ['AtomicBoolean', 'java.util.concurrent.atomic.AtomicBoolean']) {
         const atomic = runtime.createObject(className, [false]);
-        const call = (method, ...args) => runtime.callMethod(atomic, method, args);
+        const call = (method: string, ...args: unknown[]) => runtime.callMethod(atomic, method, args);
         assert.equal(call('get'), false);
         assert.equal(call('compareAndSet', true, true), false);
         assert.equal(call('get'), false);
@@ -169,7 +174,7 @@ test('AtomicBoolean supports atomic reads, writes, swaps, and compare-and-set', 
 
 test('Semaphore and ReentrantLock constructors validate their arguments', async () => {
     const runtime = await loadSimulatorRuntime();
-    assert.throws(() => runtime.createObject('Semaphore', [-1]), error =>
+    assert.throws(() => runtime.createObject('Semaphore', [-1]), (error: Error) =>
         error.name === 'IllegalArgumentException' &&
         error.hamsterExceptionType === 'IllegalArgumentException');
     assert.throws(() => runtime.createObject('Semaphore', []), /expects permits/);
@@ -178,22 +183,22 @@ test('Semaphore and ReentrantLock constructors validate their arguments', async 
 
 test('latch, barrier, exchanger, and blocking-queue constructors record their configuration', async () => {
     const runtime = await loadSimulatorRuntime();
-    assert.equal(runtime.createObject('java.util.concurrent.CountDownLatch', [3]).initialCount, 3);
+    assert.equal((runtime.createObject('java.util.concurrent.CountDownLatch', [3]) as CountDownLatchObject).initialCount, 3);
     const action = { __kind: 'object', className: 'Action', __className: 'Action', fields: {} };
-    const barrier = runtime.createObject('CyclicBarrier', [2, action]);
+    const barrier = runtime.createObject('CyclicBarrier', [2, action]) as CyclicBarrierObject;
     assert.equal(barrier.parties, 2);
     assert.equal(barrier.barrierAction, action);
-    assert.equal(runtime.createObject('CyclicBarrier', [4]).barrierAction, null);
-    assert.equal(runtime.createObject('Exchanger', []).className, 'Exchanger');
-    assert.equal(runtime.createObject('ArrayBlockingQueue', [5, true]).capacity, 5);
-    assert.equal(runtime.createObject('LinkedBlockingQueue', []).capacity, Infinity);
-    assert.equal(runtime.createObject('LinkedBlockingQueue', [7]).capacity, 7);
-    assert.equal(runtime.createObject('java.util.concurrent.SynchronousQueue', []).capacity, 0);
+    assert.equal((runtime.createObject('CyclicBarrier', [4]) as CyclicBarrierObject).barrierAction, null);
+    assert.equal((runtime.createObject('Exchanger', []) as JavaObject).className, 'Exchanger');
+    assert.equal((runtime.createObject('ArrayBlockingQueue', [5, true]) as BlockingQueueObject).capacity, 5);
+    assert.equal((runtime.createObject('LinkedBlockingQueue', []) as BlockingQueueObject).capacity, Infinity);
+    assert.equal((runtime.createObject('LinkedBlockingQueue', [7]) as BlockingQueueObject).capacity, 7);
+    assert.equal((runtime.createObject('java.util.concurrent.SynchronousQueue', []) as BlockingQueueObject).capacity, 0);
 });
 
 test('latch, barrier, and blocking-queue constructors reject invalid arguments', async () => {
     const runtime = await loadSimulatorRuntime();
-    const isIllegalArgument = error => error.hamsterExceptionType === 'IllegalArgumentException';
+    const isIllegalArgument = (error: Error) => error.hamsterExceptionType === 'IllegalArgumentException';
     assert.throws(() => runtime.createObject('CountDownLatch', [-1]), isIllegalArgument);
     assert.throws(() => runtime.createObject('CyclicBarrier', [0]), isIllegalArgument);
     assert.throws(() => runtime.createObject('ArrayBlockingQueue', [0]), isIllegalArgument);
@@ -204,22 +209,22 @@ test('latch, barrier, and blocking-queue constructors reject invalid arguments',
 
 test('Hamster copy construction preserves state without sharing the engine hamster', async () => {
     const runtime = await loadSimulatorRuntime();
-    const source = runtime.createObject('Hamster', [2, 3, 0, 4, 5]);
-    const copy = runtime.createObject('Hamster', [source]);
+    const source = runtime.createObject('Hamster', [2, 3, 0, 4, 5]) as HamsterObject;
+    const copy = runtime.createObject('Hamster', [source]) as HamsterObject;
     assert.notEqual(copy.id, source.id);
     for (const [method, expected] of [
         ['getReihe', 2], ['getSpalte', 3], ['getBlickrichtung', 0], ['getAnzahlKoerner', 4],
-    ]) {
+    ] satisfies [string, number][]) {
         assert.equal(runtime.callMethod(copy, method, []), expected);
     }
     runtime.callMethod(copy, 'gib', []);
     assert.equal(runtime.callMethod(copy, 'getAnzahlKoerner', []), 3);
     assert.equal(runtime.callMethod(source, 'getAnzahlKoerner', []), 4);
     const uninitialized = runtime.createObject('Hamster', []);
-    const uninitializedCopy = runtime.createObject('Hamster', [uninitialized]);
+    const uninitializedCopy = runtime.createObject('Hamster', [uninitialized]) as HamsterObject;
     assert.equal(uninitializedCopy.id, null);
     assert.throws(() => runtime.callMethod(uninitializedCopy, 'vor', []),
-        error => error.hamsterExceptionType === 'HamsterNotInitializedException');
+        (error: Error) => error.hamsterExceptionType === 'HamsterNotInitializedException');
 });
 
 test('sets use user-defined equals and collections support enhanced-for', async () => {
@@ -266,7 +271,7 @@ test('sets use user-defined equals and collections support enhanced-for', async 
     assert.equal(state.scopes[0].get('vectorSize'), 1);
 });
 
-async function runCollectionProgram(body) {
+async function runCollectionProgram(body: string) {
     const { parser, runner } = await loadLanguageRunner();
     const runtime = await loadSimulatorRuntime();
     const source = `/*object-oriented program*/
@@ -515,7 +520,7 @@ test('the runtime adapter no longer rejects thread methods itself', async () => 
     for (const method of ['start', 'join', 'interrupt']) {
         assert.doesNotThrow(
             () => { try { runtime.callMethod(standardHamster, method, []); } catch (error) {
-                assert.doesNotMatch(error.message, /threads.*not supported/i);
+                assert.doesNotMatch((error as Error).message, /threads.*not supported/i);
             } },
             'the adapter must not raise the old thread-unsupported error for ' + method
         );
@@ -529,7 +534,7 @@ test('monitor methods on a plain object are not rejected as unsupported threads'
         try {
             runtime.callMethod(nest, method, []);
         } catch (error) {
-            assert.doesNotMatch(error.message, /threads.*not supported/i);
+            assert.doesNotMatch((error as Error).message, /threads.*not supported/i);
         }
     }
 });
@@ -539,7 +544,7 @@ test('static Thread calls are not rejected by the adapter', async () => {
     try {
         runtime.callBuiltin('Thread.sleep', [10]);
     } catch (error) {
-        assert.doesNotMatch(error.message, /threads.*not supported/i);
+        assert.doesNotMatch((error as Error).message, /threads.*not supported/i);
     }
 });
 
@@ -566,14 +571,14 @@ test('Random.nextInt(bound) respects bounds and rejects non-positive bounds', as
 
     assert.equal(runtime.callMethod(random, 'nextInt', [1]), 0);
     for (const bound of [2, 17, 2147483647]) {
-        const value = runtime.callMethod(random, 'nextInt', [bound]);
+        const value = runtime.callMethod(random, 'nextInt', [bound]) as number;
         assert.ok(Number.isInteger(value));
         assert.ok(value >= 0 && value < bound, `expected ${value} to be in [0, ${bound})`);
     }
     for (const bound of [0, -1]) {
         assert.throws(
             () => runtime.callMethod(random, 'nextInt', [bound]),
-            error => error.name === 'IllegalArgumentException' && error.message === 'bound must be positive'
+            (error: Error) => error.name === 'IllegalArgumentException' && error.message === 'bound must be positive'
         );
     }
 });
@@ -582,7 +587,7 @@ test('the no-argument Random constructor and nextInt(bound) are available', asyn
     const runtime = await loadSimulatorRuntime();
     const random = runtime.createObject('Random', []);
 
-    const value = runtime.callMethod(random, 'nextInt', [37]);
+    const value = runtime.callMethod(random, 'nextInt', [37]) as number;
     assert.ok(Number.isInteger(value));
     assert.ok(value >= 0 && value < 37);
 });
@@ -595,7 +600,7 @@ test('Date and Calendar read the runtime clock and implement Calendar field arit
     assert.equal(runtime.callMethod(date, 'getTime', []), start);
 
     const calendar = runtime.callBuiltin('Calendar.getInstance', []);
-    const field = (name) => runtime.getMember({ __kind: 'class', name: 'Calendar' }, name);
+    const field = (name: string) => runtime.getMember({ __kind: 'class', name: 'Calendar' }, name);
     assert.equal(runtime.callMethod(calendar, 'get', [field('HOUR_OF_DAY')]), 8);
     assert.equal(runtime.callMethod(calendar, 'get', [field('MONTH')]), field('JANUARY'));
 
@@ -619,7 +624,7 @@ test('hamster creation rejects invalid arguments with HamsterInitializationExcep
     for (const args of invalidArguments) {
         assert.throws(
             () => runtime.createObject('Hamster', args),
-            error => error.hamsterExceptionType === 'HamsterInitializationException',
+            (error: Error) => error.hamsterExceptionType === 'HamsterInitializationException',
             JSON.stringify(args),
         );
     }
@@ -644,16 +649,15 @@ test('Hamster.toString, bare rechtsUm and standard-hamster-last ordering match t
         'Hamster on tile (1/2) looking in direction EAST with 1 corn in its mouth');
     runtime.callBuiltin('rechtsUm', []);
     assert.equal(runtime.callBuiltin('getBlickrichtung', []), 2);
-    const all = runtime.callBuiltin('Territorium.getHamster', []);
+    const all = runtime.callBuiltin('Territorium.getHamster', []) as HamsterObject[];
     assert.equal(all[all.length - 1].id, -1);
 });
 
 test('Reset restores the territory saved at the run start once, and grain is never put on a wall', async () => {
-    const { createSimulatorEngine } = await import('../src/webview/simulator/engine.ts');
     const { engine, initEngine, getEngineState } = createSimulatorEngine();
     initEngine(4, 2);
-    const terrain = () => getEngineState().terrain;
-    const standardHamster = () => terrain().hamsters.find(h => h.id === -1);
+    const terrain = () => getEngineState()!.terrain;
+    const standardHamster = () => terrain().hamsters.find(h => h.id === -1)!;
     engine.setWall(3, 1, 1);
     engine.setCorn(3, 1, 5);
     assert.equal(terrain().corn[1][3], 0, 'grain is not put on a wall');
@@ -677,7 +681,6 @@ test('Reset restores the territory saved at the run start once, and grain is nev
 });
 
 test('hamster colours follow the reference: auto colour is id + 1, clamped to the last colour; log lines are darker except blue', async () => {
-    const { hamsterColorIndex, hamsterLogColor } = await import('../src/webview/simulator/renderer.ts');
     assert.equal(hamsterColorIndex({ id: -1, color: -1 }), 0);
     assert.equal(hamsterColorIndex({ id: 0, color: -1 }), 1);
     assert.equal(hamsterColorIndex({ id: 12, color: -1 }), 9);
@@ -689,8 +692,8 @@ test('hamster colours follow the reference: auto colour is id + 1, clamped to th
 
 test('HamsterException.getHamster() returns the hamster whose command failed', async () => {
     const { parser, runner } = await loadLanguageRunner();
-    const printed = [];
-    const runtime = await loadSimulatorRuntime({ appendLog: text => printed.push(String(text)) });
+    const printed: string[] = [];
+    const runtime = await loadSimulatorRuntime({ appendLog: (text: unknown) => { printed.push(String(text)); } });
     const ast = parser.parseProgram(`void main() {
     Hamster paula = new Hamster(0, 0, 0, 0);
     try { paula.vor(); } catch (HamsterException e) { System.out.println("explicit " + e.getHamster().getReihe()); }

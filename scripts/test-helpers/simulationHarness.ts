@@ -7,7 +7,7 @@
  * below `src/webview/simulator/` is DOM-free, so the whole stack runs under
  * plain Node.
  *
- * Used by `test/simulationIntegration.test.mjs`; also importable from a script
+ * Used by `test/simulationIntegration.test.ts`; also importable from a script
  * to sweep a folder of programs (e.g. the reference corpus).
  *
  * Not covered here: canvas rendering, the DAP wire protocol, and anything
@@ -16,31 +16,20 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { detectProgramType, ProgramType } from '../../lang/hamster-parser.ts';
+import { formatUncaughtError, RunnerPause } from '../../lang/hamster-runner.ts';
+import type { StepResult } from '../../lang/hamster-scheduler.ts';
+import { serializeTerrainFile } from '../../lang/hamster-terrain.ts';
+import { createSimulatorEngine } from '../../src/webview/simulator/engine.ts';
+import { createHamsterRuntime } from '../../src/webview/simulator/runtime.ts';
+import { createProgramSession } from '../../src/webview/simulator/session.ts';
 
 /** Direction constants, matching `lang/hamster-terrain.ts`. */
 export const DIR_NORTH = 0, DIR_EAST = 1, DIR_SOUTH = 2, DIR_WEST = 3;
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 
-let stackPromise = null;
-
-/** Load the whole simulator stack once: language modules plus webview runtime. */
-function loadSimulatorStack() {
-    if (stackPromise) return stackPromise;
-    stackPromise = (async () => {
-        return {
-            parser: await import('../../lang/hamster-parser.ts'),
-            runner: await import('../../lang/hamster-runner.ts'),
-            terrain: await import('../../lang/hamster-terrain.ts'),
-            engine: await import('../../src/webview/simulator/engine.ts'),
-            runtime: await import('../../src/webview/simulator/runtime.ts'),
-            session: await import('../../src/webview/simulator/session.ts'),
-        };
-    })();
-    return stackPromise;
-}
-
 /** mulberry32 — deterministic selection so the suite is reliable under FR-010's varied scheduling. */
-function seededRandom(seed) {
+function seededRandom(seed: number) {
     let s = seed >>> 0;
     return () => {
         s = (s + 0x6D2B79F5) >>> 0;
@@ -56,7 +45,9 @@ function seededRandom(seed) {
  * `^>v<` hamster), `corn` lists the pile sizes in row-major order of the
  * `*`/hamster cells, and `mouth` is the default hamster's starting grain.
  */
-export function terrainFile(rows, corn = [], mouth = 0, defaultAt = null) {
+export function terrainFile(
+    rows: string[], corn: number[] = [], mouth = 0, defaultAt: [number, number] | null = null,
+) {
     const width = Math.max(...rows.map(row => row.length));
     const padded = rows.map(row => row.padEnd(width, ' '));
     const lines = [String(width), String(rows.length), ...padded, ...corn.map(String), String(mouth)];
@@ -69,7 +60,7 @@ export function terrainFile(rows, corn = [], mouth = 0, defaultAt = null) {
  * extension's own `src/terrainResolver.ts`: prefer the file with the matching
  * basename, otherwise the folder's single `.ter`, otherwise none.
  */
-function resolveTerrainFor(programPath, encoding) {
+function resolveTerrainFor(programPath: string, encoding: BufferEncoding) {
     const dir = path.dirname(programPath);
     const exact = path.join(dir, path.basename(programPath, '.ham') + '.ter');
     if (fs.existsSync(exact)) return fs.readFileSync(exact, encoding);
@@ -82,10 +73,10 @@ function resolveTerrainFor(programPath, encoding) {
  * Collect the `/*class*\/` programs below the entry file's folder, matching
  * `src/hamsterClassResolver.ts`. Sorted by path so the result is deterministic.
  */
-function discoverClassModules(programPath, encoding, detectProgramType, ProgramType) {
+function discoverClassModules(programPath: string, encoding: BufferEncoding) {
     const root = path.dirname(programPath);
-    const found = [];
-    const walk = dir => {
+    const found: { full: string; source: string }[] = [];
+    const walk = (dir: string) => {
         for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
             const full = path.join(dir, entry.name);
             if (entry.isDirectory()) { walk(full); continue; }
@@ -97,6 +88,33 @@ function discoverClassModules(programPath, encoding, detectProgramType, ProgramT
     };
     walk(root);
     return found.sort((a, b) => a.full.localeCompare(b.full)).map(entry => entry.source);
+}
+
+export interface SimulationOptions {
+    /** A `.ham` file to load. */
+    programPath?: string;
+    /** Inline `.ham` source; wins over `programPath`. */
+    program?: string;
+    /** A `.ter` file to load. */
+    terrainPath?: string;
+    /** Inline `.ter` text; wins over `terrainPath`. */
+    terrain?: string;
+    /** Inline class sources; suppresses auto-discovery. */
+    classModules?: string[];
+    /** Answers fed to `liesZahl`/`liesZeichenkette`. */
+    inputs?: (string | number)[];
+    /** Scheduling seed. */
+    seed?: number;
+    maxSteps?: number;
+    /** `latin1` for the reference corpus. */
+    encoding?: BufferEncoding;
+    /** Wall-clock start of the simulation clock (epoch ms). */
+    now?: () => number;
+    /**
+     * Stop like the Stop button after this many steps, for programs that never
+     * end on their own (e.g. a repeating non-daemon `Timer`).
+     */
+    stopAfterSteps?: number;
 }
 
 /**
@@ -111,24 +129,12 @@ function discoverClassModules(programPath, encoding, detectProgramType, ProgramT
  * `/*class*\/` programs in the folder are loaded as class modules — exactly what
  * the extension does when you press Run on a `.ham` file.
  *
- * @param {object} options
- * @param {string} [options.programPath] a `.ham` file to load
- * @param {string} [options.program] inline `.ham` source (wins over `programPath`)
- * @param {string} [options.terrainPath] a `.ter` file to load
- * @param {string} [options.terrain] inline `.ter` text (wins over `terrainPath`)
- * @param {string[]} [options.classModules] inline class sources; suppresses auto-discovery
- * @param {Array<string|number>} [options.inputs] answers fed to `liesZahl`/`liesZeichenkette`
- * @param {number} [options.seed] scheduling seed
- * @param {() => number} [options.now] wall-clock start of the simulation clock (epoch ms)
- * @param {number} [options.stopAfterSteps] stop like the Stop button after this many steps,
- *   for programs that never end on their own (e.g. a repeating non-daemon `Timer`)
- * @param {BufferEncoding} [options.encoding] `latin1` for the reference corpus
+ * See `SimulationOptions` for the options.
  */
 export async function runSimulation({
     programPath, program, terrainPath, terrain, classModules, inputs = [],
     seed = 1, maxSteps = 100000, encoding = 'utf8', now, stopAfterSteps,
-}) {
-    const stack = await loadSimulatorStack();
+}: SimulationOptions) {
 
     if (program === undefined) {
         if (!programPath) throw new Error('runSimulation needs either `program` or `programPath`');
@@ -143,17 +149,13 @@ export async function runSimulation({
 
     if (classModules === undefined) {
         classModules = resolvedProgramPath
-            ? discoverClassModules(
-                resolvedProgramPath, encoding,
-                stack.parser.detectProgramType, stack.parser.ProgramType)
+            ? discoverClassModules(resolvedProgramPath, encoding)
             : [];
     }
-    const { createSimulatorEngine } = stack.engine;
-    const { createHamsterRuntime } = stack.runtime;
 
-    const output = [];
+    const output: string[] = [];
     /** The instruction log lines the simulator shows, e.g. `vor();` and `vornFrei() : true`. */
-    const log = [];
+    const log: string[] = [];
     // `output` keeps what the program writes (`schreib` text and `System.out`), in order.
     const { engine, initEngine, getEngineState } = createSimulatorEngine(undefined, entry => {
         log.push(entry.text);
@@ -165,13 +167,13 @@ export async function runSimulation({
 
     // Mirrors the webview's own readTerminalValue (src/webview/simulator/index.ts),
     // including the RunnerPause it raises when no value is available yet.
-    function readTerminalValue(kind, hamsterId, prompt) {
-        const engineState = getEngineState();
+    function readTerminalValue(kind: 'number' | 'string', hamsterId: number, prompt: unknown) {
+        const engineState = getEngineState()!;
         const value = kind === 'number'
             ? engine.readInt(hamsterId, prompt)
             : engine.readString(hamsterId, prompt);
         if (engineState.terminal.needsInput) {
-            throw new stack.runner.RunnerPause(engineState.terminal.prompt);
+            throw new RunnerPause(engineState.terminal.prompt);
         }
         return value;
     }
@@ -184,35 +186,39 @@ export async function runSimulation({
     });
 
     // The webview's own ProgramSession, with a seeded scheduler.
-    const session = stack.session.createProgramSession({
+    const session = createProgramSession({
         runtime: hamsterRuntime,
         schedulerOptions: { random: seededRandom(seed), now },
     });
     session.load(program, classModules);
     session.start();
-    const scheduler = session.scheduler();
+    // A started program always has a scheduler.
+    const scheduler = session.scheduler()!;
 
     engine.start();
 
-    const errors = [];
+    const errors: string[] = [];
     let steps = 0;
-    let result;
-    let unansweredPrompt = null;
+    let status: StepResult['status'] | 'stopped';
+    let report: string | undefined;
+    let unansweredPrompt: string | null = null;
     while (true) {
-        result = session.step();
+        const result = session.step();
+        status = result.status;
         for (const event of result.events) {
             // As the simulator log shows it: the exception text plus its `at` lines.
-            if (event.kind === 'error') errors.push(stack.runner.formatUncaughtError(event.error));
+            if (event.kind === 'error') errors.push(formatUncaughtError(event.error));
         }
         if (result.status === 'needsInput') {
             if (pending.length === 0) { unansweredPrompt = result.message; break; }
-            engine.provideInput(pending.shift());
+            engine.provideInput(pending.shift()!);
             session.releaseInputThread();
         }
+        if (result.status === 'deadlocked') report = result.report;
         if (result.status === 'finished' || result.status === 'deadlocked') break;
         ++steps;
         if (stopAfterSteps !== undefined && steps >= stopAfterSteps) {
-            result = { ...result, status: 'stopped' };
+            status = 'stopped';
             break;
         }
         if (steps >= maxSteps) {
@@ -221,10 +227,10 @@ export async function runSimulation({
         }
     }
 
-    const engineState = getEngineState();
+    const engineState = getEngineState()!;
     return {
-        status: result.status,
-        report: result.report,
+        status,
+        report,
         errors,
         output,
         log,
@@ -232,13 +238,17 @@ export async function runSimulation({
         scheduler,
         engine,
         terrainState: engineState.terrain,
-        /** The default hamster, or one by id. */
-        hamster: (id = -1) => engineState.terrain.hamsters.find(h => h.id === id),
+        /** The default hamster, or one by id; throws when there is no such hamster. */
+        hamster: (id = -1) => {
+            const hamster = engineState.terrain.hamsters.find(h => h.id === id);
+            if (!hamster) throw new Error(`no hamster with id ${id}`);
+            return hamster;
+        },
         hamsters: () => engineState.terrain.hamsters,
-        cornAt: (row, col) => engineState.terrain.corn[row][col],
+        cornAt: (row: number, col: number) => engineState.terrain.corn[row][col],
         totalCorn: () => engineState.terrain.corn
             .reduce((sum, row) => sum + row.reduce((a, b) => a + b, 0), 0),
-        serialize: () => stack.terrain.serializeTerrainFile({
+        serialize: () => serializeTerrainFile({
             width: engineState.terrain.width,
             height: engineState.terrain.height,
             walls: engineState.terrain.walls,

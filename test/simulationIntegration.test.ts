@@ -3,19 +3,19 @@
  * through the real parser, runner, scheduler, simulator engine and runtime
  * adapter — then assertions on what actually happened in the terrain.
  *
- * This is the layer `scripts/language-smoke.cjs` cannot reach: that suite uses
+ * This is the layer `scripts/language-smoke.ts` cannot reach: that suite uses
  * a hand-rolled fake runtime, so it proves the interpreter walks the AST but
  * nothing about hamsters moving, grain being picked up, or walls blocking.
  * Here `vor()` really moves a hamster and really throws at a wall.
  *
- * The harness itself lives in `scripts/test-helpers/simulationHarness.mjs` so
+ * The harness itself lives in `scripts/test-helpers/simulationHarness.ts` so
  * it can also be driven from a script over a whole folder of programs.
  */
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
-    runSimulation, terrainFile, DIR_NORTH, DIR_EAST, DIR_SOUTH, DIR_WEST,
-} from '../scripts/test-helpers/simulationHarness.mjs';
+    runSimulation, terrainFile, DIR_NORTH, DIR_EAST, DIR_SOUTH,
+} from '../scripts/test-helpers/simulationHarness.ts';
 
 // ── basic movement and sensing ──────────────────────────────────────────────
 
@@ -528,7 +528,7 @@ test('AtomicBoolean compareAndSet spin loops yield so competing hamsters can mak
 });
 
 test('an unsynchronized shared counter can go wrong where a synchronized one cannot', async () => {
-    const shared = guarded => `
+    const shared = (guarded: boolean) => `
         /*class*/class Counter extends Hamster {
             static int total = 0;
             Counter(int row) { super(row, 0, Hamster.OST, 0); }
@@ -560,7 +560,7 @@ test('an unsynchronized shared counter can go wrong where a synchronized one can
         });
         assert.equal(run.status, 'finished');
         assert.equal(
-            run.scheduler.allThreads()[0].state.staticFields.get('Counter').get('total'), 12,
+            run.scheduler.allThreads()[0].state.staticFields.get('Counter')?.get('total'), 12,
             'the protected counter must be exact on seed ' + seed
         );
     }
@@ -591,7 +591,7 @@ test('a deadlocked concurrent program is reported, not left hanging', async () =
         `,
     });
     assert.equal(run.status, 'deadlocked');
-    assert.match(run.report, /All hamsters are blocked/);
+    assert.match(run.report ?? '', /All hamsters are blocked/);
 });
 
 test('an uncaught error in one hamster does not stop the other from finishing its route', async () => {
@@ -616,7 +616,7 @@ test('an uncaught error in one hamster does not stop the other from finishing it
     assert.equal(run.errors.length, 1, 'the hamster facing the wall died');
     assert.match(run.errors[0], /MauerDa|WallInFront/);
     const survivor = run.hamsters().find(h => h.y === 1 && h.id !== -1);
-    assert.equal(survivor.x, 2, 'the other hamster completed both steps');
+    assert.equal(survivor?.x, 2, 'the other hamster completed both steps');
 });
 
 test('blocking queues, latches, barriers, and exchangers coordinate real hamsters end to end', async () => {
@@ -902,7 +902,7 @@ test('Territorium.getKachel returns one lock object per tile that synchronized b
         });
         assert.deepEqual(run.errors, []);
         assert.equal(
-            run.scheduler.allThreads()[0].state.staticFields.get('Counter').get('total'), 12,
+            run.scheduler.allThreads()[0].state.staticFields.get('Counter')?.get('total'), 12,
             'the tile lock must exclude the other hamster on seed ' + seed
         );
     }

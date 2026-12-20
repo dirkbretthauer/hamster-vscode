@@ -151,11 +151,11 @@
   },
   "scripts": {
     "compile": "webpack",
-    "smoke:language": "node scripts/language-smoke.cjs",
+    "smoke:language": "node scripts/language-smoke.ts",
     "conformance": "node scripts/conformance.cjs",
     "concurrency-corpus": "node scripts/concurrency-corpus.cjs",
     "test:unit": "node --test",
-    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "typecheck": "tsc -p tsconfig.json --noEmit && tsc -p tsconfig.test.json",
     "preview": "node scripts/preview-server.mjs",
     "test": "npm run smoke:language && npm run test:unit",
     "watch": "webpack --watch",

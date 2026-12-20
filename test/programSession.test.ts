@@ -25,7 +25,7 @@ test('reloading the loaded program reports no change, so a paused program keeps 
 
 test('a scheduled tick replaces the pending one, so two drivers never step at once', async () => {
     const session = await createSession();
-    const ran = [];
+    const ran: string[] = [];
     session.scheduleTick(() => ran.push('toolbar'), 0);
     session.scheduleTick(() => ran.push('debugger'), 0);
     assert.equal(session.isTicking(), true);

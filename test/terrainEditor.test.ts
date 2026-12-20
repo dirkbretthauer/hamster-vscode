@@ -1,11 +1,10 @@
-'use strict';
-const vscode = require('../scripts/test-helpers/registerVscodeMock.cjs');
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { loadHostModule } from '../scripts/test-helpers/loadHostModule.ts';
+import vscode from '../scripts/test-helpers/mockVscode.ts';
+import type * as vscodeTypes from 'vscode';
 
-const assert = require('node:assert/strict');
-const { test } = require('node:test');
-
-const { loadTsModule } = require('../scripts/test-helpers/loadTs.cjs');
-const { TerrainEditorProvider } = loadTsModule('src/terrainEditor.ts');
+const { TerrainEditorProvider } = loadHostModule<typeof import('../src/terrainEditor.ts')>('src/terrainEditor.ts');
 
 const BLANK = '2\n1\n  \n';
 const WALL = '2\n1\n# \n';
@@ -15,8 +14,8 @@ const CORN = '2\n1\n*1\n';
  * Opens the terrain editor on a fake `.ter` document. `applyEdit` behaves like VS Code: it
  * resolves after the document changed and its change event fired, a tick later.
  */
-async function openEditor(initialText) {
-    const documentChanges = new vscode.EventEmitter();
+async function openEditor(initialText: string) {
+    const documentChanges = new vscode.EventEmitter<vscodeTypes.TextDocumentChangeEvent>();
     vscode.workspace.onDidChangeTextDocument = documentChanges.event;
     const document = {
         uri: vscode.Uri.file('/terrains/field.ter'),
@@ -25,9 +24,10 @@ async function openEditor(initialText) {
         get lineCount() { return this.text.split('\n').length; },
         lineAt: () => ({ range: { end: new vscode.Position(0, 0) } }),
     };
-    const changeDocument = (text, reason) => {
+    const changeDocument = (text: string, reason: vscodeTypes.TextDocumentChangeReason | undefined) => {
         document.text = text;
-        documentChanges.fire({ document, contentChanges: [{ text }], reason });
+        // The editor reads only the document, the new text and the reason.
+        documentChanges.fire({ document, contentChanges: [{ text }], reason } as unknown as vscodeTypes.TextDocumentChangeEvent);
     };
     vscode.workspace.applyEdit = async edit => {
         await Promise.resolve();
@@ -35,27 +35,31 @@ async function openEditor(initialText) {
         return true;
     };
 
-    const posted = [];
-    let sendToHost = () => {};
+    const posted: string[] = [];
+    let sendToHost: (message: unknown) => void = () => {};
     const noDisposable = { dispose() {} };
     const panel = {
         webview: {
-            asWebviewUri: uri => uri,
+            asWebviewUri: (uri: vscodeTypes.Uri) => uri,
             cspSource: '',
-            onDidReceiveMessage(listener) {
+            onDidReceiveMessage(listener: (message: unknown) => void) {
                 sendToHost = listener;
                 return noDisposable;
             },
-            postMessage(message) {
+            postMessage(message: { terrain: string }) {
                 posted.push(message.terrain);
             },
         },
         onDidDispose: () => noDisposable,
     };
-    const provider = new TerrainEditorProvider({ extensionUri: vscode.Uri.file('/extension') });
-    await provider.resolveCustomTextEditor(document, panel, {});
+    // The fakes carry only the members the editor uses.
+    const provider = new TerrainEditorProvider({ extensionUri: vscode.Uri.file('/extension') } as vscodeTypes.ExtensionContext);
+    await provider.resolveCustomTextEditor(
+        document as unknown as vscodeTypes.TextDocument,
+        panel as unknown as vscodeTypes.WebviewPanel,
+        {} as vscodeTypes.CancellationToken);
     const settle = () => new Promise(resolve => setImmediate(resolve));
-    return { document, posted, changeDocument, settle, sendToHost: message => sendToHost(message) };
+    return { document, posted, changeDocument, settle, sendToHost: (message: unknown) => sendToHost(message) };
 }
 
 test('a rebuilt webview gets the current document, not the text it was opened with', async () => {
