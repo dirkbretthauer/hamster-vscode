@@ -1,7 +1,7 @@
 import * as vscode from 'vscode';
 import { buildSimulatorHtml } from './simulatorHtml';
 import { getNonce, getWebviewSimulatorScriptUri } from './utils';
-import { type TerrainFile, resolveTerrain, terrainFileName } from './terrainResolver';
+import { type TerrainFile, listTerrainFiles, readTerrainFile, resolveTerrain, terrainFileName } from './terrainResolver';
 import { resolveHamsterClassSources } from './hamsterClassResolver';
 import {
     type DebugHostToPanelMessage,
@@ -40,6 +40,9 @@ export class HamsterPanel {
     private _loadedTerrainKey: string | undefined;
     /** The `.ter` file the user loaded on purpose; while set, programs no longer pick the terrain. */
     private _pinnedTerrainUri: vscode.Uri | undefined;
+    /** The files of the terrain list last sent to the webview, by id: the only ones it may select. */
+    private _terrainListUris = new Map<string, vscode.Uri>();
+    private _terrainListVersion = 0;
     /** Editors that currently carry the step highlight decoration, so it can be cleared from all of them. */
     private _decoratedEditors = new Set<vscode.TextEditor>();
     private context: vscode.ExtensionContext;
@@ -63,6 +66,14 @@ export class HamsterPanel {
             msg => this.handleMessage(msg),
             null,
             this.disposables
+        );
+
+        // Content changes don't alter the list, so only creations and deletions refresh it.
+        const terrainWatcher = vscode.workspace.createFileSystemWatcher('**/*.ter', false, true, false);
+        this.disposables.push(
+            terrainWatcher,
+            terrainWatcher.onDidCreate(() => this.refreshTerrainList()),
+            terrainWatcher.onDidDelete(() => this.refreshTerrainList()),
         );
 
         this.panel.onDidDispose(() => {
@@ -115,6 +126,8 @@ export class HamsterPanel {
         if (this._programUri?.toString() === uri?.toString()) return;
         this._programUri = uri;
         this.clearHighlight();
+        // The terrains next to the program head the list.
+        this.refreshTerrainList();
     }
 
     /**
@@ -141,6 +154,7 @@ export class HamsterPanel {
         this._pinnedTerrainUri = terrain.uri;
         this._loadedTerrainKey = undefined;
         this.post({ type: 'loadTerrain', terrain: terrain.content, source: terrainSource(terrain, true) });
+        this.refreshTerrainList();
     }
 
     /** Unpins the terrain, so the current program's `.ter` file (or the default territory) applies again. */
@@ -152,10 +166,54 @@ export class HamsterPanel {
             this._loadedTerrainKey = undefined;
             this.post({ type: 'resetTerrain' });
         }
+        this.refreshTerrainList();
     }
 
     get isTerrainPinned() {
         return this._pinnedTerrainUri !== undefined;
+    }
+
+    /** Sends the terrain picker the workspace's `.ter` files and which one is pinned. */
+    async sendTerrainList() {
+        const version = ++this._terrainListVersion;
+        const files = await listTerrainFiles(this._programUri);
+        if (version !== this._terrainListVersion) return;
+        const pinned = this._pinnedTerrainUri;
+        // A pinned file outside the workspace, or one just deleted, must still show as selected.
+        if (pinned && !files.some(file => file.uri.toString() === pinned.toString())) {
+            files.push({ uri: pinned, label: vscode.workspace.asRelativePath(pinned), isNextToProgram: false });
+        }
+        this._terrainListUris = new Map(files.map(file => [file.uri.toString(), file.uri]));
+        this.post({
+            type: 'terrainList',
+            items: files.map(({ uri, label, isNextToProgram }) => ({ id: uri.toString(), label, isNextToProgram })),
+            selectedId: pinned?.toString() ?? null,
+        });
+    }
+
+    private refreshTerrainList() {
+        this.sendTerrainList().catch(err => console.error('sendTerrainList failed:', err));
+    }
+
+    /** Applies the terrain picker's choice; ids not in the list last sent are ignored. */
+    private async selectTerrain(id: string | null) {
+        // Choosing the program's terrain reloads it even when nothing is pinned, e.g. to drop a New territory.
+        if (id === null) {
+            await this.useAutomaticTerrain();
+            return;
+        }
+        const uri = this._terrainListUris.get(id);
+        if (!uri) {
+            this.refreshTerrainList();
+            return;
+        }
+        try {
+            this.pinTerrain(await readTerrainFile(uri));
+        } catch (error) {
+            vscode.window.showErrorMessage(`Hamster: Could not load the terrain: ${error}`);
+            // Puts the picker back on the terrain that is still loaded.
+            this.refreshTerrainList();
+        }
     }
 
     postCommand(command: SimulatorCommand) {
@@ -212,6 +270,14 @@ export class HamsterPanel {
                 break;
             case 'clearHighlight':
                 this.clearHighlight();
+                break;
+            case 'requestTerrainList':
+                this.refreshTerrainList();
+                break;
+            case 'selectTerrain':
+                this.selectTerrain(msg.id).catch(error => {
+                    vscode.window.showErrorMessage(`Hamster: Could not load the terrain: ${error}`);
+                });
                 break;
         }
     }

@@ -121,7 +121,8 @@ programs (`.ham` files) with an integrated simulator webview, terrain editor, an
     `ProgramSession`: the loaded program, its compile check, start/step/stop, the thread waiting for
     terminal input, and the one tick timer, so the toolbar, the debugger and the test harness drive
     one program the same way), `renderer.ts` (canvas rendering incl. sprite
-    tinting), `debugger.ts` (breakpoints/step/continue/stack/scopes/variables/evaluate), `index.ts`
+    tinting), `debugger.ts` (breakpoints/step/continue/stack/scopes/variables/evaluate),
+    `terrainPicker.ts` (the toolbar's terrain dropdown, filled from the host's `terrainList`), `index.ts`
     (DOM bootstrap, toolbar wiring, `window.addEventListener('message', ...)` dispatch, terminal
     input, zoom/speed controls) — bundled as `dist/webview/hamster-simulator.js`
   - `terrainEditor/` – the terrain editor webview: `engine.ts` (terrain edit state), `renderer.ts`

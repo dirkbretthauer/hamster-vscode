@@ -3,7 +3,7 @@ import { HamsterPanel, type HamsterPanelOptions, stepHighlightDecorationType } f
 import { HamsterDiagnostics } from './diagnostics';
 import { TerrainEditorProvider } from './terrainEditor';
 import { HamsterDebugSession, HamsterDebugConfigurationProvider } from './hamsterDebugSession';
-import { type TerrainFile, readTerrainFile, resolveTerrain } from './terrainResolver';
+import { type TerrainFile, listTerrainFiles, readTerrainFile, resolveTerrain } from './terrainResolver';
 import { resolveHamsterClassSources } from './hamsterClassResolver';
 import { createKeyedDebouncer } from './utils';
 
@@ -164,25 +164,18 @@ async function loadTerrainInSimulator(context: vscode.ExtensionContext, terrainU
     panel.reveal();
 }
 
-/** Lists the workspace's `.ter` files, those in the current program's folder first. */
+/** Asks for one of the workspace's `.ter` files, those next to the active program first. */
 async function pickTerrainFile(): Promise<vscode.Uri | undefined> {
-    const files = await vscode.workspace.findFiles('**/*.ter', '**/node_modules/**');
+    const editor = vscode.window.activeTextEditor;
+    const programUri = editor?.document.languageId === 'hamster' ? editor.document.uri : undefined;
+    const files = await listTerrainFiles(programUri);
     if (files.length === 0) {
         vscode.window.showInformationMessage('Hamster: The workspace contains no .ter terrain files.');
         return undefined;
     }
-    const editor = vscode.window.activeTextEditor;
-    const programFolder = editor?.document.languageId === 'hamster'
-        ? vscode.Uri.joinPath(editor.document.uri, '..').toString()
-        : undefined;
-    const isInProgramFolder = (uri: vscode.Uri) => vscode.Uri.joinPath(uri, '..').toString() === programFolder;
-    const items = files
-        .map(uri => ({
-            uri,
-            label: vscode.workspace.asRelativePath(uri),
-            description: isInProgramFolder(uri) ? 'next to the program' : undefined,
-        }))
-        .sort((a, b) => Number(!!b.description) - Number(!!a.description) || a.label.localeCompare(b.label));
+    const items = files.map(({ uri, label, isNextToProgram }) => ({
+        uri, label, description: isNextToProgram ? 'next to the program' : undefined,
+    }));
     const picked = await vscode.window.showQuickPick(items, { placeHolder: 'Terrain to load into the Hamster simulator' });
     return picked?.uri;
 }

@@ -11,6 +11,7 @@ import { createHamsterRuntime } from './runtime.ts';
 import { createSimulatorRenderer, hamsterLogColor, DEFAULT_CELL_SIZE, ZOOM_STEP } from './renderer.ts';
 import { createDebuggerController } from './debugger.ts';
 import { createProgramSession } from './session.ts';
+import { createTerrainPicker } from './terrainPicker.ts';
 import type { HamsterLanguageError } from '../../../lang/hamster-lexer.ts';
 import { eventToCell, updateHoverText, readCornAmount, type Cell } from '../shared/terrainHitTest.ts';
 import { formatUncaughtError, RunnerPause } from '../../../lang/hamster-runner.ts';
@@ -26,9 +27,6 @@ const MAX_COMMAND_DELAY_MS = 1000;
 /** Size of the territory the reference simulator starts with (`SimulationModel`). */
 const STARTUP_TERRAIN_WIDTH = 14;
 const STARTUP_TERRAIN_HEIGHT = 10;
-
-const PINNED_TERRAIN_TOOLTIP = 'Pinned: stays loaded when you switch programs. ' +
-    'Run "Hamster: Use the Program\'s Terrain in Simulator" to load the program\'s terrain again.';
 
 export function bootstrap() {
     const vscodeApi = acquireVsCodeApi<PanelToHostMessage>();
@@ -46,7 +44,10 @@ export function bootstrap() {
     const zoomValue = document.getElementById('zoom-value')!;
     const resetButton = document.getElementById('btn-reset') as HTMLButtonElement;
     const mouthInput = document.getElementById('mouth-amount') as HTMLInputElement;
-    const terrainNameEl = document.getElementById('terrain-name')!;
+    const terrainPicker = createTerrainPicker(
+        document.getElementById('terrain-select') as HTMLSelectElement,
+        id => vscodeApi.postMessage({ type: 'selectTerrain', id }),
+    );
 
     const initialDataEl = document.getElementById('initial-data');
     const assetsUri = initialDataEl ? initialDataEl.getAttribute('data-assets-uri') : '';
@@ -421,7 +422,7 @@ export function bootstrap() {
         doStop();
         initEngine(w, h);
         clearLog();
-        showTerrainName('New territory', 'Not saved to a file');
+        terrainPicker.showNewTerritory();
         statusEl.textContent = 'New terrain ' + w + '\u00d7' + h;
         updateResetButton();
     });
@@ -493,7 +494,7 @@ export function bootstrap() {
             case 'loadTerrain':
                 doStop();
                 if (loadTerrainOrReport(msg.terrain)) {
-                    showTerrainSource(msg.source);
+                    terrainPicker.showLoaded(msg.source);
                     statusEl.textContent = 'Terrain loaded';
                 }
                 updateResetButton();
@@ -501,9 +502,12 @@ export function bootstrap() {
             case 'resetTerrain':
                 doStop();
                 initEngine(STARTUP_TERRAIN_WIDTH, STARTUP_TERRAIN_HEIGHT);
-                showDefaultTerrainName();
+                terrainPicker.showLoaded(null);
                 statusEl.textContent = 'Terrain reset to default';
                 updateResetButton();
+                break;
+            case 'terrainList':
+                terrainPicker.setList(msg.items, msg.selectedId);
                 break;
             case 'command':
                 handleCommand(msg.command);
@@ -540,30 +544,10 @@ export function bootstrap() {
         }
     }
 
-    /** Names the territory, so the user can tell whether it follows the program or stays pinned. */
-    function showTerrainName(text: string, tooltip: string) {
-        terrainNameEl.textContent = text;
-        terrainNameEl.title = tooltip;
-    }
-
-    function showTerrainSource(source: TerrainSource) {
-        if (source.pinned) {
-            showTerrainName('\u{1F4CC} ' + source.name, PINNED_TERRAIN_TOOLTIP);
-        } else {
-            showTerrainName(source.name + ' (from program)', 'The .ter file that belongs to the program');
-        }
-    }
-
-    function showDefaultTerrainName() {
-        showTerrainName('Default territory', 'The program has no .ter file');
-    }
-
     initEngine(STARTUP_TERRAIN_WIDTH, STARTUP_TERRAIN_HEIGHT);
-    if (initialTerrain && loadTerrainOrReport(initialTerrain) && initialTerrainSource) {
-        showTerrainSource(initialTerrainSource);
-    } else {
-        showDefaultTerrainName();
-    }
+    const isInitialTerrainLoaded = !!initialTerrain && loadTerrainOrReport(initialTerrain);
+    terrainPicker.showLoaded(isInitialTerrainLoaded ? initialTerrainSource : null);
+    vscodeApi.postMessage({ type: 'requestTerrainList' });
 }
 
 bootstrap();

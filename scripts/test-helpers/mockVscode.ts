@@ -2,8 +2,8 @@
  * Minimal, filesystem-backed stand-in for the `vscode` module, covering only
  * the surface the tested host modules use (`Uri`, `workspace.fs`,
  * `workspace.saveAll`, `EventEmitter`, and the edit types). Tests replace
- * `workspace.applyEdit`/`onDidChangeTextDocument` and `window.createWebviewPanel`
- * with fakes. Lets the host
+ * `workspace.applyEdit`/`onDidChangeTextDocument`/`findFiles` and
+ * `window.createWebviewPanel` with fakes. Lets the host
  * modules be unit tested against a real temp directory without a full
  * Extension Host.
  */
@@ -93,6 +93,7 @@ const vscode = {
     FileType,
     Uri: {
         file: (p: string) => makeUri(p),
+        parse: (value: string) => makeUri(decodeURIComponent(new URL(value).pathname)),
         joinPath: (base: vscodeTypes.Uri, ...segments: string[]) => makeUri(path.join(base.fsPath, ...segments)),
     },
     workspace: {
@@ -101,6 +102,14 @@ const vscode = {
         applyEdit: async (_edit: WorkspaceEdit): Promise<boolean> => true,
         /** Replaced by tests that change documents. */
         onDidChangeTextDocument: new EventEmitter<vscodeTypes.TextDocumentChangeEvent>().event,
+        /** Replaced by tests that list workspace files. */
+        findFiles: async (): Promise<vscodeTypes.Uri[]> => [],
+        asRelativePath: (uri: vscodeTypes.Uri) => uri.fsPath,
+        createFileSystemWatcher: () => ({
+            onDidCreate: new EventEmitter<vscodeTypes.Uri>().event,
+            onDidDelete: new EventEmitter<vscodeTypes.Uri>().event,
+            dispose() {},
+        }),
         async saveAll() {
             return true;
         },
