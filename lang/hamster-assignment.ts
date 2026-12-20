@@ -39,24 +39,24 @@ export function createAssignment(interpreter: Pick<Interpreter, 'evalExpressionG
             const receiver = thisInstance(state);
             const isLocal = hasLocalVariable(state, targetNode.name);
             const fieldOwner = !isLocal && receiver
-                ? findInstanceFieldOwner(state, currentClassName(state), targetNode.name)
+                ? findInstanceFieldOwner(state.program, currentClassName(state), targetNode.name)
                 : null;
             const staticOwner = !isLocal && !fieldOwner
-                ? findStaticFieldOwner(state, currentClassName(state), targetNode.name)
+                ? findStaticFieldOwner(state.program, currentClassName(state), targetNode.name)
                 : null;
             // A field owner is only found for a receiver; a static owner always has its static field map.
             return {
                 get: () => fieldOwner
                     ? receiver!.__fieldScopes[fieldOwner][targetNode.name]
                     : staticOwner
-                        ? state.staticFields.get(staticOwner)!.get(targetNode.name)
+                        ? state.program.staticFields.get(staticOwner)!.get(targetNode.name)
                         : getVariable(state, targetNode.name),
                 set: value => {
                     if (fieldOwner) {
                         receiver!.__fieldScopes[fieldOwner][targetNode.name] = value;
                         receiver!.fields[targetNode.name] = value;
                     } else if (staticOwner) {
-                        state.staticFields.get(staticOwner)!.set(targetNode.name, value);
+                        state.program.staticFields.get(staticOwner)!.set(targetNode.name, value);
                     } else {
                         assignVariable(state, targetNode.name, value);
                     }
@@ -75,7 +75,7 @@ export function createAssignment(interpreter: Pick<Interpreter, 'evalExpressionG
             if (targetNode.object?.type === ASTNodeType.SuperExpression) {
                 receiver = getVariable(state, 'this');
                 // currentClassName is null outside a class, which the map simply does not contain.
-                fieldStartClass = state.classes.get(currentClassName(state)!)?.superClass;
+                fieldStartClass = state.program.classes.get(currentClassName(state)!)?.superClass;
             } else {
                 receiver = yield* evalExpressionGen(targetNode.object, state, callDepth);
                 if (targetNode.object?.type === ASTNodeType.ThisExpression) {
@@ -85,7 +85,7 @@ export function createAssignment(interpreter: Pick<Interpreter, 'evalExpressionG
             if (receiver == null) throw nullPointerException('Cannot assign field ' + targetNode.property);
             const object = receiver;
             if (isClassReference(object)) {
-                const staticOwner = findStaticFieldOwner(state, object.name, targetNode.property);
+                const staticOwner = findStaticFieldOwner(state.program, object.name, targetNode.property);
                 if (staticOwner) {
                     yield* initializeClassGen(state, staticOwner, callDepth, targetNode.loc);
                 }
@@ -99,14 +99,14 @@ export function createAssignment(interpreter: Pick<Interpreter, 'evalExpressionG
                 ),
                 set: value => {
                     if (isClassReference(object)) {
-                        const owner = findStaticFieldOwner(state, object.name, targetNode.property);
+                        const owner = findStaticFieldOwner(state.program, object.name, targetNode.property);
                         if (owner) {
-                            state.staticFields.get(owner)!.set(targetNode.property, value);
+                            state.program.staticFields.get(owner)!.set(targetNode.property, value);
                             return;
                         }
                     }
                     const fieldOwner = findInstanceFieldOwner(
-                        state,
+                        state.program,
                         fieldStartClass || declaredClassName(object),
                         targetNode.property
                     );
@@ -120,8 +120,8 @@ export function createAssignment(interpreter: Pick<Interpreter, 'evalExpressionG
                         fields[targetNode.property] = value;
                         return;
                     }
-                    if (typeof state.runtime.setMember === 'function') {
-                        const handled = state.runtime.setMember(object, targetNode.property, value, state.functions);
+                    if (typeof state.program.runtime.setMember === 'function') {
+                        const handled = state.program.runtime.setMember(object, targetNode.property, value, state.program.functions);
                         if (handled === true) {
                             return;
                         }

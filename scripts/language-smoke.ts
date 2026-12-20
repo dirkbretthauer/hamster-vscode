@@ -223,7 +223,7 @@ function runProgram(source: string, runtime: RuntimeAdapter = createRuntime()) {
         [helperClassModule]
     );
     assert.deepEqual(separateClassProgram.classes, []);
-    assert.equal(separateClassState.ast, separateClassProgram);
+    assert.equal(separateClassState.program.ast, separateClassProgram);
     while (runner.executeRunnerStep(separateClassState)) { /* run to the end */ }
     assert.equal(separateClassState.scopes[0].get('result'), 42);
 
@@ -269,7 +269,7 @@ function runProgram(source: string, runtime: RuntimeAdapter = createRuntime()) {
     while (runner.executeRunnerStep(lazyInitializationState)) { /* run to the end */ }
     assert.deepEqual(initializationOrder, ['markBase', 'markChild', 'markConstructed']);
     assert.equal(lazyInitializationState.scopes[0].get('result'), 20);
-    assert.equal(lazyInitializationState.classInitialization.get('Unused')?.status, 'uninitialized');
+    assert.equal(lazyInitializationState.program.classInitialization.get('Unused')?.status, 'uninitialized');
 
     const incompleteProgram = parser.parseProgram('int result = 1;', {
         requireMain: false,
@@ -1563,10 +1563,9 @@ function runProgram(source: string, runtime: RuntimeAdapter = createRuntime()) {
     );
     while (runner.executeRunnerStep(splitState)) { /* run to the end */ }
     assert.equal(splitState.scopes[0].get('total'), 7);
-    assert.equal(splitState.scopes[0], splitState.programState.globalScope,
+    assert.equal(splitState.scopes[0], splitState.program.globalScope,
         'scopes[0] must be the shared globals Map, not a copy');
-    assert.equal(splitState.staticFields, splitState.programState.staticFields);
-    assert.equal(splitState.programState.scheduler, null,
+    assert.equal(splitState.program.scheduler, null,
         'no scheduler is attached unless the caller injects one');
 
     // A program that starts no hamster behaves exactly as before, including the

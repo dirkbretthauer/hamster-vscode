@@ -81,24 +81,24 @@ export function resolveIdentifierValue(state: ThreadState, name: string): unknow
     }
     const receiver = thisInstance(state);
     const fieldOwner = receiver
-        ? findInstanceFieldOwner(state, currentClassName(state), name)
+        ? findInstanceFieldOwner(state.program, currentClassName(state), name)
         : null;
     if (fieldOwner && receiver?.__fieldScopes[fieldOwner]) {
         return receiver.__fieldScopes[fieldOwner][name];
     }
-    const staticOwner = findStaticFieldOwner(state, currentClassName(state), name);
+    const staticOwner = findStaticFieldOwner(state.program, currentClassName(state), name);
     if (staticOwner) {
-        return state.staticFields.get(staticOwner)!.get(name);
+        return state.program.staticFields.get(staticOwner)!.get(name);
     }
     if (state.scopes[0]?.has(name)) {
         return state.scopes[0].get(name);
     }
-    if (state.classes.has(name)) {
+    if (state.program.classes.has(name)) {
         const classReference: ClassReference = { __kind: 'class', name };
         return classReference;
     }
-    if (typeof state.runtime.resolveIdentifier === 'function') {
-        const resolved = state.runtime.resolveIdentifier(name, state.functions);
+    if (typeof state.program.runtime.resolveIdentifier === 'function') {
+        const resolved = state.program.runtime.resolveIdentifier(name, state.program.functions);
         if (resolved !== undefined) {
             return resolved;
         }
@@ -127,13 +127,13 @@ export function readMemberValue(
         return value.length;
     }
     if (isClassReference(value)) {
-        const owner = findStaticFieldOwner(state, value.name, property);
+        const owner = findStaticFieldOwner(state.program, value.name, property);
         if (owner) {
-            return state.staticFields.get(owner)!.get(property);
+            return state.program.staticFields.get(owner)!.get(property);
         }
     }
     const fieldOwner = findInstanceFieldOwner(
-        state,
+        state.program,
         startClass || declaredClassName(value),
         property
     );
@@ -144,8 +144,8 @@ export function readMemberValue(
     if (fields && Object.prototype.hasOwnProperty.call(fields, property)) {
         return fields[property];
     }
-    if (typeof state.runtime.getMember === 'function') {
-        const resolved = state.runtime.getMember(value, property, state.functions);
+    if (typeof state.program.runtime.getMember === 'function') {
+        const resolved = state.program.runtime.getMember(value, property, state.program.functions);
         if (resolved !== undefined) {
             return resolved;
         }

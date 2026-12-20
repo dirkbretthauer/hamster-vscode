@@ -96,11 +96,11 @@ function synchronizedMethodLock(
     receiver: unknown,
     className: string | null | undefined
 ): unknown {
-    if (!state.scheduler) return null;
+    if (!state.program.scheduler) return null;
     if (!(fn.modifiers || []).includes('synchronized')) return null;
     if (receiver != null) return receiver;
     const owner = className || fn.owner;
-    return owner ? classLiteralFor(state, owner) : null;
+    return owner ? classLiteralFor(state.program, owner) : null;
 }
 
 function stringifyReceiver(receiver: unknown): string {
@@ -129,7 +129,7 @@ export function createCalls(interpreter: Interpreter) {
                 const receiver = getVariable(state, 'this');
                 const currentClass = currentClassName(state);
                 // Outside a class the name is null, which the map simply does not contain.
-                const superClass = state.classes.get(currentClass!)?.superClass;
+                const superClass = state.program.classes.get(currentClass!)?.superClass;
                 if (!superClass) {
                     throw new Error('Class ' + currentClass + ' has no superclass method ' + methodName);
                 }
@@ -149,7 +149,7 @@ export function createCalls(interpreter: Interpreter) {
 
             // Compatibility: static class calls → user functions
             if (isClassReference(receiver)) {
-                const fn = findMethod(state, receiver.name, methodName, args.length, true);
+                const fn = findMethod(state.program, receiver.name, methodName, args.length, true);
                 if (fn) {
                     // A method found on a class always names its owner.
                     yield* initializeClassGen(state, fn.owner!, callDepth, node.loc);
@@ -159,8 +159,8 @@ export function createCalls(interpreter: Interpreter) {
             }
 
             const receiverClass = declaredClassName(receiver);
-            if (receiverClass && state.classes.has(receiverClass)) {
-                const fn = findMethod(state, receiverClass, methodName, args.length, false);
+            if (receiverClass && state.program.classes.has(receiverClass)) {
+                const fn = findMethod(state.program, receiverClass, methodName, args.length, false);
                 if (fn) {
                     yield { kind: 'call', name: fn.name, loc: node.loc || null };
                     return yield* invokeUserFunctionGen(
@@ -191,7 +191,7 @@ export function createCalls(interpreter: Interpreter) {
         const receiver = tryGetVariable(state, 'this');
         const activeClass = declaredClassName(receiver) || currentClassName(state);
         if (activeClass) {
-            const method = findMethod(state, activeClass, calleeName, args.length, receiver == null);
+            const method = findMethod(state.program, activeClass, calleeName, args.length, receiver == null);
             if (method) {
                 yield { kind: 'call', name: method.name, loc: node.loc || null };
                 return yield* invokeUserFunctionGen(
@@ -203,7 +203,7 @@ export function createCalls(interpreter: Interpreter) {
                     method.owner
                 );
             }
-            if (receiver && classHasNativeHamsterBase(state, activeClass) &&
+            if (receiver && classHasNativeHamsterBase(state.program, activeClass) &&
                 (isKnownBuiltinName(calleeName) || isHamsterInstruction(calleeName))) {
                 return yield* invokeInstanceMethodGen(
                     receiver, calleeName, args, state, callDepth, activeClass, node.loc
@@ -211,8 +211,8 @@ export function createCalls(interpreter: Interpreter) {
             }
             // An inherited library method, such as `availablePermits()` in a Semaphore subclass.
             // Built-in functions like `schreib` and the program's own top-level functions keep their meaning.
-            if (receiver && !isKnownBuiltinName(calleeName) && !hasTopLevelFunction(state, calleeName) &&
-                classHasLibraryBase(state, activeClass)) {
+            if (receiver && !isKnownBuiltinName(calleeName) && !hasTopLevelFunction(state.program, calleeName) &&
+                classHasLibraryBase(state.program, activeClass)) {
                 return yield* invokeInstanceMethodGen(
                     receiver, calleeName, args, state, callDepth, activeClass, node.loc
                 );
@@ -220,7 +220,7 @@ export function createCalls(interpreter: Interpreter) {
         }
 
         // User-defined function takes priority
-        const candidates = topLevelFunctions(state, calleeName);
+        const candidates = topLevelFunctions(state.program, calleeName);
         const fn = selectByArity(candidates, args.length);
         if (fn) {
             // Stop on the call site so the debugger highlights the
@@ -244,7 +244,7 @@ export function createCalls(interpreter: Interpreter) {
             yield { kind: 'instruction', name: calleeName, loc: node.loc || null };
         }
 
-        return yield* callRuntimeWithInputGen(() => state.runtime.callBuiltin(calleeName, args, state.functions));
+        return yield* callRuntimeWithInputGen(() => state.program.runtime.callBuiltin(calleeName, args, state.program.functions));
     }
 
     // ---------------------------------------------------------------------------
@@ -289,7 +289,7 @@ export function createCalls(interpreter: Interpreter) {
         // object per class, so class-level locking needs no special case.
         // A lock is only chosen when a scheduler is attached.
         const lock = synchronizedMethodLock(fn, state, receiver, className);
-        if (lock) yield* state.scheduler!.locks.enterMonitor(lock);
+        if (lock) yield* state.program.scheduler!.locks.enterMonitor(lock);
         try {
             if (!fn.body) {
                 throw new Error('Cannot invoke abstract method ' + fn.name);
@@ -303,7 +303,7 @@ export function createCalls(interpreter: Interpreter) {
             recordErrorStack(error, state);
             throw error;
         } finally {
-            if (lock) state.scheduler!.locks.exitMonitor(lock);
+            if (lock) state.program.scheduler!.locks.exitMonitor(lock);
             state.scopes.pop();
             state.frames.pop();
         }
@@ -318,7 +318,7 @@ export function createCalls(interpreter: Interpreter) {
         startClass: string | null | undefined,
         loc: SourceLocation | null | undefined
     ): RunnerGenerator<unknown> {
-        const method = findMethod(state, startClass, methodName, args.length, false);
+        const method = findMethod(state.program, startClass, methodName, args.length, false);
         if (method) {
             yield { kind: 'call', name: method.name, loc: loc || null };
             return yield* invokeUserFunctionGen(
@@ -344,7 +344,7 @@ export function createCalls(interpreter: Interpreter) {
     ): RunnerGenerator<unknown> {
         if (methodName === 'getClass' && args.length === 0 && runtimeTypeName(receiver)) {
             // Checked just above.
-            return classLiteralFor(state, runtimeTypeName(receiver)!);
+            return classLiteralFor(state.program, runtimeTypeName(receiver)!);
         }
 
         if (isClassReference(receiver) && receiver.name === 'Thread') {
@@ -369,14 +369,14 @@ export function createCalls(interpreter: Interpreter) {
         if (isEnumConstant(receiver)) {
             return invokeEnumMethod(receiver, methodName, args);
         }
-        if (isClassReference(receiver) && state.classes.get(receiver.name)?.isEnum) {
-            return invokeEnumStaticMethod(state, receiver.name, methodName, args);
+        if (isClassReference(receiver) && state.program.classes.get(receiver.name)?.isEnum) {
+            return invokeEnumStaticMethod(state.program, receiver.name, methodName, args);
         }
 
         if (isBuiltinException(receiver)) {
             return invokeExceptionMethod(receiver, methodName, args);
         }
-        if (declaredClassName(receiver) && exceptionMatchesType(receiver, 'Throwable', state)) {
+        if (declaredClassName(receiver) && exceptionMatchesType(receiver, 'Throwable', state.program)) {
             // An instance of a user exception class, which carries its message and cause like a built-in one.
             return invokeExceptionMethod(receiver as ExceptionValue, methodName, args);
         }
@@ -388,11 +388,11 @@ export function createCalls(interpreter: Interpreter) {
         }
 
         return yield* callRuntimeWithInputGen(() => {
-            if (typeof state.runtime.callMethod === 'function') {
-                return state.runtime.callMethod(receiver, methodName, args, state.functions);
+            if (typeof state.program.runtime.callMethod === 'function') {
+                return state.program.runtime.callMethod(receiver, methodName, args, state.program.functions);
             }
             const fallbackName = stringifyReceiver(receiver) + '.' + methodName;
-            return state.runtime.callBuiltin(fallbackName, args, state.functions);
+            return state.program.runtime.callBuiltin(fallbackName, args, state.program.functions);
         });
     }
 

@@ -161,11 +161,11 @@ function* javaValuesEqualGen(
     if (wanted == null || existing == null || typeof wanted !== 'object') return false;
 
     const wantedType = runtimeTypeName(wanted);
-    if (!wantedType || !findMethod(state, wantedType, 'equals', 1, false)) return false;
+    if (!wantedType || !findMethod(state.program, wantedType, 'equals', 1, false)) return false;
     if (isHashBased) {
         const existingType = runtimeTypeName(existing);
-        if (!existingType || !findMethod(state, wantedType, 'hashCode', 0, false) ||
-            !findMethod(state, existingType, 'hashCode', 0, false)) {
+        if (!existingType || !findMethod(state.program, wantedType, 'hashCode', 0, false) ||
+            !findMethod(state.program, existingType, 'hashCode', 0, false)) {
             return false;
         }
         const wantedHash = yield* invokeInstanceMethodGen(

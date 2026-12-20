@@ -220,40 +220,21 @@ export function createProgramState(
 }
 
 /** Fields every thread reads from the one shared program state. */
-const SHARED_STATE_FIELDS: (keyof ProgramState)[] = [
-    'ast', 'functions', 'classes', 'staticFields', 'staticInitializers',
-    'staticInitializersByClass', 'classInitialization', 'runtime',
-    'classLiterals', 'enumConstants', 'globalScope', 'monitors', 'scheduler', 'invokeObjectMethodGen',
-];
-
 /**
- * Build the per-thread half of the runner state: the shared program fields by
- * reference, plus this thread's own registers. Because the runner threads
- * `state` through every generator as an explicit parameter, a thread with its
- * own state object needs no changes to any generator body.
- *
- * `scopes[0]` is the *same* Map as `programState.globalScope` — copying it
- * would silently fork the globals.
+ * Build a thread's own state on top of the shared program. `scopes[0]` is the
+ * *same* Map as `program.globalScope` — copying it would silently fork the globals.
  */
-function makeThreadState(programState: ProgramState): ThreadState {
-    // The shared fields are defined as getters just below; the thread's own fields follow.
-    const state = {} as ThreadState;
-    for (const field of SHARED_STATE_FIELDS) {
-        Object.defineProperty(state, field, {
-            get: () => programState[field],
-            enumerable: true,
-            configurable: true,
-        });
-    }
-    state.programState = programState;
-    state.scopes = [programState.globalScope];
-    state.frames = [];
-    state.finished = false;
-    state.lastInstruction = null;
-    state.generator = null;
-    state.thread = null;
-    state.loopProgress = 0;
-    return state;
+function makeThreadState(program: ProgramState): ThreadState {
+    return {
+        program,
+        scopes: [program.globalScope],
+        frames: [],
+        finished: false,
+        lastInstruction: null,
+        generator: null,
+        thread: null,
+        loopProgress: 0,
+    };
 }
 
 /**
@@ -315,7 +296,7 @@ export function* invokeObjectMethodGen(
     state: ThreadState
 ): RunnerGenerator<unknown> {
     const className = declaredClassName(receiver);
-    if (!className || !findMethod(state, className, methodName, args.length, false)) {
+    if (!className || !findMethod(state.program, className, methodName, args.length, false)) {
         throw new Error((className || libraryClassName(receiver) || 'object') + ' does not implement ' +
             methodName + '()');
     }
@@ -540,7 +521,7 @@ function* executeStatementGen(
                 }
                 // Java writes enum case labels unqualified (`case NORD:`), resolved against the switched enum.
                 const caseValue = isEnumConstant(discriminant) && switchCase.test.type === ASTNodeType.Identifier
-                    ? enumConstantNamed(state, discriminant.__className, switchCase.test.name)
+                    ? enumConstantNamed(state.program, discriminant.__className, switchCase.test.name)
                     : yield* evalExpressionGen(switchCase.test, state, callDepth);
                 if (javaEquals(discriminant, caseValue)) {
                     startIndex = i;
@@ -577,17 +558,17 @@ function* executeStatementGen(
             if (lock == null) {
                 throw javaException('NullPointerException', 'Cannot enter synchronized block on null');
             }
-            if (!state.scheduler) {
+            if (!state.program.scheduler) {
                 // No scheduler attached (debugger evaluation): nothing to exclude.
                 return yield* executeStatementGen(node.body, state, callDepth);
             }
-            yield* state.scheduler.locks.enterMonitor(lock);
+            yield* state.program.scheduler.locks.enterMonitor(lock);
             try {
                 return yield* executeStatementGen(node.body, state, callDepth);
             } finally {
                 // Released on every exit path, including an exception unwinding
                 // out of the section or the thread being terminated.
-                state.scheduler.locks.exitMonitor(lock);
+                state.program.scheduler.locks.exitMonitor(lock);
             }
         }
 
@@ -654,7 +635,7 @@ function* executeTryStatementGen(
     if (outcome.threw && outcome.error instanceof HamsterLanguageException) {
         const handler = node.handlers.find(candidate =>
             // Checked just above; the callback cannot see that narrowing of a reassigned variable.
-            exceptionMatchesType((outcome.error as HamsterLanguageException).value, candidate.paramType, state)
+            exceptionMatchesType((outcome.error as HamsterLanguageException).value, candidate.paramType, state.program)
         );
         if (handler) {
             outcome = yield* captureOutcomeGen(
@@ -754,7 +735,7 @@ function* evalExpressionGen(node: VariableInitializer, state: ThreadState, callD
         }
 
         case ASTNodeType.InstanceofExpression:
-            return isInstanceOf(yield* evalExpressionGen(node.argument, state, callDepth), node, state);
+            return isInstanceOf(yield* evalExpressionGen(node.argument, state, callDepth), node, state.program);
 
         case ASTNodeType.ArrayInitializer: {
             const elements: unknown[] = [];
@@ -765,10 +746,10 @@ function* evalExpressionGen(node: VariableInitializer, state: ThreadState, callD
         }
 
         case ASTNodeType.ClassLiteral:
-            return classLiteralFor(state, node.typeName);
+            return classLiteralFor(state.program, node.typeName);
 
         case ASTNodeType.CastExpression:
-            return castValue(yield* evalExpressionGen(node.argument, state, callDepth), node, state);
+            return castValue(yield* evalExpressionGen(node.argument, state, callDepth), node, state.program);
 
         case ASTNodeType.BinaryExpression:
             return yield* evalBinaryExpressionGen(node, state, callDepth);
@@ -835,7 +816,7 @@ function* evalMemberExpressionGen(node: MemberExpression, state: ThreadState, ca
     if (node.object?.type === ASTNodeType.SuperExpression) {
         const receiver = getVariable(state, 'this');
         // Outside a class the name is null, which the map simply does not contain.
-        const superClass = state.classes.get(currentClassName(state)!)?.superClass;
+        const superClass = state.program.classes.get(currentClassName(state)!)?.superClass;
         return readMemberValue(state, receiver, node.property, superClass);
     }
     const receiver = yield* evalExpressionGen(node.object, state, callDepth);
@@ -843,7 +824,7 @@ function* evalMemberExpressionGen(node: MemberExpression, state: ThreadState, ca
         ? currentClassName(state)
         : null;
     if (isClassReference(receiver)) {
-        const owner = findStaticFieldOwner(state, receiver.name, node.property);
+        const owner = findStaticFieldOwner(state.program, receiver.name, node.property);
         if (owner) yield* initializeClassGen(state, owner, callDepth, node.loc);
     }
     return readMemberValue(state, receiver, node.property, lexicalClass);
