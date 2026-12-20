@@ -16,7 +16,9 @@ import type { HamsterLanguageError } from '../../../lang/hamster-lexer.ts';
 import { eventToCell, updateHoverText, readCornAmount, type Cell } from '../shared/terrainHitTest.ts';
 import { formatUncaughtError, RunnerPause } from '../../../lang/hamster-runner.ts';
 import { STEPS_PER_MILLISECOND, type StepResult } from '../../../lang/hamster-scheduler.ts';
-import { isHostToPanelMessage, type PanelToHostMessage, type TerrainSource } from '../../webviewProtocol.ts';
+import {
+    isHostToPanelMessage, type HostToPanelMessage, type PanelToHostMessage, type TerrainSource,
+} from '../../webviewProtocol.ts';
 
 /** Like the reference's log, drop the oldest lines once the text exceeds this many characters. */
 const LOG_CHARACTER_LIMIT = 20000;
@@ -152,6 +154,8 @@ export function bootstrap() {
 
     /** Whether the territory has edits made in the simulator that no file has. */
     let isTerrainEdited = false;
+    /** A reload of the terrain's changed file, held because loading it would end the running program. */
+    let deferredTerrainLoad: Extract<HostToPanelMessage, { type: 'loadTerrain' }> | null = null;
     /** Whether the territory came from a `.ter` file, which Save writes back to; otherwise Save asks for one. */
     let hasTerrainFile = false;
 
@@ -179,6 +183,31 @@ export function bootstrap() {
         saveTerrainButton.disabled = saveTerrainAsButton.disabled = saveBlocked !== null;
         saveTerrainButton.title = saveBlocked ?? 'Save the territory to its .ter file';
         saveTerrainAsButton.title = saveBlocked ?? 'Save the territory to another .ter file';
+        // Every change of the run state passes here, including the program ending or being stopped.
+        if (deferredTerrainLoad && !isProgramActive()) {
+            const load = deferredTerrainLoad;
+            deferredTerrainLoad = null;
+            loadTerrainMessage(load);
+        }
+    }
+
+    function loadTerrainMessage(msg: Extract<HostToPanelMessage, { type: 'loadTerrain' }>) {
+        if (msg.isFileChange && isProgramActive()) {
+            deferredTerrainLoad = msg;
+            terrainPicker.setReloadPending(true);
+            statusEl.textContent = msg.source.name + ' changed; it reloads when the program stops';
+            return;
+        }
+        deferredTerrainLoad = null;
+        terrainPicker.setReloadPending(false);
+        doStop();
+        if (loadTerrainOrReport(msg.terrain)) {
+            terrainPicker.showLoaded(msg.source);
+            hasTerrainFile = true;
+            setTerrainEdited(false);
+            statusEl.textContent = msg.isFileChange ? msg.source.name + ' changed and was reloaded' : 'Terrain loaded';
+        }
+        updateRunStateButtons();
     }
 
     function saveTerrain(saveAs: boolean) {
@@ -537,16 +566,11 @@ export function bootstrap() {
                 break;
             }
             case 'loadTerrain':
-                doStop();
-                if (loadTerrainOrReport(msg.terrain)) {
-                    terrainPicker.showLoaded(msg.source);
-                    hasTerrainFile = true;
-                    setTerrainEdited(false);
-                    statusEl.textContent = 'Terrain loaded';
-                }
-                updateRunStateButtons();
+                loadTerrainMessage(msg);
                 break;
             case 'resetTerrain':
+                deferredTerrainLoad = null;
+                terrainPicker.setReloadPending(false);
                 doStop();
                 initEngine(STARTUP_TERRAIN_WIDTH, STARTUP_TERRAIN_HEIGHT);
                 terrainPicker.showLoaded(null);

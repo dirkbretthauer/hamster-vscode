@@ -63,7 +63,11 @@ export interface TerrainListItem {
 
 export type HostToPanelMessage =
     | { type: 'loadProgram'; source: string; classSources: string[] }
-    | { type: 'loadTerrain'; terrain: string; source: TerrainSource }
+    /**
+     * `isFileChange` marks a reload because the terrain's file changed, not because the user chose a
+     * terrain; the webview holds it until a running program ends.
+     */
+    | { type: 'loadTerrain'; terrain: string; source: TerrainSource; isFileChange?: boolean }
     /** `selectedId` is the pinned terrain's id, or null while the program's terrain applies. */
     | { type: 'terrainList'; items: TerrainListItem[]; selectedId: string | null }
     /** Asks the webview to save its territory, as its Save buttons do; it may refuse while a program has run. */
@@ -212,7 +216,8 @@ export const isPanelToHostMessage = createMessageGuard<PanelToHostMessage>({
 /** Validates a message the extension host posts to the simulator webview. */
 export const isHostToPanelMessage = createMessageGuard<HostToPanelMessage>({
     'loadProgram': message => isString(message.source) && isArrayOf(message.classSources, isString),
-    'loadTerrain': message => isString(message.terrain) && isTerrainSource(message.source),
+    'loadTerrain': message => isString(message.terrain) && isTerrainSource(message.source) &&
+        isOptional(message.isFileChange, value => typeof value === 'boolean'),
     'resetTerrain': always,
     'terrainList': message => isArrayOf(message.items, isTerrainListItem) &&
         (message.selectedId === null || isString(message.selectedId)),

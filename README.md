@@ -22,6 +22,8 @@ To use another terrain, pick it in the terrain dropdown at the start of the simu
 
 Edits made in the simulator (walls, corn, the hamster, or a New territory) are marked ● in the dropdown. **Save** writes them to the terrain's `.ter` file and **Save As...** to another file, which the simulator then keeps. A run changes the territory, so saving waits until the program has stopped and **Reset** has restored the territory from before the run.
 
+The simulator follows changes to the terrain's file, from the terrain editor (even before saving) or from other tools. While a program runs, it reloads the file once the program stops (↻ in the dropdown). If the simulator has unsaved edits of its own, it asks before reloading.
+
 ## Commands
 
 | Command | Description |

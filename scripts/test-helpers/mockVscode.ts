@@ -113,8 +113,10 @@ const vscode = {
         /** Replaced by tests that list workspace files. */
         findFiles: async (): Promise<vscodeTypes.Uri[]> => [],
         asRelativePath: (uri: vscodeTypes.Uri) => uri.fsPath,
+        /** Replaced by tests that change files on disk. */
         createFileSystemWatcher: () => ({
             onDidCreate: new EventEmitter<vscodeTypes.Uri>().event,
+            onDidChange: new EventEmitter<vscodeTypes.Uri>().event,
             onDidDelete: new EventEmitter<vscodeTypes.Uri>().event,
             dispose() {},
         }),
@@ -124,6 +126,10 @@ const vscode = {
         fs: {
             async readFile(uri: vscodeTypes.Uri) {
                 return new Uint8Array(fs.readFileSync(uri.fsPath));
+            },
+            async stat(uri: vscodeTypes.Uri) {
+                const stats = fs.statSync(uri.fsPath);
+                return { type: stats.isDirectory() ? FileType.Directory : FileType.File, size: stats.size };
             },
             async writeFile(uri: vscodeTypes.Uri, content: Uint8Array) {
                 fs.writeFileSync(uri.fsPath, content);
