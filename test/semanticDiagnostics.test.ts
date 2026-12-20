@@ -266,7 +266,7 @@ test('the simulator compile command reports diagnostics without rejecting valid 
             export function hamsterLogColor() {}
             export const DEFAULT_CELL_SIZE = 32, ZOOM_STEP = 4;
             export function createDebuggerController() { return { isActive: () => false, programStopped() {} }; }
-            export function createTerrainPicker() { return { showLoaded() {}, showNewTerritory() {}, setList() {} }; }
+            export function createTerrainPicker() { return { showLoaded() {}, showNewTerritory() {}, setList() {}, setEdited() {} }; }
             export function eventToCell() {}
             export function updateHoverText() {}
             export function readCornAmount() {}

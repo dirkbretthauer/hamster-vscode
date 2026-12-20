@@ -18,6 +18,24 @@ export async function readTerrainFile(uri: vscode.Uri): Promise<TerrainFile> {
 }
 
 /**
+ * Writes a `.ter` file. An open document gets the text as an edit and is then saved, so its
+ * editors, such as the terrain editor, show the change and can undo it.
+ */
+export async function writeTerrainFile(uri: vscode.Uri, content: string): Promise<void> {
+    const document = vscode.workspace.textDocuments.find(doc => doc.uri.toString() === uri.toString());
+    if (!document) {
+        await vscode.workspace.fs.writeFile(uri, new TextEncoder().encode(content));
+        return;
+    }
+    const edit = new vscode.WorkspaceEdit();
+    const end = document.lineAt(document.lineCount - 1).range.end;
+    edit.replace(uri, new vscode.Range(new vscode.Position(0, 0), end), content);
+    if (!await vscode.workspace.applyEdit(edit) || !await document.save()) {
+        throw new Error(`${terrainFileName(uri)} could not be written`);
+    }
+}
+
+/**
  * Resolves the `.ter` terrain file associated with a `.ham` program file.
  *
  * Resolution policy (deterministic, same for normal runs and debug launches):

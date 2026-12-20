@@ -22,6 +22,8 @@ export function createTerrainPicker(select: HTMLSelectElement, onSelect: (id: st
     /** What the program's terrain is, e.g. `maze.ter`; unknown while another terrain is pinned. */
     let programTerrainName: string | null = null;
     let isNewTerritory = false;
+    /** Marks the shown terrain as changed in the simulator and not saved. */
+    let isEdited = false;
 
     select.addEventListener('change', () => {
         if (select.value === PROGRAM_VALUE) onSelect(null);
@@ -64,6 +66,7 @@ export function createTerrainPicker(select: HTMLSelectElement, onSelect: (id: st
         addGroup('Workspace', items.filter(item => !item.isNextToProgram));
         const value = selectedValue();
         select.value = value;
+        if (isEdited && !isNewTerritory && select.selectedOptions[0]) select.selectedOptions[0].textContent += ' \u25CF';
         select.title = value === PROGRAM_VALUE ? 'The terrain that belongs to the program'
             : value === NEW_TERRITORY_VALUE ? 'Not saved to a file' : PINNED_TOOLTIP;
     }
@@ -80,6 +83,10 @@ export function createTerrainPicker(select: HTMLSelectElement, onSelect: (id: st
                 pinnedId = null;
                 programTerrainName = source ? source.name : 'default territory';
             }
+            render();
+        },
+        setEdited(edited: boolean) {
+            isEdited = edited;
             render();
         },
         showNewTerritory() {

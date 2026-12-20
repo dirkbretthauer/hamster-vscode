@@ -4,6 +4,7 @@ import * as parser from '../lang/hamster-parser.ts';
 import * as runner from '../lang/hamster-runner.ts';
 import type { CyclicBarrierObject, BlockingQueueObject, CountDownLatchObject } from '../lang/hamster-java-concurrent.ts';
 import type { HamsterObject, JavaObject } from '../lang/hamster-java-value.ts';
+import { parseTerrainFile } from '../lang/hamster-terrain.ts';
 import { createSimulatorEngine } from '../src/webview/simulator/engine.ts';
 import { hamsterColorIndex, hamsterLogColor } from '../src/webview/simulator/renderer.ts';
 import { createHamsterRuntime } from '../src/webview/simulator/runtime.ts';
@@ -707,4 +708,24 @@ test('HamsterException.getHamster() returns the hamster whose command failed', a
     assert.match(output, /explicit 0/);
     assert.match(output, /implicit 0/);
     assert.match(output, /mouth 0/);
+});
+
+test('the simulator saves its edited territory as .ter text with the loaded file\'s line endings', () => {
+    const { engine, initEngine, terrainToTer } = createSimulatorEngine();
+    initEngine(5, 5);
+    // A wall, 4 grains, and the default hamster facing south with 2 grains in its mouth.
+    engine.loadTerrain(['3', '2', '#* ', ' v ', '4', '0', '2'].join('\r\n') + '\r\n');
+    engine.setWall(2, 0, 1);
+    engine.setCorn(1, 0, 7);
+
+    const saved = terrainToTer();
+    assert.match(saved, /^3\r\n2\r\n/);
+    assert.doesNotMatch(saved, /[^\r]\n/, 'every line ends with CRLF, like the loaded file');
+    const reparsed = parseTerrainFile(saved);
+    assert.deepEqual(reparsed.walls, [[1, 0, 1], [0, 0, 0]]);
+    assert.deepEqual(reparsed.corn, [[0, 7, 0], [0, 0, 0]]);
+    assert.deepEqual(reparsed.defaultHamster, { x: 1, y: 1, dir: 2, mouth: 2 });
+
+    initEngine(2, 1);
+    assert.doesNotMatch(terrainToTer(), /\r/, 'a new territory is written with LF');
 });

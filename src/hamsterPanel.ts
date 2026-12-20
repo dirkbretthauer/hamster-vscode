@@ -1,7 +1,9 @@
 import * as vscode from 'vscode';
 import { buildSimulatorHtml } from './simulatorHtml';
 import { getNonce, getWebviewSimulatorScriptUri } from './utils';
-import { type TerrainFile, listTerrainFiles, readTerrainFile, resolveTerrain, terrainFileName } from './terrainResolver';
+import {
+    type TerrainFile, listTerrainFiles, readTerrainFile, resolveTerrain, terrainFileName, writeTerrainFile,
+} from './terrainResolver';
 import { resolveHamsterClassSources } from './hamsterClassResolver';
 import {
     type DebugHostToPanelMessage,
@@ -40,6 +42,10 @@ export class HamsterPanel {
     private _loadedTerrainKey: string | undefined;
     /** The `.ter` file the user loaded on purpose; while set, programs no longer pick the terrain. */
     private _pinnedTerrainUri: vscode.Uri | undefined;
+    /** The program's `.ter` file last loaded while nothing was pinned; Save writes to it. */
+    private _automaticTerrainUri: vscode.Uri | undefined;
+    /** Whether the webview reports territory edits that no file has. */
+    private _isTerrainEdited = false;
     /** The files of the terrain list last sent to the webview, by id: the only ones it may select. */
     private _terrainListUris = new Map<string, vscode.Uri>();
     private _terrainListVersion = 0;
@@ -61,6 +67,7 @@ export class HamsterPanel {
             this._pinnedTerrainUri = options.initialTerrain?.uri;
         } else if (options.initialProgramUri) {
             this._loadedTerrainKey = terrainKey(options.initialProgramUri, options.initialTerrain);
+            this._automaticTerrainUri = options.initialTerrain?.uri;
         }
         this.panel.webview.onDidReceiveMessage(
             msg => this.handleMessage(msg),
@@ -142,6 +149,7 @@ export class HamsterPanel {
         const key = terrainKey(hamUri, terrain);
         if (!force && key === this._loadedTerrainKey) return;
         this._loadedTerrainKey = key;
+        this._automaticTerrainUri = terrain?.uri;
         if (terrain) {
             this.post({ type: 'loadTerrain', terrain: terrain.content, source: terrainSource(terrain, false) });
         } else {
@@ -173,6 +181,58 @@ export class HamsterPanel {
         return this._pinnedTerrainUri !== undefined;
     }
 
+    /**
+     * Asks before a terrain the user chose replaces territory edits that no file has.
+     * Resolves to whether to go ahead.
+     */
+    async confirmDiscardTerrainEdits(): Promise<boolean> {
+        if (!this._isTerrainEdited) return true;
+        const discard = 'Discard Changes';
+        const answer = await vscode.window.showWarningMessage(
+            'The simulator\'s territory has changes that are not saved to a file. Discard them?',
+            { modal: true }, discard);
+        return answer === discard;
+    }
+
+    /** Asks the webview to save its territory; it refuses while a program runs or its territory can still be reset. */
+    requestTerrainSave(saveAs: boolean) {
+        this.post({ type: 'requestTerrainSave', saveAs });
+    }
+
+    /**
+     * Writes the webview's territory to the file it came from, or with `saveAs` (or without a file)
+     * to one the user picks. A file other than the program's own terrain is pinned afterwards.
+     */
+    private async saveTerrain(content: string, saveAs: boolean) {
+        const currentUri = this._pinnedTerrainUri ?? this._automaticTerrainUri;
+        const uri = saveAs || !currentUri ? await this.askTerrainSaveUri(currentUri) : currentUri;
+        if (!uri) return;
+        await writeTerrainFile(uri, content);
+        const terrain = { uri, content };
+        const isProgramTerrain = !this._pinnedTerrainUri && uri.toString() === this._automaticTerrainUri?.toString();
+        if (isProgramTerrain) {
+            // Focusing the program again must not reload the file just saved.
+            if (this._programUri) this._loadedTerrainKey = terrainKey(this._programUri, terrain);
+            this.post({ type: 'terrainSaved', source: terrainSource(terrain, false) });
+            return;
+        }
+        this._pinnedTerrainUri = uri;
+        this._loadedTerrainKey = undefined;
+        this.post({ type: 'terrainSaved', source: terrainSource(terrain, true) });
+        this.refreshTerrainList();
+    }
+
+    private async askTerrainSaveUri(currentUri: vscode.Uri | undefined) {
+        const programUri = this._programUri;
+        const defaultUri = currentUri ?? (programUri &&
+            vscode.Uri.joinPath(programUri, '..', terrainFileName(programUri).replace(/\.ham$/, '') + '.ter'));
+        return vscode.window.showSaveDialog({
+            defaultUri,
+            filters: { 'Hamster terrain': ['ter'] },
+            saveLabel: 'Save Terrain',
+        });
+    }
+
     /** Sends the terrain picker the workspace's `.ter` files and which one is pinned. */
     async sendTerrainList() {
         const version = ++this._terrainListVersion;
@@ -197,14 +257,15 @@ export class HamsterPanel {
 
     /** Applies the terrain picker's choice; ids not in the list last sent are ignored. */
     private async selectTerrain(id: string | null) {
-        // Choosing the program's terrain reloads it even when nothing is pinned, e.g. to drop a New territory.
-        if (id === null) {
-            await this.useAutomaticTerrain();
+        const uri = id === null ? undefined : this._terrainListUris.get(id);
+        // Both put the picker back on the terrain that is still loaded.
+        if ((id !== null && !uri) || !await this.confirmDiscardTerrainEdits()) {
+            this.refreshTerrainList();
             return;
         }
-        const uri = this._terrainListUris.get(id);
+        // Choosing the program's terrain reloads it even when nothing is pinned, e.g. to drop a New territory.
         if (!uri) {
-            this.refreshTerrainList();
+            await this.useAutomaticTerrain();
             return;
         }
         try {
@@ -273,6 +334,14 @@ export class HamsterPanel {
                 break;
             case 'requestTerrainList':
                 this.refreshTerrainList();
+                break;
+            case 'saveTerrain':
+                this.saveTerrain(msg.content, msg.saveAs).catch(error => {
+                    vscode.window.showErrorMessage(`Hamster: Could not save the terrain: ${error}`);
+                });
+                break;
+            case 'terrainEdited':
+                this._isTerrainEdited = msg.isEdited;
                 break;
             case 'selectTerrain':
                 this.selectTerrain(msg.id).catch(error => {

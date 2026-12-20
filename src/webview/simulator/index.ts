@@ -43,6 +43,8 @@ export function bootstrap() {
     const zoomInButton = document.getElementById('btn-zoom-in')!;
     const zoomValue = document.getElementById('zoom-value')!;
     const resetButton = document.getElementById('btn-reset') as HTMLButtonElement;
+    const saveTerrainButton = document.getElementById('btn-save-terrain') as HTMLButtonElement;
+    const saveTerrainAsButton = document.getElementById('btn-save-terrain-as') as HTMLButtonElement;
     const mouthInput = document.getElementById('mouth-amount') as HTMLInputElement;
     const terrainPicker = createTerrainPicker(
         document.getElementById('terrain-select') as HTMLSelectElement,
@@ -93,7 +95,7 @@ export function bootstrap() {
         appendLog(text, false, hamster ? hamsterLogColor(hamster) : null);
     }
 
-    const { engine, initEngine, getEngineState } = createSimulatorEngine(() => renderer.render(), appendInstructionLog);
+    const { engine, initEngine, getEngineState, terrainToTer } = createSimulatorEngine(() => renderer.render(), appendInstructionLog);
     const renderer = createSimulatorRenderer({
         canvas, ctx, assetsUri, getEngineState,
         getActiveHamsterId: () => {
@@ -148,9 +150,45 @@ export function bootstrap() {
         return session.isTicking() || resumeAfterInput !== null || session.isStarted();
     }
 
-    /** As in the reference, Reset restores the territory saved at the last run start, and only once the program has ended. */
-    function updateResetButton() {
+    /** Whether the territory has edits made in the simulator that no file has. */
+    let isTerrainEdited = false;
+    /** Whether the territory came from a `.ter` file, which Save writes back to; otherwise Save asks for one. */
+    let hasTerrainFile = false;
+
+    function setTerrainEdited(isEdited: boolean) {
+        if (isEdited === isTerrainEdited) return;
+        isTerrainEdited = isEdited;
+        terrainPicker.setEdited(isEdited);
+        vscodeApi.postMessage({ type: 'terrainEdited', isEdited });
+    }
+
+    /** A run changes the territory, so saving waits until no program runs and Reset has restored its start. */
+    function saveBlockedReason() {
+        if (isProgramActive()) return 'Stop the program before saving the territory.';
+        if (engine.hasRunSnapshot()) return 'Press Reset to restore the territory from before the run, then save it.';
+        return null;
+    }
+
+    /**
+     * As in the reference, Reset restores the territory saved at the last run start, and only once the
+     * program has ended. Saving follows the same run state.
+     */
+    function updateRunStateButtons() {
         resetButton.disabled = !engine.hasRunSnapshot() || isProgramActive();
+        const saveBlocked = saveBlockedReason();
+        saveTerrainButton.disabled = saveTerrainAsButton.disabled = saveBlocked !== null;
+        saveTerrainButton.title = saveBlocked ?? 'Save the territory to its .ter file';
+        saveTerrainAsButton.title = saveBlocked ?? 'Save the territory to another .ter file';
+    }
+
+    function saveTerrain(saveAs: boolean) {
+        const saveBlocked = saveBlockedReason();
+        if (saveBlocked) {
+            statusEl.textContent = saveBlocked;
+            vscodeApi.postMessage({ type: 'info', message: saveBlocked });
+            return;
+        }
+        vscodeApi.postMessage({ type: 'saveTerrain', content: terrainToTer(), saveAs: saveAs || !hasTerrainFile });
     }
 
     /** Starts the loaded program, reporting a compile error in the log. */
@@ -177,7 +215,7 @@ export function bootstrap() {
         session,
         compileProgram,
         appendLog,
-        setStatus: (text) => { statusEl.textContent = text; updateResetButton(); },
+        setStatus: (text) => { statusEl.textContent = text; updateRunStateButtons(); },
         requestTerminalInput,
         cancelTerminalInput,
         clearLog,
@@ -312,11 +350,11 @@ export function bootstrap() {
                 session.scheduleTick(tick, step.delayMs);
             } else {
                 statusEl.textContent = 'Finished';
-                updateResetButton();
+                updateRunStateButtons();
             }
         }
         tick();
-        updateResetButton();
+        updateRunStateButtons();
     }
 
     /** Runs one step; during a run it pauses first, as the reference only steps a paused program. */
@@ -327,7 +365,7 @@ export function bootstrap() {
             engine.start();
         }
         const step = doStepInternal(doStep);
-        updateResetButton();
+        updateRunStateButtons();
         if (resumeAfterInput) return;
         statusEl.textContent = step.hasMore ? 'Stepped' : 'Finished';
     }
@@ -346,14 +384,14 @@ export function bootstrap() {
         dbg.programStopped();
         vscodeApi.postMessage({ type: 'clearHighlight' });
         statusEl.textContent = 'Stopped';
-        updateResetButton();
+        updateRunStateButtons();
     }
 
     function doReset() {
         if (resetButton.disabled) return;
         engine.reset();
         statusEl.textContent = 'Reset';
-        updateResetButton();
+        updateRunStateButtons();
     }
 
     function handleCommand(cmd: string) {
@@ -423,17 +461,24 @@ export function bootstrap() {
         initEngine(w, h);
         clearLog();
         terrainPicker.showNewTerritory();
+        hasTerrainFile = false;
+        setTerrainEdited(true);
         statusEl.textContent = 'New terrain ' + w + '\u00d7' + h;
-        updateResetButton();
+        updateRunStateButtons();
     });
+
+    saveTerrainButton.addEventListener('click', () => saveTerrain(false));
+    saveTerrainAsButton.addEventListener('click', () => saveTerrain(true));
 
     document.getElementById('btn-turn')!.addEventListener('click', () => {
         engine.rotateDefaultHamster(-1);
+        setTerrainEdited(true);
         renderer.render();
     });
 
     mouthInput.addEventListener('change', () => {
         engine.setDefaultHamsterMouth(mouthInput.value);
+        setTerrainEdited(true);
         renderer.render();
     });
 
@@ -457,7 +502,7 @@ export function bootstrap() {
             statusEl.textContent = (err as Error).message || 'Edit failed';
             return;
         }
-        if (changed) { renderer.render(); lastPaintCell = cell; }
+        if (changed) { setTerrainEdited(true); renderer.render(); lastPaintCell = cell; }
     }
 
     canvas.addEventListener('mousedown', evt => {
@@ -495,19 +540,32 @@ export function bootstrap() {
                 doStop();
                 if (loadTerrainOrReport(msg.terrain)) {
                     terrainPicker.showLoaded(msg.source);
+                    hasTerrainFile = true;
+                    setTerrainEdited(false);
                     statusEl.textContent = 'Terrain loaded';
                 }
-                updateResetButton();
+                updateRunStateButtons();
                 break;
             case 'resetTerrain':
                 doStop();
                 initEngine(STARTUP_TERRAIN_WIDTH, STARTUP_TERRAIN_HEIGHT);
                 terrainPicker.showLoaded(null);
+                hasTerrainFile = false;
+                setTerrainEdited(false);
                 statusEl.textContent = 'Terrain reset to default';
-                updateResetButton();
+                updateRunStateButtons();
                 break;
             case 'terrainList':
                 terrainPicker.setList(msg.items, msg.selectedId);
+                break;
+            case 'requestTerrainSave':
+                saveTerrain(msg.saveAs);
+                break;
+            case 'terrainSaved':
+                terrainPicker.showLoaded(msg.source);
+                hasTerrainFile = true;
+                setTerrainEdited(false);
+                statusEl.textContent = 'Terrain saved to ' + msg.source.name;
                 break;
             case 'command':
                 handleCommand(msg.command);
@@ -547,6 +605,8 @@ export function bootstrap() {
     initEngine(STARTUP_TERRAIN_WIDTH, STARTUP_TERRAIN_HEIGHT);
     const isInitialTerrainLoaded = !!initialTerrain && loadTerrainOrReport(initialTerrain);
     terrainPicker.showLoaded(isInitialTerrainLoaded ? initialTerrainSource : null);
+    hasTerrainFile = isInitialTerrainLoaded;
+    updateRunStateButtons();
     vscodeApi.postMessage({ type: 'requestTerrainList' });
 }
 
