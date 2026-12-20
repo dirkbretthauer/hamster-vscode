@@ -2,8 +2,10 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { parseTerrainFile, serializeTerrainFile, TerrainFormatError } from '../lang/hamster-terrain.ts';
 
+type ParsedTerrain = ReturnType<typeof parseTerrainFile>;
+
 /** Builds the `hamsters` array shape `serializeTerrainFile` expects from a parsed terrain. */
-function hamstersFromParsed(parsed) {
+function hamstersFromParsed(parsed: ParsedTerrain) {
     return [
         { id: -1, ...parsed.defaultHamster },
         ...parsed.additionalHamsters.map((h, i) => ({ id: i, ...h })),
@@ -11,7 +13,7 @@ function hamstersFromParsed(parsed) {
 }
 
 /** Asserts that `text` is rejected with a TerrainFormatError on 1-based `line`. */
-function assertTerrainError(text, line, pattern) {
+function assertTerrainError(text: string, line: number, pattern: RegExp) {
     assert.throws(() => parseTerrainFile(text), error =>
         error instanceof TerrainFormatError && error.line === line && pattern.test(error.message));
 }

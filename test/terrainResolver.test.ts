@@ -1,16 +1,13 @@
-'use strict';
-require('../scripts/test-helpers/registerVscodeMock.cjs');
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import test from 'node:test';
+import { loadHostModule } from '../scripts/test-helpers/loadHostModule.ts';
+import vscode from '../scripts/test-helpers/mockVscode.ts';
 
-const assert = require('node:assert/strict');
-const fs = require('node:fs');
-const os = require('node:os');
-const path = require('node:path');
-const { test } = require('node:test');
 
-const { loadTsModule } = require('../scripts/test-helpers/loadTs.cjs');
-const vscode = require('../scripts/test-helpers/mockVscode.cjs');
-
-const { resolveTerrain } = loadTsModule('src/terrainResolver.ts');
+const { resolveTerrain } = loadHostModule<typeof import('../src/terrainResolver.ts')>('src/terrainResolver.ts');
 
 function makeTempDir() {
     return fs.mkdtempSync(path.join(os.tmpdir(), 'hamster-terrain-resolver-'));

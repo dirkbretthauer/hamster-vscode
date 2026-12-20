@@ -1,8 +1,6 @@
-'use strict';
-const assert = require('node:assert/strict');
-const { test } = require('node:test');
-
-const { loadTsModule } = require('../scripts/test-helpers/loadTs.cjs');
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { loadHostModule } from '../scripts/test-helpers/loadHostModule.ts';
 
 const {
     isDebugMessage,
@@ -11,7 +9,7 @@ const {
     isHostToPanelMessage,
     isHostToTerrainEditorMessage,
     isSimulatorCommand,
-} = loadTsModule('src/webviewProtocol.ts');
+} = loadHostModule<typeof import('../src/webviewProtocol.ts')>('src/webviewProtocol.ts');
 
 test('isDebugMessage accepts any dbg:* prefixed message, valid or not', () => {
     assert.equal(isDebugMessage({ type: 'dbg:stopped', reason: 'step' }), true);

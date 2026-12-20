@@ -5,13 +5,13 @@
  */
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { runSimulation, terrainFile } from '../scripts/test-helpers/simulationHarness.mjs';
+import { runSimulation, terrainFile, type SimulationOptions } from '../scripts/test-helpers/simulationHarness.ts';
 
 const START = new Date(2026, 9, 30, 11, 59, 0).getTime();
 const now = () => START;
 const terrain = terrainFile(['>    ', '     '], [0], 0);
 
-function run(program, options = {}) {
+function run(program: string, options: SimulationOptions = {}) {
     return runSimulation({ terrain, program: '/*object-oriented program*/\n' + program, now, ...options });
 }
 

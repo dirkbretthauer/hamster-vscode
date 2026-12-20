@@ -1,23 +1,28 @@
-'use strict';
-require('../scripts/test-helpers/registerVscodeMock.cjs');
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import test from 'node:test';
+import type { DebugProtocol } from '@vscode/debugprotocol';
+import { loadHostModule } from '../scripts/test-helpers/loadHostModule.ts';
+import type { HamsterPanel } from '../src/hamsterPanel.ts';
+import type { DebugHostToPanelMessage, DebugPanelToHostMessage, DebugThreadInfo } from '../src/webviewProtocol.ts';
 
-const assert = require('node:assert/strict');
-const fs = require('node:fs');
-const os = require('node:os');
-const path = require('node:path');
-const { test } = require('node:test');
-
-const { loadTsModule } = require('../scripts/test-helpers/loadTs.cjs');
-const { HamsterDebugSession } = loadTsModule('src/hamsterDebugSession.ts');
+const { HamsterDebugSession } = loadHostModule<typeof import('../src/hamsterDebugSession.ts')>('src/hamsterDebugSession.ts');
 
 const RESPONSE_DEADLINE_MS = 1000;
 
+/** The webview's answer to one kind of request, without the `type` and `requestId` every answer carries. */
+type Replies = {
+    [Type in DebugHostToPanelMessage['type']]?: (message: Extract<DebugHostToPanelMessage, { type: Type }>) => object;
+};
+
 /** A simulator panel whose webview answers `dbg:threads`, and `replies` for other requests, as `debugger.ts` does. */
-function createFakePanel(threads, replies = {}) {
-    let deliverToHost = () => {};
+function createFakePanel(threads: DebugThreadInfo[], replies: Replies = {}): HamsterPanel {
+    let deliverToHost: (message: DebugPanelToHostMessage) => void = () => {};
     const noDisposable = { dispose() {} };
     return {
-        onDidReceiveDebugMessage(listener) {
+        onDidReceiveDebugMessage(listener: (message: DebugPanelToHostMessage) => void) {
             deliverToHost = listener;
             return noDisposable;
         },
@@ -26,31 +31,39 @@ function createFakePanel(threads, replies = {}) {
         setProgramUri() {},
         resetTerrain() {},
         sendTerrainContent() {},
-        postDebug(message) {
+        postDebug(message: DebugHostToPanelMessage) {
             if (message.type === 'dbg:threads') {
                 deliverToHost({ type: 'dbg:threads', requestId: message.requestId, threads });
-            } else if (replies[message.type]) {
-                deliverToHost({ ...replies[message.type](message), type: message.type, requestId: message.requestId });
+                return;
+            }
+            const reply = replies[message.type] as ((message: DebugHostToPanelMessage) => object) | undefined;
+            if (reply && 'requestId' in message) {
+                // The reply supplies the rest of the answer this request type expects.
+                deliverToHost({ ...reply(message), type: message.type, requestId: message.requestId } as DebugPanelToHostMessage);
             }
         },
-    };
+        // The debug session uses only the members above.
+    } as unknown as HamsterPanel;
 }
 
-function startSession(panel) {
+function startSession(panel: HamsterPanel) {
     const session = new HamsterDebugSession({ ensurePanel: async () => panel });
-    const responses = new Map();
-    const waiting = new Map();
-    session.onDidSendMessage(message => {
+    const responses = new Map<number, DebugProtocol.Response>();
+    const waiting = new Map<number, (response: DebugProtocol.Response) => void>();
+    session.onDidSendMessage(sent => {
+        const message = sent as DebugProtocol.ProtocolMessage;
         if (message.type !== 'response') return;
-        responses.set(message.request_seq, message);
-        waiting.get(message.request_seq)?.(message);
+        const response = message as DebugProtocol.Response;
+        responses.set(response.request_seq, response);
+        waiting.get(response.request_seq)?.(response);
     });
     let seq = 0;
-    const request = (command, args) => {
+    const request = (command: string, args?: object): Promise<DebugProtocol.Response> => {
         seq += 1;
         const requestSeq = seq;
         session.handleMessage({ type: 'request', seq: requestSeq, command, arguments: args });
-        if (responses.has(requestSeq)) return Promise.resolve(responses.get(requestSeq));
+        const answered = responses.get(requestSeq);
+        if (answered) return Promise.resolve(answered);
         return new Promise((resolve, reject) => {
             const timer = setTimeout(
                 () => reject(new Error(`no ${command} response within ${RESPONSE_DEADLINE_MS} ms`)),
@@ -70,8 +83,8 @@ test('threads lists the webview hamsters, naming why a blocked one waits', async
     const program = path.join(directory, 'main.ham');
     fs.writeFileSync(program, 'void main() { vor(); }');
     const panel = createFakePanel([
-        { id: 1, name: 'main' },
-        { id: 2, name: 'Paul', detail: 'blocked' },
+        { id: 1, name: 'main', status: 'runnable' },
+        { id: 2, name: 'Paul', status: 'blocked', detail: 'blocked' },
     ]);
     const { session, request } = startSession(panel);
     try {

@@ -8,21 +8,23 @@
  */
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import * as parser from '../lang/hamster-parser.ts';
+import * as runner from '../lang/hamster-runner.ts';
+import * as schedulerModule from '../lang/hamster-scheduler.ts';
+import type { ProgramState, RuntimeAdapter } from '../lang/hamster-state.ts';
 
-let modulesPromise = null;
-function loadModules() {
-    if (!modulesPromise) {
-        modulesPromise = (async () => ({
-            parser: await import('../lang/hamster-parser.ts'),
-            runner: await import('../lang/hamster-runner.ts'),
-            scheduler: await import('../lang/hamster-scheduler.ts'),
-        }))();
-    }
-    return modulesPromise;
+async function loadModules() {
+    return { parser, runner, scheduler: schedulerModule };
+}
+
+/** The test runtime's hamsters and objects. */
+interface FakeValue {
+    __kind: 'class' | 'hamster' | 'object';
+    fields?: Record<string, unknown>;
 }
 
 /** mulberry32: stays in 32-bit integer maths, so it cannot collapse toward zero. */
-function seededRandom(seed) {
+function seededRandom(seed: number) {
     let s = seed >>> 0;
     return () => {
         s = (s + 0x6D2B79F5) >>> 0;
@@ -33,7 +35,7 @@ function seededRandom(seed) {
     };
 }
 
-function createTestRuntime(log) {
+function createTestRuntime(log: string[]): RuntimeAdapter {
     return {
         resolveIdentifier(name) {
             return /^[A-Z][A-Za-z0-9_]*$/.test(name) ? { __kind: 'class', name } : undefined;
@@ -47,14 +49,14 @@ function createTestRuntime(log) {
                     fields: Object.create(null),
                 };
             }
-            const coordinatorProperties = {
+            const coordinatorProperties = ({
                 CountDownLatch: () => ({ initialCount: Number(args[0]) }),
                 CyclicBarrier: () => ({ parties: Number(args[0]), barrierAction: args[1] ?? null }),
                 Exchanger: () => ({}),
                 ArrayBlockingQueue: () => ({ capacity: Number(args[0]) }),
                 LinkedBlockingQueue: () => ({ capacity: args.length ? Number(args[0]) : Infinity }),
                 SynchronousQueue: () => ({ capacity: 0 }),
-            }[className];
+            } as Record<string, (() => object) | undefined>)[className];
             if (coordinatorProperties) {
                 return { __kind: 'object', className, ...coordinatorProperties(), fields: Object.create(null) };
             }
@@ -62,14 +64,16 @@ function createTestRuntime(log) {
                 ? { __kind: 'hamster', id: 0, className }
                 : { __kind: 'object', className, fields: Object.create(null) };
         },
-        getMember(receiver, property) {
-            return receiver && receiver.__kind === 'object' ? receiver.fields[property] : undefined;
+        getMember(value, property) {
+            const receiver = value as FakeValue | null;
+            return receiver && receiver.__kind === 'object' ? receiver.fields?.[property] : undefined;
         },
-        setMember(receiver, property, value) {
-            if (receiver && receiver.__kind === 'object') { receiver.fields[property] = value; return true; }
+        setMember(target, property, value) {
+            const receiver = target as FakeValue | null;
+            if (receiver?.fields) { receiver.fields[property] = value; return true; }
             return false;
         },
-        callMethod(receiver, methodName, args) { return this.callBuiltin(methodName, args); },
+        callMethod(_receiver, methodName, args, functions) { return this.callBuiltin(methodName, args, functions ?? new Map()); },
         callBuiltin(name, args) {
             const method = name.includes('.') ? name.slice(name.lastIndexOf('.') + 1) : name;
             if (method === 'schreib' || method === 'write') { log.push(String(args[0])); return undefined; }
@@ -82,27 +86,28 @@ function createTestRuntime(log) {
 }
 
 /** Run a program to completion (or deadlock) and report what happened. */
-async function runProgram(source, { seed = 1, maxSteps = 20000 } = {}) {
+async function runProgram(source: string, { seed = 1, maxSteps = 20000 } = {}) {
     const { parser, runner, scheduler: schedulerModule } = await loadModules();
-    const log = [];
+    const log: string[] = [];
     const ast = parser.parseProgram(source, { compatibility: true, strict: true });
     const state = runner.createRunnerState(ast, createTestRuntime(log), [], {
-        createScheduler: (programState) =>
+        createScheduler: (programState: ProgramState) =>
             schedulerModule.createScheduler(programState, { random: seededRandom(seed) }),
     });
-    const scheduler = state.programState.scheduler;
-    const errors = [];
+    // createScheduler above attached the scheduler.
+    const scheduler = state.programState.scheduler!;
+    const errors: string[] = [];
     let steps = 0;
     let result;
     while (true) {
         result = scheduler.step();
         for (const event of result.events) {
-            if (event.kind === 'error') errors.push(event.error.message);
+            if (event.kind === 'error') errors.push((event.error as Error).message);
         }
         if (result.status === 'finished' || result.status === 'deadlocked') break;
         assert.ok(++steps < maxSteps, 'program did not terminate (status ' + result.status + ')');
     }
-    const staticOf = (className, field) => state.staticFields.get(className).get(field);
+    const staticOf = (className: string, field: string) => state.staticFields.get(className)?.get(field);
     return { state, scheduler, result, log, errors, staticOf };
 }
 
@@ -110,16 +115,17 @@ async function runProgram(source, { seed = 1, maxSteps = 20000 } = {}) {
 
 test('debugger evaluation neither initializes classes nor starts threads for the program', async () => {
     const { parser, runner, scheduler: schedulerModule } = await loadModules();
-    const log = [];
+    const log: string[] = [];
     const ast = parser.parseProgram(`
         class Counter { static int value = 42; }
         class Worker extends Thread { public void run() { schreib("worker ran"); } }
         void main() { Worker worker = new Worker(); vor(); schreib("value=" + Counter.value); }
     `, { compatibility: true, strict: true });
     const state = runner.createRunnerState(ast, createTestRuntime(log), [], {
-        createScheduler: (programState) => schedulerModule.createScheduler(programState, { random: seededRandom(1) }),
+        createScheduler: (programState: ProgramState) => schedulerModule.createScheduler(programState, { random: seededRandom(1) }),
     });
-    const scheduler = state.programState.scheduler;
+    // createScheduler above attached the scheduler.
+    const scheduler = state.programState.scheduler!;
     scheduler.step(); // paused at vor()
     assert.throws(
         () => runner.evaluateExpression(parser.parseExpression('Counter.value'), state),
@@ -152,13 +158,14 @@ test('every thread shares the one globals scope and the one static field table',
 
 test('weighted selection favours higher priority without starving anyone', async () => {
     const { runner, scheduler: schedulerModule, parser } = await loadModules();
-    const log = [];
+    const log: string[] = [];
     const ast = parser.parseProgram('void main() { }', { compatibility: true, strict: true });
     const state = runner.createRunnerState(ast, createTestRuntime(log), [], {
-        createScheduler: (programState) =>
+        createScheduler: (programState: ProgramState) =>
             schedulerModule.createScheduler(programState, { random: seededRandom(7) }),
     });
-    const scheduler = state.programState.scheduler;
+    // createScheduler above attached the scheduler.
+    const scheduler = state.programState.scheduler!;
 
     const low = scheduler.threads.spawn({ __className: 'Low' }, null, 'Low');
     const high = scheduler.threads.spawn({ __className: 'High' }, null, 'High');
@@ -166,14 +173,14 @@ test('weighted selection favours higher priority without starving anyone', async
     scheduler.threads.start(high);
     low.priority = schedulerModule.MIN_PRIORITY;
     high.priority = schedulerModule.MAX_PRIORITY;
-    scheduler.threadById(1).status = schedulerModule.ThreadStatus.TERMINATED;
+    scheduler.threadById(1)!.status = schedulerModule.ThreadStatus.TERMINATED;
 
-    const picks = { Low: 0, High: 0 };
+    const picks: Record<string, number> = { Low: 0, High: 0 };
     for (let i = 0; i < 4000; i++) {
         // Keep both runnable so selection, not progress, is what is measured.
         low.status = schedulerModule.ThreadStatus.RUNNABLE;
         high.status = schedulerModule.ThreadStatus.RUNNABLE;
-        picks[scheduler.step().thread.name] += 1;
+        picks[scheduler.step().thread!.name] += 1;
     }
     assert.ok(picks.High > picks.Low * 3, 'priority 10 must be picked far more than priority 1');
     assert.ok(picks.Low > 0, 'priority 1 must never be starved entirely');
@@ -699,7 +706,7 @@ test('ArrayBlockingQueue blocks producers at capacity and hands values out in FI
         assert.equal(result.status, 'finished');
         assert.deepEqual(errors, []);
         assert.deepEqual(log, ['0', '1', '2', '3', '4', '5'], `seed ${seed}`);
-        assert.ok(staticOf('Producer', 'maxSize') <= 2, `seed ${seed}`);
+        assert.ok(Number(staticOf('Producer', 'maxSize')) <= 2, `seed ${seed}`);
     }
 });
 
@@ -759,7 +766,7 @@ test('a hamster parked on an empty blocking queue is reported in the deadlock re
         }
     `);
     assert.equal(result.status, 'deadlocked');
-    assert.match(scheduler.deadlockReport(), /waiting to take from an empty LinkedBlockingQueue/);
+    assert.match(scheduler.deadlockReport() ?? '', /waiting to take from an empty LinkedBlockingQueue/);
 });
 
 test('interrupting a hamster parked on a latch or queue throws InterruptedException', async () => {
@@ -974,7 +981,7 @@ test('a hamster looping forever while acting is not killed by the loop guard', a
         void main() { W a = new W(); a.setDaemon(true); a.start(); int i = 0; while (i < 60) { vor(); i = i + 1; } }
     `, { maxSteps: 5000 });
     assert.equal(result.status, 'finished');
-    assert.ok(staticOf('W', 'n') > 0, 'the daemon made real progress before the program ended');
+    assert.ok(Number(staticOf('W', 'n')) > 0, 'the daemon made real progress before the program ended');
 });
 
 test('a loop that makes no progress at all still trips the guard', async () => {

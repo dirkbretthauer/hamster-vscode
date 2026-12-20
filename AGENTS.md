@@ -147,18 +147,21 @@ Key conventions:
 ```bash
 npm install            # Node 24 (.nvmrc); tests import lang/ and src/webview/ directly
 npm run compile       # webpack build
-npm run typecheck      # strict tsc over the extension host, lang/ and src/webview/
+npm run typecheck      # strict tsc over the extension host, lang/, src/webview/, and the tests
 npm run watch          # webpack --watch
 npm run package         # production build + vsce package (.vsix)
 ```
 
 There is no automated Extension Development Host / webview test suite. `npm test` does run fast,
-VS-Code-independent regression coverage: `scripts/language-smoke.cjs` (lexer/parser/runner) and
+VS-Code-independent regression coverage: `scripts/language-smoke.ts` (lexer/parser/runner) and
 `node --test` (unit suites under `test/` for terrain parse/serialize round trips, terrain-file
-resolution, host/webview message guards, and executable-line collection). After a change:
+resolution, host/webview message guards, and executable-line collection). The tests and their
+helpers in `scripts/test-helpers/` are TypeScript too, type-checked through `tsconfig.test.json`.
+Host modules import siblings without an extension, so tests load them with `loadHostModule`, which
+also supplies the `vscode` mock in `mockVscode.ts`. After a change:
 1. `npm test`
-2. `npm run compile` and `npm run typecheck` (CI runs both). `lang/` and `src/webview/` are strict
-   TypeScript. Webview globals are declared in `src/webview/globals.d.ts`, and fields added to
+2. `npm run compile` and `npm run typecheck` (CI runs both). `lang/`, `src/webview/` and the tests
+   are strict TypeScript. Webview globals are declared in `src/webview/globals.d.ts`, and fields added to
    `Error` in `lang/global.d.ts`
 3. Press F5 in VS Code to launch the Extension Development Host
 4. Open a `.ham` file and verify syntax highlighting, parser diagnostics (Problems panel), and

@@ -1,4 +1,3 @@
-'use strict';
 /**
  * Minimal, filesystem-backed stand-in for the `vscode` module, covering only
  * the surface the tested host modules use (`Uri`, `workspace.fs`,
@@ -7,28 +6,31 @@
  * modules be unit tested against a real temp directory without a full
  * Extension Host.
  */
-const fs = require('node:fs');
-const path = require('node:path');
+import fs from 'node:fs';
+import path from 'node:path';
+import type * as vscodeTypes from 'vscode';
 
-function makeUri(fsPath) {
-    return {
+/** The mock's URIs carry only what the host modules read, so they stand in for real ones. */
+function makeUri(fsPath: string): vscodeTypes.Uri {
+    const uri = {
         fsPath,
         path: fsPath.split(path.sep).join('/'),
         toString() {
             return 'file://' + this.path;
         },
     };
+    return uri as unknown as vscodeTypes.Uri;
 }
 
 const FileType = { Unknown: 0, File: 1, Directory: 2, SymbolicLink: 64 };
 
-class EventEmitter {
-    listeners = new Set();
-    event = listener => {
+class EventEmitter<T> {
+    listeners = new Set<(value: T) => void>();
+    event = (listener: (value: T) => void) => {
         this.listeners.add(listener);
         return { dispose: () => this.listeners.delete(listener) };
     };
-    fire(value) {
+    fire(value: T) {
         this.listeners.forEach(listener => listener(value));
     }
     dispose() {
@@ -37,22 +39,26 @@ class EventEmitter {
 }
 
 class Position {
-    constructor(line, character) {
+    line: number;
+    character: number;
+    constructor(line: number, character: number) {
         this.line = line;
         this.character = character;
     }
 }
 
 class Range {
-    constructor(start, end) {
+    start: Position;
+    end: Position;
+    constructor(start: Position, end: Position) {
         this.start = start;
         this.end = end;
     }
 }
 
 class WorkspaceEdit {
-    replacements = [];
-    replace(uri, range, newText) {
+    replacements: { uri: vscodeTypes.Uri; range: Range; newText: string }[] = [];
+    replace(uri: vscodeTypes.Uri, range: Range, newText: string) {
         this.replacements.push({ uri, range, newText });
     }
 }
@@ -64,26 +70,30 @@ const vscode = {
     WorkspaceEdit,
     TextDocumentChangeReason: { Undo: 1, Redo: 2 },
     window: {
-        errors: [],
-        showErrorMessage(message) {
+        errors: [] as string[],
+        showErrorMessage(message: string) {
             this.errors.push(message);
         },
     },
     FileType,
     Uri: {
-        file: p => makeUri(p),
-        joinPath: (base, ...segments) => makeUri(path.join(base.fsPath, ...segments)),
+        file: (p: string) => makeUri(p),
+        joinPath: (base: vscodeTypes.Uri, ...segments: string[]) => makeUri(path.join(base.fsPath, ...segments)),
     },
     workspace: {
-        textDocuments: [],
+        textDocuments: [] as vscodeTypes.TextDocument[],
+        /** Replaced by tests that edit documents. */
+        applyEdit: async (_edit: WorkspaceEdit): Promise<boolean> => true,
+        /** Replaced by tests that change documents. */
+        onDidChangeTextDocument: new EventEmitter<vscodeTypes.TextDocumentChangeEvent>().event,
         async saveAll() {
             return true;
         },
         fs: {
-            async readFile(uri) {
+            async readFile(uri: vscodeTypes.Uri) {
                 return new Uint8Array(fs.readFileSync(uri.fsPath));
             },
-            async readDirectory(uri) {
+            async readDirectory(uri: vscodeTypes.Uri): Promise<[string, number][]> {
                 const entries = fs.readdirSync(uri.fsPath, { withFileTypes: true });
                 return entries.map(entry => [
                     entry.name,
@@ -94,4 +104,4 @@ const vscode = {
     },
 };
 
-module.exports = vscode;
+export default vscode;

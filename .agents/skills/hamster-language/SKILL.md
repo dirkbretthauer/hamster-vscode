@@ -290,7 +290,7 @@ A started hamster is its own cooperatively-scheduled thread, matching the refere
 
 ## Testing
 
-`npm test` runs `scripts/language-smoke.cjs` (lexer/parser/runner smoke coverage) and
+`npm test` runs `scripts/language-smoke.ts` (lexer/parser/runner smoke coverage) and
 `node --test` (unit suites under `test/`, covering terrain parse/serialize round trips,
 terrain-file resolution, host/webview message guards, executable-line collection, and the
 simulator runtime adapter's error messages).
