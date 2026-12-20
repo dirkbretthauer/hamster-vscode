@@ -7,15 +7,20 @@ programs (`.ham` files) with an integrated simulator webview, terrain editor, an
 
 - **`lang/`** – strict TypeScript ES modules, no build step
   of their own, loaded by webpack both for the
-  extension host (`src/diagnostics.ts` statically imports `hamster-parser.ts`) and for the
+  extension host (`src/diagnostics.ts` statically imports `hamster-semantics.ts`) and for the
   webviews, whose modules import them directly and get them bundled into their own scripts:
   - `hamster-lexer.ts` – tokenizes `.ham` source
-  - `hamster-parser.ts` – recursive-descent parser producing a plain-object AST (two entry points:
-    normal `parseProgram` for imperative Band-1 programs, and `parseCompatibilityProgram` for
-    "flattened" OO programs)
+  - `hamster-parser.ts` – recursive-descent parser producing the AST of `hamster-ast.ts`.
+    `parseProgram` reads the program-type marker comment (`ProgramType`: imperative,
+    object-oriented or class) and parses classes unless `compatibility: false`; it also exports
+    `parseExpression` for debugger evaluation, `collectProgramErrors` (every recoverable syntax
+    error) and `collectExecutableLines` for breakpoints
   - `hamster-ast.ts` – the AST the parser produces: the `ASTNodeType` constants, one interface per
     node, and the `Statement`/`Expression`/`AstNode` unions. Modules that only walk the AST import
     it from here, not from the parser
+  - `hamster-semantics.ts` – the checks after parsing (unknown names, duplicate classes, type
+    mismatches, uninitialized variables, missing returns); `collectDiagnostics` runs the syntax
+    check and then these, for the Problems panel and the simulator's compile check
   - `hamster-runner.ts` – generator-based (`function*`) interpreter that walks the AST and yields
     `{ kind: 'instruction', ... }` / `{ kind: 'needsInput', ... }` steps for the UI. It keeps
     program and thread state, the public step API, and statement and expression evaluation
@@ -81,16 +86,22 @@ programs (`.ham` files) with an integrated simulator webview, terrain editor, an
     blocking operations run in `hamster-concurrency.ts`)
 - **`src/`** – TypeScript, the VS Code extension host:
   - `extension.ts` – activation, commands (`hamster.openSimulator/compile/run/step/stop/reset`)
-  - `hamsterPanel.ts` – webview *panel* lifecycle/host integration only (creates the panel, builds
-    its HTML shell, wires `postMessage`) — the simulator's engine/runtime/debugger/renderer/UI
-    code itself lives in `src/webview/simulator/*.ts` (see below), not in this file
-  - `diagnostics.ts` – runs the parser on save/change for red-squiggle errors
+  - `hamsterPanel.ts` – webview *panel* lifecycle/host integration only (creates the panel, loads
+    the program, its class files and terrain, wires `postMessage`) — the simulator's
+    engine/runtime/debugger/renderer/UI code itself lives in `src/webview/simulator/*.ts` (see
+    below), not in this file
+  - `simulatorHtml.ts` – `buildSimulatorHtml`, the simulator webview's HTML shell (CSP, nonce,
+    script and asset URIs, the program and terrain passed in)
+  - `hamsterClassResolver.ts` – finds the class-program sources next to a program, which the panel
+    and the debug session load with it
+  - `terrainResolver.ts` – picks the `.ter` file that belongs to a `.ham` program
+  - `diagnostics.ts` – runs `collectDiagnostics` on open/change for red-squiggle errors
   - `terrainEditor.ts` – custom editor *lifecycle/host integration* for `.ter` terrain files — its
     paint/drag/undo editor and canvas rendering live in `src/webview/terrainEditor/*.ts`
   - `hamsterDebugSession.ts` – Debug Adapter Protocol implementation for step debugging
-  - `utils.ts` – shared webview helpers (nonce generation, `getWebviewLangScriptUri`/
-    `getWebviewSimulatorScriptUri`/`getWebviewTerrainEditorScriptUri` for resolving the bundled
-    `dist/webview/*.js` script URIs)
+  - `utils.ts` – shared host helpers: nonce generation, `getWebviewSimulatorScriptUri`/
+    `getWebviewTerrainEditorScriptUri` for resolving the bundled `dist/webview/*.js` script URIs,
+    and `createKeyedDebouncer`
   - `webviewProtocol.ts` – typed/validated host ⇄ webview `postMessage` message shapes and type
     guards; the single boundary contract both webviews and both host classes depend on. Each
     direction has one validator per message type in a table keyed by the message union, so a new
@@ -99,8 +110,9 @@ programs (`.ham` files) with an integrated simulator webview, terrain editor, an
   as `lang/`. The actual webview runtime
   implementations, bundled by webpack into `dist/webview/*.js` and loaded via `<script src>` from
   the HTML each host class emits:
-  - `shared/` – terrain rendering/model/hit-test helpers used by *both* webviews (grid+corn+wall
-    drawing, hamster sprite fallback drawing, cell hit-testing) — on top of `lang/hamster-terrain.ts`'s
+  - `shared/` – terrain helpers used by *both* webviews: `terrainCanvasRenderer.ts` (grid, corn,
+    wall and fallback hamster sprite drawing), `terrainEngineState.ts` (the terrain model) and
+    `terrainHitTest.ts` (cell hit-testing) — on top of `lang/hamster-terrain.ts`'s
     `.ter` codec (stage 1), which both bundles also depend on
   - `simulator/` – the simulator webview: `engine.ts` (terrain + hamster state machine, built-in
     API), `runtime.ts` (the runtime adapter that connects the runner in `lang/` to the
@@ -158,8 +170,11 @@ npm run package         # production build + vsce package (.vsix)
 
 There is no automated Extension Development Host / webview test suite. `npm test` does run fast,
 VS-Code-independent regression coverage: `scripts/language-smoke.ts` (lexer/parser/runner) and
-`node --test` (unit suites under `test/` for terrain parse/serialize round trips, terrain-file
-resolution, host/webview message guards, and executable-line collection). The tests and their
+`node --test` over the suites in `test/`: the simulator (`simulationIntegration`,
+`simulatorRuntime`, `programSession`, `debuggerVariables`), the scheduler and timers, semantic
+diagnostics, executable lines, terrain files and their resolution, class-source resolution, the
+debug session, the terrain editor, the keyed debouncer and the host/webview message guards.
+`scripts/test-helpers/simulationHarness.ts` runs a program in the simulator without a webview. The tests and their
 helpers in `scripts/test-helpers/` are TypeScript too, type-checked through `tsconfig.test.json`.
 Host modules import siblings without an extension, so tests load them with `loadHostModule`, which
 also supplies the `vscode` mock in `mockVscode.ts`. After a change:
