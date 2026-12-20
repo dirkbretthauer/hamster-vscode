@@ -333,7 +333,7 @@ class FlowAnalysis {
 
     constructor(errors: HamsterLanguageError[]) {
         this.errors = errors;
-        this.scopes = [new Map()];
+        this.scopes = [new Map<string, Binding>()];
         /** One entry per enclosing loop or switch: the states at its `break`s. */
         this.breakTargets = [];
         /** One entry per enclosing loop: the states at its `continue`s. */

@@ -210,7 +210,7 @@ export function createCoordinators(context: Pick<
 
     function futureTaskFor(future: FutureTaskObject): FutureTaskRecord {
         return coordinatorFor<FutureTaskRecord>(future, CoordinatorKind.FUTURE_TASK,
-            () => ({ state: FutureState.NEW as FutureStateValue, outcome: null, runner: null, waiters: [] }));
+            () => ({ state: FutureState.NEW, outcome: null, runner: null, waiters: [] }));
     }
 
     function executorFor(executor: ExecutorServiceObject): ExecutorRecord {

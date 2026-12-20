@@ -25,7 +25,6 @@ import {
 } from './hamster-java-value.ts';
 import type { ConditionObject } from './hamster-locks.ts';
 import { createCollection } from './hamster-java-util.ts';
-import type { SourceLocation } from './hamster-parser.ts';
 import type { RunnerGenerator, Scheduler, ThreadState } from './hamster-state.ts';
 import type { FutureOutcome } from './hamster-coordinators.ts';
 
@@ -54,7 +53,7 @@ type ConcurrentMethods<Receiver extends ConcurrentReceiver> = Record<string, Con
 function methodsFor<Receiver extends ConcurrentReceiver>(
     methods: ConcurrentMethods<Receiver>
 ): ConcurrentMethods<ConcurrentReceiver> {
-    return methods as ConcurrentMethods<ConcurrentReceiver>;
+    return methods;
 }
 
 /** Returned by `tryThreadOperationGen` when the call is not a thread/monitor operation. */
@@ -87,7 +86,6 @@ export function* tryThreadOperationGen(
     methodName: string,
     args: unknown[],
     state: ThreadState,
-    loc: SourceLocation | null | undefined
 ): RunnerGenerator<unknown> {
     const scheduler = state.scheduler;
     if (!scheduler) return THREAD_OPERATION_NOT_HANDLED;
@@ -296,7 +294,7 @@ const CONCURRENT_METHODS = new Map<string, ConcurrentMethods<ConcurrentReceiver>
     ['AtomicBoolean', methodsFor<AtomicBooleanObject>({
         compareAndSet: {
             arity: 2,
-            *call(flag, args, { scheduler, state }) {
+            *call(flag, args, { scheduler }) {
                 const changed = callAtomicBooleanMethod(flag, 'compareAndSet', args);
                 if (!changed) yield* scheduler.threads.yieldNow();
                 return changed;
@@ -421,7 +419,7 @@ const CONCURRENT_METHODS = new Map<string, ConcurrentMethods<ConcurrentReceiver>
         shutdown: { arity: 0, *call(executor, args, { scheduler }) { scheduler.coordinators.executorShutdown(executor); } },
         shutdownNow: {
             arity: 0,
-            *call(executor, args, { scheduler, state }) {
+            *call(executor, args, { scheduler }) {
                 const pending = createCollection('ArrayList')!;
                 pending.values.push(...scheduler.coordinators.executorShutdownNow(executor));
                 return pending;
@@ -519,6 +517,8 @@ function* futureTaskGetGen(scheduler: Scheduler, future: FutureTaskObject): Runn
     const { isCancelled, outcome } = scheduler.coordinators.futureTaskStatus(future) as { isCancelled: boolean; outcome: FutureOutcome };
     if (isCancelled) throw new HamsterLanguageException(createExceptionValue('CancellationException'));
     if (!outcome.error) return outcome.value;
+    // Rethrows whatever the task threw, which need not be an Error.
+    // eslint-disable-next-line @typescript-eslint/only-throw-error
     if (!(outcome.error instanceof HamsterLanguageException)) throw outcome.error;
     throw new HamsterLanguageException(createExceptionValue(
         'ExecutionException', [outcome.error.message], outcome.error.value));

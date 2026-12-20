@@ -263,7 +263,7 @@ test('sets use user-defined equals and collections support enhanced-for', async 
         }`;
     const ast = parser.parseProgram(source, { compatibility: true, strict: true });
     const state = runner.createRunnerState(ast, runtime);
-    while (runner.executeRunnerStep(state)) {}
+    while (runner.executeRunnerStep(state)) { /* run to the end */ }
 
     assert.equal(state.scopes[0].get('visited'), 1);
     assert.equal(state.scopes[0].get('found'), true);
@@ -290,7 +290,7 @@ async function runCollectionProgram(body: string) {
         ${body}`;
     const ast = parser.parseProgram(source, { compatibility: true, strict: true });
     const state = runner.createRunnerState(ast, runtime);
-    while (runner.executeRunnerStep(state)) {}
+    while (runner.executeRunnerStep(state)) { /* run to the end */ }
     return state.scopes[0];
 }
 

@@ -6,6 +6,7 @@
  */
 import { libraryException } from './hamster-exceptions.ts';
 import type { LibraryObject } from './hamster-java-value.ts';
+import { createFieldTable } from './hamster-java-value.ts';
 
 /** Returned when a class or method is not one of these. */
 export const CONCURRENT_OBJECT_NOT_HANDLED = Symbol('concurrentObjectNotHandled');
@@ -85,7 +86,7 @@ const FUTURE_TASK_CLASS_NAMES = concurrentClassNames('FutureTask');
 const THREAD_CLASS_NAMES = new Set(['Thread', 'java.lang.Thread']);
 
 function concurrentObject<Properties extends object>(className: string, properties: Properties): LibraryObject & Properties {
-    return { __kind: 'object', className, ...properties, fields: Object.create(null) };
+    return { __kind: 'object', className, ...properties, fields: createFieldTable() };
 }
 
 function requireIntegerArgument(value: unknown, isValid: (value: number) => boolean, typeName: string, message: string) {
@@ -101,7 +102,7 @@ function createJavaThread(className: string, args: unknown[]): ThreadObject {
     const isNameOnly = typeof first === 'string';
     return concurrentObject(className, {
         target: isNameOnly ? null : first,
-        threadName: isNameOnly ? first as string : (second === null ? null : String(second)),
+        threadName: isNameOnly ? first : (second === null ? null : String(second)),
     });
 }
 

@@ -1,6 +1,7 @@
 src/**
 tsconfig.json
 tsconfig.test.json
+eslint.config.mjs
 .nvmrc
 webpack.config.js
 **/*.map

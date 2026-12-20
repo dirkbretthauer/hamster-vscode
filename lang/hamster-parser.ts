@@ -892,7 +892,7 @@ class Parser {
     parseFieldRest(nameToken: TextToken, varType: string, modifiers: string[]): FieldDeclaration[] {
         const fields: FieldDeclaration[] = [];
         let currentName = nameToken;
-        do {
+        while (true) {
             while (this.matchSymbol('[')) {
                 this.consumeSymbol(']', 'Expected ] after [ in field declarator');
             }
@@ -912,7 +912,7 @@ class Parser {
                 break;
             }
             currentName = this.consumeIdentifier('Expected field name after comma');
-        } while (true);
+        }
         this.consumeSymbol(';', 'Expected ; after field declaration');
         return fields;
     }

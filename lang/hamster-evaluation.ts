@@ -85,7 +85,7 @@ function cloneEvaluationValue<Value>(value: Value, seen: Map<object, unknown>): 
         return clone as Value;
     }
     const source = value as Record<string, unknown>;
-    const clone: Record<string, unknown> = Object.create(Object.getPrototypeOf(value));
+    const clone = Object.create(Object.getPrototypeOf(value) as object | null) as Record<string, unknown>;
     seen.set(value, clone);
     for (const key of Object.keys(source)) {
         clone[key] = cloneEvaluationValue(source[key], seen);

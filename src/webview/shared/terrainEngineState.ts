@@ -34,15 +34,15 @@ export function makeTerrain(width: number, height: number): Terrain {
     return {
         width,
         height,
-        walls: Array.from({ length: height }, () => Array(width).fill(0)),
-        corn: Array.from({ length: height }, () => Array(width).fill(0)),
+        walls: Array.from({ length: height }, () => new Array<number>(width).fill(0)),
+        corn: Array.from({ length: height }, () => new Array<number>(width).fill(0)),
         hamsters: [{ id: -1, x: 0, y: 0, dir: 1, mouth: 0, color: 0 }],
     };
 }
 
 /** Deep-clones engine state so callers can't mutate the live simulator/editor state by accident. */
 export function cloneState<T>(state: T): T {
-    return JSON.parse(JSON.stringify(state));
+    return JSON.parse(JSON.stringify(state)) as T;
 }
 
 export function insideTerrain(terrain: Terrain, x: number, y: number) {

@@ -24,7 +24,7 @@ import {
 } from './hamster-java-util.ts';
 import {
     isClassReference, isCollectionIterator, isJavaCollection, isJavaObject, isLibraryObject, isPackageReference,
-    type ClassReference, type LibraryObject, type PackageReference,
+    type ClassReference, type LibraryObject, type PackageReference, createFieldTable,
 } from './hamster-java-value.ts';
 
 /** Returned by `callStatic` for a class or method the library does not provide. */
@@ -95,24 +95,25 @@ export function createJavaLibrary({ io, currentTimeMillis }: JavaLibraryOptions)
         return JAVA_LIBRARY_NOT_HANDLED;
     }
 
+    // Arrow functions, so the runtime adapter can pass these on without `this`.
     return {
         /**
          * Installs the time source for `new Date()`, `Calendar.getInstance()` and
          * `System.currentTimeMillis()`. The runner passes the scheduler's
          * simulation clock; `null` restores the wall clock.
          */
-        setClock(source: (() => number) | null): void {
+        setClock: (source: (() => number) | null): void => {
             clock = typeof source === 'function' ? source : wallClock;
         },
 
-        resolveIdentifier(name: string): ClassReference | PackageReference | undefined {
+        resolveIdentifier: (name: string): ClassReference | PackageReference | undefined => {
             if (/^[A-Z][A-Za-z0-9_]*$/.test(name)) return classReference(name);
             if (JAVA_PACKAGE_ROOTS.has(name)) return packageReference(name);
             return undefined;
         },
 
         /** `new className(...args)`; an unknown class gets a placeholder object. */
-        createObject(className: string, args: unknown[]): unknown {
+        createObject: (className: string, args: unknown[]): unknown => {
             const concurrentObject = createConcurrentObject(className, args);
             if (concurrentObject !== CONCURRENT_OBJECT_NOT_HANDLED) return concurrentObject;
             if (isRandomClassName(className)) return createRandom(args);
@@ -123,11 +124,11 @@ export function createJavaLibrary({ io, currentTimeMillis }: JavaLibraryOptions)
             if (isCalendarClassName(className)) return createCalendarFromArgs(args);
             const javaLangObject = createJavaLangObject(className, args);
             if (javaLangObject !== JAVA_LANG_NOT_HANDLED) return javaLangObject;
-            const placeholder: LibraryObject = { __kind: 'object', className, fields: Object.create(null) };
+            const placeholder: LibraryObject = { __kind: 'object', className, fields: createFieldTable() };
             return createCollection(className) ?? placeholder;
         },
 
-        getMember(receiver: unknown, property: string): unknown {
+        getMember: (receiver: unknown, property: string): unknown => {
             if (isPackageReference(receiver)) {
                 // `java.util.Calendar` names the same class as an imported `Calendar`.
                 return /^[A-Z]/.test(property)
@@ -147,14 +148,14 @@ export function createJavaLibrary({ io, currentTimeMillis }: JavaLibraryOptions)
         },
 
         /** Returns true when it stored the value. */
-        setMember(receiver: unknown, property: string, value: unknown): boolean {
+        setMember: (receiver: unknown, property: string, value: unknown): boolean => {
             if (!hasLibraryFields(receiver)) return false;
             receiver.fields[property] = value;
             return true;
         },
 
         /** A method of a library object, string or number; throws for anything else. */
-        callMethod(receiver: unknown, methodName: string, args: unknown[]): unknown {
+        callMethod: (receiver: unknown, methodName: string, args: unknown[]): unknown => {
             if (isJavaCollection(receiver)) return callCollectionMethod(receiver, methodName, args);
             if (isCollectionIterator(receiver)) return callIteratorMethod(receiver, methodName, args);
             if (typeof receiver === 'string') {
@@ -175,7 +176,7 @@ export function createJavaLibrary({ io, currentTimeMillis }: JavaLibraryOptions)
         },
 
         /** `receiverName.methodName(...args)` on a library class, such as `Math.max` or `Executors.newFixedThreadPool`. */
-        callStatic(receiverName: string, methodName: string, args: unknown[]): unknown {
+        callStatic: (receiverName: string, methodName: string, args: unknown[]): unknown => {
             const simpleName = simpleClassName(receiverName);
             const concurrentResult = callConcurrentStatic(simpleName, methodName, args);
             if (concurrentResult !== CONCURRENT_OBJECT_NOT_HANDLED) return concurrentResult;

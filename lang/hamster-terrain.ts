@@ -109,8 +109,8 @@ export function parseTerrainFile(text: string): ParsedTerrain {
     const width = readCount(lines, 0, 'a positive width', true);
     const height = readCount(lines, 1, 'a positive height', true);
 
-    const walls = Array.from({ length: height }, () => new Array(width).fill(0));
-    const corn = Array.from({ length: height }, () => new Array(width).fill(0));
+    const walls = Array.from({ length: height }, () => new Array<number>(width).fill(0));
+    const corn = Array.from({ length: height }, () => new Array<number>(width).fill(0));
     const cornCells: [number, number][] = [];
     const hamsterCells: { x: number; y: number; dir: number }[] = [];
 

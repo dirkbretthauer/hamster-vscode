@@ -248,7 +248,7 @@ test('the simulator compile command reports diagnostics without rejecting valid 
             export const setups = { count: 0 };
             export function createRunnerState(...args) { setups.count++; return create(...args); }
         `);
-        const { setups } = await import(countingRunnerUrl);
+        const { setups } = await import(countingRunnerUrl) as { setups: { count: number } };
 
         const stubUrl = moduleUrl(`
             export function createSimulatorEngine() {

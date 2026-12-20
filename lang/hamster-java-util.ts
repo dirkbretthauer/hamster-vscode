@@ -7,6 +7,7 @@
  */
 import { libraryException } from './hamster-exceptions.ts';
 import type { LibraryObject } from './hamster-java-value.ts';
+import { createFieldTable } from './hamster-java-value.ts';
 
 /** How a collection stores its elements: maps keep `entries`, the others `values`. */
 export type CollectionType = 'list' | 'stack' | 'queue' | 'set' | 'map';
@@ -46,7 +47,7 @@ const JAVA_RANDOM_ADDEND = 0xBn;
 const JAVA_RANDOM_MASK = (1n << 48n) - 1n;
 
 function createJavaRandom(seed: unknown): RandomObject {
-    let numericSeed = Number(seed);
+    const numericSeed = Number(seed);
     if (!Number.isFinite(numericSeed) || !Number.isInteger(numericSeed)) {
         throw new Error('Random constructor seed must be an integer');
     }
@@ -54,7 +55,7 @@ function createJavaRandom(seed: unknown): RandomObject {
     return {
         __kind: 'object',
         className: 'Random',
-        fields: Object.create(null),
+        fields: createFieldTable(),
         nextRandomBits(bitCount: number) {
             state = (state * JAVA_RANDOM_MULTIPLIER + JAVA_RANDOM_ADDEND) & JAVA_RANDOM_MASK;
             return Number(state >> BigInt(48 - bitCount));
@@ -283,7 +284,7 @@ export function createCollection(className: string): JavaCollection | null {
         collectionType,
         values: [],
         entries: [],
-        fields: Object.create(null),
+        fields: createFieldTable(),
     };
 }
 

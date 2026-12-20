@@ -1,5 +1,5 @@
 import {
-    ASTNodeType, type BinaryExpression, type CatchClause, type ClassDeclaration, type ClassLikeDeclaration,
+    ASTNodeType, type BinaryExpression, type CatchClause, type ClassLikeDeclaration,
     type Expression,
     type FunctionDeclaration, type IndexExpression, type MemberExpression, type Program,
     type Statement, type TryStatement, type VariableInitializer,
@@ -159,7 +159,7 @@ export function createProgramState(
         if (declaration.isEnum) {
             // Enum constants are fixed singletons, created eagerly as their static fields.
             // Only class declarations are enums.
-            const constants = createEnumConstants(declaration as ClassDeclaration);
+            const constants = createEnumConstants(declaration);
             enumConstants.set(declaration.name, constants);
             constants.forEach(constant => classFields.set(constant.name, constant));
         }

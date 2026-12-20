@@ -148,6 +148,7 @@ Key conventions:
 npm install            # Node 24 (.nvmrc); tests import lang/ and src/webview/ directly
 npm run compile       # webpack build
 npm run typecheck      # strict tsc over the extension host, lang/, src/webview/, and the tests
+npm run lint           # eslint with typescript-eslint's type-aware rules (eslint.config.mjs)
 npm run watch          # webpack --watch
 npm run package         # production build + vsce package (.vsix)
 ```
@@ -160,7 +161,7 @@ helpers in `scripts/test-helpers/` are TypeScript too, type-checked through `tsc
 Host modules import siblings without an extension, so tests load them with `loadHostModule`, which
 also supplies the `vscode` mock in `mockVscode.ts`. After a change:
 1. `npm test`
-2. `npm run compile` and `npm run typecheck` (CI runs both). `lang/`, `src/webview/` and the tests
+2. `npm run compile`, `npm run typecheck` and `npm run lint` (CI runs all three). `lang/`, `src/webview/` and the tests
    are strict TypeScript. Webview globals are declared in `src/webview/globals.d.ts`, and fields added to
    `Error` in `lang/global.d.ts`
 3. Press F5 in VS Code to launch the Extension Development Host
