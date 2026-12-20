@@ -1,6 +1,6 @@
 import * as vscode from 'vscode';
 import { buildSimulatorHtml } from './simulatorHtml';
-import { getNonce, getWebviewSimulatorScriptUri } from './utils';
+import { createKeyedDebouncer, getNonce, getWebviewSimulatorScriptUri } from './utils';
 import {
     type TerrainFile, listTerrainFiles, readTerrainFile, resolveTerrain, terrainFileName, writeTerrainFile,
 } from './terrainResolver';
@@ -15,6 +15,9 @@ import {
     isDebugPanelToHostMessage,
     isPanelToHostMessage,
 } from './webviewProtocol';
+
+/** Changes to the shown terrain's file closer together than this reload it once. */
+const TERRAIN_FILE_CHANGE_DELAY_MS = 300;
 
 export interface HamsterPanelOptions {
     initialTerrain?: TerrainFile;
@@ -46,6 +49,12 @@ export class HamsterPanel {
     private _automaticTerrainUri: vscode.Uri | undefined;
     /** Whether the webview reports territory edits that no file has. */
     private _isTerrainEdited = false;
+    /** Coalesces a burst of changes to the shown terrain's file into one reload. */
+    private _terrainFileChanges = createKeyedDebouncer<void>(TERRAIN_FILE_CHANGE_DELAY_MS, () => {
+        this.reloadChangedTerrain().catch(err => console.error('reloadChangedTerrain failed:', err));
+    });
+    /** Whether the question about reloading over unsaved simulator edits is showing. */
+    private _isAskingToReload = false;
     /** The files of the terrain list last sent to the webview, by id: the only ones it may select. */
     private _terrainListUris = new Map<string, vscode.Uri>();
     private _terrainListVersion = 0;
@@ -65,6 +74,7 @@ export class HamsterPanel {
         this._programUri = options.initialProgramUri;
         if (options.pinInitialTerrain) {
             this._pinnedTerrainUri = options.initialTerrain?.uri;
+            this._loadedTerrainKey = terrainKey(undefined, options.initialTerrain);
         } else if (options.initialProgramUri) {
             this._loadedTerrainKey = terrainKey(options.initialProgramUri, options.initialTerrain);
             this._automaticTerrainUri = options.initialTerrain?.uri;
@@ -75,12 +85,21 @@ export class HamsterPanel {
             this.disposables
         );
 
-        // Content changes don't alter the list, so only creations and deletions refresh it.
-        const terrainWatcher = vscode.workspace.createFileSystemWatcher('**/*.ter', false, true, false);
+        const terrainWatcher = vscode.workspace.createFileSystemWatcher('**/*.ter');
         this.disposables.push(
             terrainWatcher,
-            terrainWatcher.onDidCreate(() => this.refreshTerrainList()),
-            terrainWatcher.onDidDelete(() => this.refreshTerrainList()),
+            this._terrainFileChanges,
+            terrainWatcher.onDidCreate(() => this.terrainFilesChanged()),
+            terrainWatcher.onDidDelete(() => this.terrainFilesChanged()),
+            terrainWatcher.onDidChange(uri => {
+                if (this.isShownTerrain(uri)) this._terrainFileChanges.schedule('terrain', undefined);
+            }),
+            // Edits in an open document, such as the terrain editor's, before they are saved.
+            vscode.workspace.onDidChangeTextDocument(event => {
+                if (event.contentChanges.length > 0 && this.isShownTerrain(event.document.uri)) {
+                    this._terrainFileChanges.schedule('terrain', undefined);
+                }
+            }),
         );
 
         this.panel.onDidDispose(() => {
@@ -160,7 +179,7 @@ export class HamsterPanel {
     /** Loads a terrain the user chose and keeps it while programs change. */
     pinTerrain(terrain: TerrainFile) {
         this._pinnedTerrainUri = terrain.uri;
-        this._loadedTerrainKey = undefined;
+        this._loadedTerrainKey = terrainKey(undefined, terrain);
         this.post({ type: 'loadTerrain', terrain: terrain.content, source: terrainSource(terrain, true) });
         this.refreshTerrainList();
     }
@@ -217,7 +236,7 @@ export class HamsterPanel {
             return;
         }
         this._pinnedTerrainUri = uri;
-        this._loadedTerrainKey = undefined;
+        this._loadedTerrainKey = terrainKey(undefined, terrain);
         this.post({ type: 'terrainSaved', source: terrainSource(terrain, true) });
         this.refreshTerrainList();
     }
@@ -233,6 +252,59 @@ export class HamsterPanel {
         });
     }
 
+    private isShownTerrain(uri: vscode.Uri) {
+        return uri.toString() === (this._pinnedTerrainUri ?? this._automaticTerrainUri)?.toString();
+    }
+
+    private terrainFilesChanged() {
+        this.refreshTerrainList();
+        // A new or deleted file can change which file is the program's terrain, e.g. a second one
+        // in the folder ends the single-file fallback.
+        if (!this._pinnedTerrainUri) this._terrainFileChanges.schedule('terrain', undefined);
+    }
+
+    /**
+     * Reloads the shown terrain after its file changed on disk or in an editor, or, while nothing is
+     * pinned, after another file became the program's terrain. A deleted file leaves its terrain in
+     * the simulator, and unsaved simulator edits are replaced only if the user agrees. The webview
+     * holds the reload while a program runs.
+     */
+    private async reloadChangedTerrain() {
+        const pinnedUri = this._pinnedTerrainUri;
+        const programUri = this._programUri;
+        let terrain: TerrainFile | undefined;
+        if (pinnedUri) {
+            terrain = await readTerrainFile(pinnedUri).catch(() => undefined);
+        } else if (programUri) {
+            terrain = await resolveTerrain(programUri);
+        }
+        if (!terrain || pinnedUri !== this._pinnedTerrainUri || programUri !== this._programUri) return;
+        const key = terrainKey(pinnedUri ? undefined : programUri, terrain);
+        // Also ignores the change events of the simulator's own Save.
+        if (key === this._loadedTerrainKey) return;
+        if (this._isTerrainEdited && !await this.askToReloadChangedTerrain(terrain)) return;
+        this._loadedTerrainKey = key;
+        if (!pinnedUri) this._automaticTerrainUri = terrain.uri;
+        this.post({
+            type: 'loadTerrain', terrain: terrain.content, source: terrainSource(terrain, !!pinnedUri), isFileChange: true,
+        });
+    }
+
+    private async askToReloadChangedTerrain(terrain: TerrainFile) {
+        // A later change asks again once this question is answered.
+        if (this._isAskingToReload) return false;
+        this._isAskingToReload = true;
+        try {
+            const reload = 'Reload';
+            const answer = await vscode.window.showWarningMessage(
+                `Hamster: ${terrainFileName(terrain.uri)} changed. Reload it in the simulator and discard the simulator's unsaved changes?`,
+                reload);
+            return answer === reload;
+        } finally {
+            this._isAskingToReload = false;
+        }
+    }
+
     /** Sends the terrain picker the workspace's `.ter` files and which one is pinned. */
     async sendTerrainList() {
         const version = ++this._terrainListVersion;
@@ -241,7 +313,10 @@ export class HamsterPanel {
         const pinned = this._pinnedTerrainUri;
         // A pinned file outside the workspace, or one just deleted, must still show as selected.
         if (pinned && !files.some(file => file.uri.toString() === pinned.toString())) {
-            files.push({ uri: pinned, label: vscode.workspace.asRelativePath(pinned), isNextToProgram: false });
+            const isDeleted = await vscode.workspace.fs.stat(pinned).then(() => false, () => true);
+            if (version !== this._terrainListVersion) return;
+            const label = vscode.workspace.asRelativePath(pinned) + (isDeleted ? ' (deleted)' : '');
+            files.push({ uri: pinned, label, isNextToProgram: false });
         }
         this._terrainListUris = new Map(files.map(file => [file.uri.toString(), file.uri]));
         this.post({
@@ -408,8 +483,9 @@ export class HamsterPanel {
     }
 }
 
-function terrainKey(hamUri: vscode.Uri, terrain: TerrainFile | undefined): string {
-    return hamUri.toString() + '\n' + (terrain ? terrain.uri.toString() + '\n' + terrain.content : '');
+/** Identifies a loaded terrain: the program it was loaded for (none when pinned), its file and its text. */
+function terrainKey(hamUri: vscode.Uri | undefined, terrain: TerrainFile | undefined): string {
+    return (hamUri?.toString() ?? 'pinned') + '\n' + (terrain ? terrain.uri.toString() + '\n' + terrain.content : '');
 }
 
 function terrainSource(terrain: TerrainFile, pinned: boolean): TerrainSource {

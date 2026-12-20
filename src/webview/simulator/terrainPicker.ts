@@ -24,6 +24,8 @@ export function createTerrainPicker(select: HTMLSelectElement, onSelect: (id: st
     let isNewTerritory = false;
     /** Marks the shown terrain as changed in the simulator and not saved. */
     let isEdited = false;
+    /** The shown terrain's file changed, and the simulator reloads it once the program stops. */
+    let isReloadPending = false;
 
     select.addEventListener('change', () => {
         if (select.value === PROGRAM_VALUE) onSelect(null);
@@ -66,9 +68,12 @@ export function createTerrainPicker(select: HTMLSelectElement, onSelect: (id: st
         addGroup('Workspace', items.filter(item => !item.isNextToProgram));
         const value = selectedValue();
         select.value = value;
-        if (isEdited && !isNewTerritory && select.selectedOptions[0]) select.selectedOptions[0].textContent += ' \u25CF';
+        const selected = select.selectedOptions[0];
+        if (selected && isEdited && !isNewTerritory) selected.textContent += ' \u25CF';
+        if (selected && isReloadPending) selected.textContent += ' \u21BB';
         select.title = value === PROGRAM_VALUE ? 'The terrain that belongs to the program'
             : value === NEW_TERRITORY_VALUE ? 'Not saved to a file' : PINNED_TOOLTIP;
+        if (isReloadPending) select.title = 'The file changed; the simulator reloads it when the program stops';
     }
 
     return {
@@ -87,6 +92,11 @@ export function createTerrainPicker(select: HTMLSelectElement, onSelect: (id: st
         },
         setEdited(edited: boolean) {
             isEdited = edited;
+            render();
+        },
+        setReloadPending(pending: boolean) {
+            if (pending === isReloadPending) return;
+            isReloadPending = pending;
             render();
         },
         showNewTerritory() {

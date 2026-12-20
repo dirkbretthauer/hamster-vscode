@@ -59,6 +59,19 @@ async function openPanel(programUri: vscodeTypes.Uri, pinnedTerrainUri?: vscodeT
     };
     // The fakes carry only the members the panel uses.
     vscode.window.createWebviewPanel = () => webviewPanel as unknown as vscodeTypes.WebviewPanel;
+    const fileEvents = {
+        create: new vscode.EventEmitter<vscodeTypes.Uri>(),
+        change: new vscode.EventEmitter<vscodeTypes.Uri>(),
+        delete: new vscode.EventEmitter<vscodeTypes.Uri>(),
+    };
+    vscode.workspace.createFileSystemWatcher = () => ({
+        onDidCreate: fileEvents.create.event,
+        onDidChange: fileEvents.change.event,
+        onDidDelete: fileEvents.delete.event,
+        dispose() {},
+    });
+    const documentChanges = new vscode.EventEmitter<vscodeTypes.TextDocumentChangeEvent>();
+    vscode.workspace.onDidChangeTextDocument = documentChanges.event;
     const panel = await HamsterPanel.create(
         { extensionUri: vscode.Uri.file('/extension') } as vscodeTypes.ExtensionContext,
         pinnedTerrainUri
@@ -76,7 +89,10 @@ async function openPanel(programUri: vscodeTypes.Uri, pinnedTerrainUri?: vscodeT
         .filter((message): message is Extract<HostToPanelMessage, { type: 'terrainList' }> => message.type === 'terrainList')
         .at(-1);
     const saves = () => posted.filter(message => message.type === 'terrainSaved');
-    return { panel, posted, fromWebview, terrainLoads, lastTerrainList, saves, html: () => webviewPanel.webview.html };
+    return {
+        panel, posted, fromWebview, terrainLoads, lastTerrainList, saves, fileEvents, documentChanges,
+        html: () => webviewPanel.webview.html,
+    };
 }
 
 test('a pinned terrain stays when programs change and debug launches reload the terrain', async () => {
@@ -294,4 +310,117 @@ test('a chosen terrain asks before it replaces unsaved simulator edits', async (
     await fromWebview({ type: 'terrainEdited', isEdited: false });
     await fromWebview({ type: 'selectTerrain', id: null });
     assert.equal(questions.length, 2, 'without edits nothing is asked');
+});
+
+/** Waits until a burst of file changes has been handled. */
+const afterFileChanges = () => new Promise(resolve => setTimeout(resolve, 400));
+
+test('a pinned terrain reloads when its file changes on disk, but not for unchanged text or other files', async () => {
+    const files = makeWorkspace();
+    const { fileEvents, terrainLoads } = await openPanel(files.maze, files.hardTerrain);
+
+    fs.writeFileSync(files.hardTerrain.fsPath, 'HARD 2');
+    fileEvents.change.fire(files.hardTerrain);
+    fileEvents.change.fire(files.hardTerrain);
+    await afterFileChanges();
+    fileEvents.change.fire(files.hardTerrain);
+    fs.writeFileSync(files.mazeTerrain.fsPath, 'MAZE 2');
+    fileEvents.change.fire(files.mazeTerrain);
+    await afterFileChanges();
+
+    assert.deepEqual(terrainLoads(), [
+        { type: 'loadTerrain', terrain: 'HARD 2', source: { name: 'hard.ter', pinned: true }, isFileChange: true },
+    ]);
+});
+
+test('edits in an open terrain document reach the simulator before they are saved', async t => {
+    const files = makeWorkspace();
+    const { documentChanges, terrainLoads } = await openPanel(files.maze);
+    const document = { uri: files.mazeTerrain, getText: () => 'MAZE EDITED' };
+    // The panel reads only the document's URI and text.
+    vscode.workspace.textDocuments = [document as unknown as vscodeTypes.TextDocument];
+    t.after(() => { vscode.workspace.textDocuments = []; });
+
+    documentChanges.fire({ document, contentChanges: [{}] } as unknown as vscodeTypes.TextDocumentChangeEvent);
+    await afterFileChanges();
+
+    assert.deepEqual(terrainLoads(), [
+        { type: 'loadTerrain', terrain: 'MAZE EDITED', source: { name: 'maze.ter', pinned: false }, isFileChange: true },
+    ]);
+});
+
+test('a changed file asks before it replaces unsaved simulator edits', async () => {
+    const files = makeWorkspace();
+    const questions: string[] = [];
+    let answer: string | undefined = 'Cancel';
+    vscode.window.showWarningMessage = async (message: string) => {
+        questions.push(message);
+        return answer;
+    };
+    const { fromWebview, fileEvents, terrainLoads } = await openPanel(files.maze, files.hardTerrain);
+    await fromWebview({ type: 'terrainEdited', isEdited: true });
+
+    fs.writeFileSync(files.hardTerrain.fsPath, 'HARD 2');
+    fileEvents.change.fire(files.hardTerrain);
+    await afterFileChanges();
+    assert.equal(questions.length, 1);
+    assert.deepEqual(terrainLoads(), [], 'declining keeps the simulator\'s edits');
+
+    answer = 'Reload';
+    fs.writeFileSync(files.hardTerrain.fsPath, 'HARD 3');
+    fileEvents.change.fire(files.hardTerrain);
+    await afterFileChanges();
+    assert.deepEqual(terrainLoads().map(message => message.type === 'loadTerrain' && message.terrain), ['HARD 3']);
+});
+
+test('the simulator\'s own Save neither reloads the terrain nor asks', async () => {
+    const files = makeWorkspace();
+    const questions: string[] = [];
+    vscode.window.showWarningMessage = async (message: string) => {
+        questions.push(message);
+        return 'Reload';
+    };
+    const { fromWebview, fileEvents, terrainLoads, saves } = await openPanel(files.maze, files.hardTerrain);
+    await fromWebview({ type: 'terrainEdited', isEdited: true });
+
+    await fromWebview({ type: 'saveTerrain', content: 'SAVED', saveAs: false });
+    fileEvents.change.fire(files.hardTerrain);
+    await afterFileChanges();
+
+    assert.equal(saves().length, 1);
+    assert.deepEqual(terrainLoads(), []);
+    assert.deepEqual(questions, []);
+});
+
+test('new and deleted files can change the program\'s terrain, but a deleted terrain stays shown', async () => {
+    const files = makeWorkspace();
+    const spare = vscode.Uri.file(path.join(files.dir, 'spare.ter'));
+    const { fileEvents, terrainLoads } = await openPanel(files.other);
+
+    // With spare.ter gone, maze.ter is the only file in the folder, so other.ham gets it.
+    fs.rmSync(spare.fsPath);
+    fileEvents.delete.fire(spare);
+    await afterFileChanges();
+    fs.rmSync(files.mazeTerrain.fsPath);
+    fileEvents.delete.fire(files.mazeTerrain);
+    await afterFileChanges();
+
+    assert.deepEqual(terrainLoads(), [
+        { type: 'loadTerrain', terrain: 'MAZE', source: { name: 'maze.ter', pinned: false }, isFileChange: true },
+    ]);
+});
+
+test('a deleted pinned terrain stays pinned and is marked in the list', async () => {
+    const files = makeWorkspace();
+    const { panel, fileEvents, terrainLoads, lastTerrainList } = await openPanel(files.maze, files.hardTerrain);
+
+    fs.rmSync(files.hardTerrain.fsPath);
+    fileEvents.delete.fire(files.hardTerrain);
+    await afterFileChanges();
+
+    assert.deepEqual(terrainLoads(), []);
+    assert.equal(panel.isTerrainPinned, true);
+    const list = lastTerrainList();
+    assert.equal(list?.selectedId, files.hardTerrain.toString());
+    assert.ok(list?.items.some(item => item.label === 'terrains/hard.ter (deleted)'));
 });
