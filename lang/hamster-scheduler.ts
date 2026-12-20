@@ -168,8 +168,8 @@ export interface Scheduler {
     liveThreads(): SchedulerThread[];
     threadById(id: unknown): SchedulerThread | null;
     stepCount(): number;
-    /** Epoch milliseconds on the simulation clock. */
-    currentTimeMillis(): number;
+    /** Epoch milliseconds on the simulation clock; the runtime takes it as its clock, without `this`. */
+    currentTimeMillis: () => number;
 
     readonly threads: ThreadOperations;
     readonly locks: LockOperations;

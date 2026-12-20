@@ -18,7 +18,7 @@ import type {
     DebugHostToPanelMessage, DebugScope, DebugStackFrame, DebugThreadInfo, DebugVariable, PanelToHostMessage,
 } from '../../webviewProtocol.ts';
 import type { VsCodeApi } from '../globals.d.ts';
-import type { SimulatorEngine, SimulatorState } from './engine.ts';
+import type { SimulatorEngine } from './engine.ts';
 import type { ProgramSession } from './session.ts';
 
 type LaunchMessage = Extract<DebugHostToPanelMessage, { type: 'dbg:launch' }>;
@@ -85,7 +85,7 @@ function dbgFormatValue(v: unknown): string {
         if (isClassReference(v) || isClassLiteral(v)) return 'class ' + (v.name || '');
         if (isEnumConstant(v)) return v.__className + '.' + v.name;
         if (isJavaChar(v)) return "'" + String(v) + "'";
-        try { return JSON.stringify(v); } catch (e) { return String(v); }
+        try { return JSON.stringify(v); } catch { return String(v); }
     }
     if (typeof v === 'string') return JSON.stringify(v);
     return String(v);
@@ -97,8 +97,6 @@ interface DebuggerDeps {
     engine: SimulatorEngine;
     /** Re-renders the canvas from current engine state. */
     render: () => void;
-    /** Live engine state (for log flushing). */
-    getEngineState: () => SimulatorState | null;
     /** The program, shared with the toolbar. */
     session: ProgramSession;
     /** Starts the session's program, reporting a compile error; returns success. */
@@ -113,7 +111,7 @@ interface DebuggerDeps {
 }
 
 export function createDebuggerController({
-    vscodeApi, engine, render, getEngineState, session,
+    vscodeApi, engine, render, session,
     compileProgram, appendLog, setStatus, requestTerminalInput, cancelTerminalInput,
     clearLog, getSpeedMs,
 }: DebuggerDeps) {
@@ -483,7 +481,7 @@ export function createDebuggerController({
             const topLoc = state.lastInstruction && state.lastInstruction.loc;
             for (let i = top; i >= 0; i--) {
                 const f = state.frames[i];
-                let line = 1, column = 1;
+                let line: number, column: number;
                 if (i === top) {
                     line = topLoc ? topLoc.line : (f.loc ? f.loc.line : 1);
                     column = topLoc ? topLoc.column : (f.loc ? f.loc.column : 1);

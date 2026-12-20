@@ -227,10 +227,10 @@ export function normalizeBuiltinFailure(error: unknown): unknown {
     if (!typeName) return error;
     if (HAMSTER_FAILURE_TYPES.has(typeName)) {
         return new HamsterLanguageException(
-            createHamsterFailureValue(typeName, message, tagged!.hamsterTile || null, tagged!.hamsterRef)
+            createHamsterFailureValue(typeName, message, tagged.hamsterTile || null, tagged.hamsterRef)
         );
     }
     const value = createExceptionValue(typeName, [message], error);
-    if (tagged!.hamsterRef) value.hamster = tagged!.hamsterRef;
+    if (tagged.hamsterRef) value.hamster = tagged.hamsterRef;
     return new HamsterLanguageException(value);
 }

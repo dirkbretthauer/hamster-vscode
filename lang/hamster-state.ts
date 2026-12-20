@@ -176,18 +176,19 @@ export interface ThreadState extends ProgramState {
 // ── The evaluators the runner passes to its factories ───────────────────────
 
 export interface Interpreter {
-    evalExpressionGen(node: VariableInitializer, state: ThreadState, callDepth: number): RunnerGenerator<unknown>;
-    executeStatementGen(
+    // Properties, not methods: the factories destructure them and call them without `this`.
+    evalExpressionGen: (node: VariableInitializer, state: ThreadState, callDepth: number) => RunnerGenerator<unknown>;
+    executeStatementGen: (
         node: Statement | null | undefined,
         state: ThreadState,
         callDepth: number,
-    ): RunnerGenerator<ControlSignal | undefined>;
-    initializeClassGen(
+    ) => RunnerGenerator<ControlSignal | undefined>;
+    initializeClassGen: (
         state: ThreadState,
         className: string,
         callDepth: number,
         loc: SourceLocation | null | undefined,
-    ): RunnerGenerator<void>;
+    ) => RunnerGenerator<void>;
 }
 
 export type InvokeInstanceMethodGen = (

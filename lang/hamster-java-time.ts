@@ -6,6 +6,7 @@
  */
 
 import type { LibraryObject } from './hamster-java-value.ts';
+import { createFieldTable } from './hamster-java-value.ts';
 
 /** A `Date` or `Calendar`: an absolute instant in epoch milliseconds. */
 export interface JavaInstant extends LibraryObject {
@@ -67,7 +68,7 @@ export function createJavaDate(epochMillis: unknown): JavaInstant {
         __kind: 'object',
         className: 'Date',
         __epochMillis: requireMillis(epochMillis, 'Date'),
-        fields: Object.create(null),
+        fields: createFieldTable(),
     };
 }
 
@@ -76,7 +77,7 @@ export function createJavaCalendar(epochMillis: unknown): JavaInstant {
         __kind: 'object',
         className: 'Calendar',
         __epochMillis: requireMillis(epochMillis, 'Calendar'),
-        fields: Object.create(null),
+        fields: createFieldTable(),
     };
 }
 

@@ -50,8 +50,10 @@ export function bootstrap() {
     const initialProgram = initialDataEl ? initialDataEl.getAttribute('data-program') : null;
     let initialClassSources: string[] = [];
     try {
-        initialClassSources = JSON.parse(initialDataEl?.getAttribute('data-class-sources') || '[]');
-    } catch {}
+        initialClassSources = JSON.parse(initialDataEl?.getAttribute('data-class-sources') || '[]') as string[];
+    } catch {
+        // Malformed data leaves the program without class programs.
+    }
 
     /** Continues the toolbar's or the debugger's run once the user submits terminal input. */
     let resumeAfterInput: (() => void) | null = null;
@@ -161,7 +163,6 @@ export function bootstrap() {
         vscodeApi,
         engine,
         render: () => renderer.render(),
-        getEngineState,
         session,
         compileProgram,
         appendLog,

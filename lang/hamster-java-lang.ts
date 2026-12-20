@@ -9,7 +9,7 @@
  */
 import { isJavaChar, javaChar, javaCharAt } from './hamster-char.ts';
 import { libraryException } from './hamster-exceptions.ts';
-import { libraryClassName, type LibraryObject } from './hamster-java-value.ts';
+import { libraryClassName, type LibraryObject, createFieldTable } from './hamster-java-value.ts';
 
 interface PrintStreamObject extends LibraryObject {
     className: 'PrintStream';
@@ -219,6 +219,8 @@ function callCharacterStatic(methodName: string, args: unknown[]) {
         case 'isLetterOrDigit': return /^[\p{L}\d]$/u.test(text);
         case 'isUpperCase': return /^\p{Lu}$/u.test(text);
         case 'isLowerCase': return /^\p{Ll}$/u.test(text);
+        // Java counts the separators U+001C to U+001F as whitespace.
+        // eslint-disable-next-line no-control-regex
         case 'isWhitespace': return /^[ \t\n\v\f\r\u001C-\u001F]$/.test(text);
         case 'toUpperCase': return javaChar(text.toUpperCase().charCodeAt(0));
         case 'toLowerCase': return javaChar(text.toLowerCase().charCodeAt(0));
@@ -253,7 +255,7 @@ function createStringBuilder(className: string, args: unknown[]) {
     expectArgs(className + ' constructor', args, 0, 1);
     // `new StringBuilder(16)` sets a capacity, `new StringBuilder("x")` the initial text.
     const text = typeof args[0] === 'string' ? args[0] : '';
-    const builder: StringBuilderObject = { __kind: 'object', className, text, fields: Object.create(null) };
+    const builder: StringBuilderObject = { __kind: 'object', className, text, fields: createFieldTable() };
     Object.defineProperty(builder, 'toString', { value: () => builder.text, enumerable: false });
     return builder;
 }
@@ -277,7 +279,7 @@ export function createJavaLangObject(className: string, args: unknown[]) {
         if (libraryClassName(args[0]) !== 'InputStream') {
             throw new Error('Scanner is only supported on System.in');
         }
-        return { __kind: 'object', className: 'Scanner', fields: Object.create(null) };
+        return { __kind: 'object', className: 'Scanner', fields: createFieldTable() };
     }
     return JAVA_LANG_NOT_HANDLED;
 }
@@ -286,11 +288,11 @@ export function createJavaLangObject(className: string, args: unknown[]) {
 export function systemStream(property: string): LibraryObject | undefined {
     if (property === 'out' || property === 'err') {
         const stream: PrintStreamObject = {
-            __kind: 'object', className: 'PrintStream', isError: property === 'err', fields: Object.create(null),
+            __kind: 'object', className: 'PrintStream', isError: property === 'err', fields: createFieldTable(),
         };
         return stream;
     }
-    if (property === 'in') return { __kind: 'object', className: 'InputStream', fields: Object.create(null) };
+    if (property === 'in') return { __kind: 'object', className: 'InputStream', fields: createFieldTable() };
     return undefined;
 }
 

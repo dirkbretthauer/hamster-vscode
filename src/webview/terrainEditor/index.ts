@@ -142,7 +142,7 @@ export function bootstrap() {
                 case 'rotate':
                     engine.rotateDefaultHamster(1); changed = true; break;
             }
-        } catch (err) { return; }
+        } catch { return; }
         if (changed) { renderer.render(); lastPaintCell = cell || null; strokeDirty = true; }
     }
 

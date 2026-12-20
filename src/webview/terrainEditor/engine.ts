@@ -104,6 +104,6 @@ export function createTerrainEditorEngine(renderCallback?: () => void) {
         engine,
         initEngine,
         getEngineState: () => engineState,
-        terrainToTer: () => (engineState ? serializeTerrainFile(engineState!.terrain, lineEnding) : ''),
+        terrainToTer: () => (engineState ? serializeTerrainFile(engineState.terrain, lineEnding) : ''),
     };
 }

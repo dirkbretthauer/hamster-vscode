@@ -352,7 +352,7 @@ export function createCalls(interpreter: Interpreter) {
             if (staticResult !== THREAD_OPERATION_NOT_HANDLED) return staticResult;
         }
 
-        const threadResult = yield* tryThreadOperationGen(receiver, methodName, args, state, loc);
+        const threadResult = yield* tryThreadOperationGen(receiver, methodName, args, state);
         if (threadResult !== THREAD_OPERATION_NOT_HANDLED) return threadResult;
 
         const concurrentResult = yield* tryConcurrentOperationGen(receiver, methodName, args, state);

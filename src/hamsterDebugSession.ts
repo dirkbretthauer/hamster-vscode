@@ -167,7 +167,7 @@ export class HamsterDebugSession implements vscode.DebugAdapter {
                 reject,
                 timer,
             });
-            this.toPanel({ ...message, requestId } as DebugHostToPanelMessage);
+            this.toPanel({ ...message, requestId });
         });
     }
 
@@ -246,7 +246,7 @@ export class HamsterDebugSession implements vscode.DebugAdapter {
                 return;
 
             case 'threads':
-                await this.handleThreads(request as DebugProtocol.ThreadsRequest);
+                await this.handleThreads(request);
                 return;
 
             case 'stackTrace':

@@ -11,7 +11,7 @@ import { canonicalHamsterCommandName, HAMSTER_CONSTANTS } from '../../../lang/ha
 import { libraryException } from '../../../lang/hamster-exceptions.ts';
 import { JAVA_LIBRARY_NOT_HANDLED, createJavaLibrary } from '../../../lang/hamster-java-library.ts';
 import {
-    isClassReference, isHamsterObject, type HamsterObject, type LibraryObject,
+    createFieldTable, isClassReference, isHamsterObject, type HamsterObject, type LibraryObject,
 } from '../../../lang/hamster-java-value.ts';
 
 
@@ -132,7 +132,7 @@ export function createHamsterRuntime(
                 'Tile (' + row + ', ' + col + ') is outside the territory');
         }
         const key = row + ',' + col;
-        if (!tileLocks.has(key)) tileLocks.set(key, { __kind: 'object', className: 'Object', fields: Object.create(null) });
+        if (!tileLocks.has(key)) tileLocks.set(key, { __kind: 'object', className: 'Object', fields: createFieldTable() });
         return tileLocks.get(key);
     }
 

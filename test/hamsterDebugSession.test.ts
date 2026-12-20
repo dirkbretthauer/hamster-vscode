@@ -91,7 +91,7 @@ test('threads lists the webview hamsters, naming why a blocked one waits', async
         assert.equal((await request('launch', { program })).success, true);
         const response = await request('threads');
         assert.equal(response.success, true, response.message);
-        assert.deepEqual(response.body.threads, [
+        assert.deepEqual((response as DebugProtocol.ThreadsResponse).body.threads, [
             { id: 1, name: 'main' },
             { id: 2, name: 'Paul (blocked)' },
         ]);
@@ -127,9 +127,9 @@ test('stack trace, scopes, variables and evaluate answer with the webview replie
             totalFrames: 1,
         });
         const scopes = await request('scopes', { frameId: 2001 });
-        assert.deepEqual(scopes.body.scopes, [{ name: 'Locals', variablesReference: 1002001, expensive: false }]);
+        assert.deepEqual((scopes as DebugProtocol.ScopesResponse).body.scopes, [{ name: 'Locals', variablesReference: 1002001, expensive: false }]);
         const variables = await request('variables', { variablesReference: 1002001 });
-        assert.deepEqual(variables.body.variables, [{ name: 'ref', value: '1002001', variablesReference: 0 }]);
+        assert.deepEqual((variables as DebugProtocol.VariablesResponse).body.variables, [{ name: 'ref', value: '1002001', variablesReference: 0 }]);
 
         const evaluated = await request('evaluate', { expression: 'n', frameId: 2001 });
         assert.deepEqual(evaluated.body, { result: '42', variablesReference: 0 });

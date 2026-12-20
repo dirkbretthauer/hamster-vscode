@@ -61,7 +61,7 @@ export class TerrainEditorProvider implements vscode.CustomTextEditorProvider {
             webviewEdits = webviewEdits
                 .then(() => this.applyWebviewEdit(document, msg.content, pendingEchoes))
                 .catch(error => {
-                    vscode.window.showErrorMessage(`Hamster: failed to save terrain changes: ${error?.message ?? error}`);
+                    vscode.window.showErrorMessage(`Hamster: failed to save terrain changes: ${(error as Error | undefined)?.message ?? error}`);
                 });
         });
 

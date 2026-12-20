@@ -31,6 +31,7 @@ import {
 } from './hamster-values.ts';
 import { resolveCalleeName } from './hamster-scopes.ts';
 import type { JavaObject, UserInstanceMembers } from './hamster-java-value.ts';
+import { createFieldTable } from './hamster-java-value.ts';
 import type {
     ClassInitializer, Interpreter, RunnerGenerator, ThreadState,
 } from './hamster-state.ts';
@@ -142,7 +143,7 @@ export function createConstruction(interpreter: Pick<Interpreter, 'evalExpressio
                 throw normalizeBuiltinFailure(e);
             }
         }
-        const placeholder: JavaObject = { __kind: 'object', __className: className, fields: Object.create(null) };
+        const placeholder: JavaObject = { __kind: 'object', __className: className, fields: createFieldTable() };
         return placeholder;
     }
 
@@ -186,8 +187,8 @@ export function createConstruction(interpreter: Pick<Interpreter, 'evalExpressio
         const receiver: UserObject = {
             __kind: 'object',
             __className: className,
-            fields: Object.create(null),
-            __fieldScopes: Object.create(null),
+            fields: createFieldTable(),
+            __fieldScopes: createFieldTable<Record<string, unknown>>(),
         };
         const constructor = selectByArity(declaration.constructors || [], args.length);
         if (!constructor && ((declaration.constructors || []).length > 0 || args.length > 0)) {
@@ -255,7 +256,7 @@ export function createConstruction(interpreter: Pick<Interpreter, 'evalExpressio
                 yield* initializeSuperclassGen(
                     declaration, superArgs, receiver, state, callDepth + 1, chainingCall?.loc || loc
                 );
-                const declaredFields: Record<string, unknown> = Object.create(null);
+                const declaredFields = createFieldTable();
                 receiver.__fieldScopes[declaration.name] = declaredFields;
                 const instanceInitializers: ClassInitializer[] = [
                     ...(declaration.fields || [])

@@ -11,7 +11,9 @@ import assert from 'node:assert/strict';
 import * as parser from '../lang/hamster-parser.ts';
 import * as runner from '../lang/hamster-runner.ts';
 import * as schedulerModule from '../lang/hamster-scheduler.ts';
+import type { FunctionDeclaration } from '../lang/hamster-parser.ts';
 import type { ProgramState, RuntimeAdapter } from '../lang/hamster-state.ts';
+import { createFieldTable } from '../lang/hamster-java-value.ts';
 
 async function loadModules() {
     return { parser, runner, scheduler: schedulerModule };
@@ -46,7 +48,7 @@ function createTestRuntime(log: string[]): RuntimeAdapter {
                     __kind: 'object',
                     className,
                     initialPermits: Number(args?.[0] ?? 0),
-                    fields: Object.create(null),
+                    fields: createFieldTable(),
                 };
             }
             const coordinatorProperties = ({
@@ -58,11 +60,11 @@ function createTestRuntime(log: string[]): RuntimeAdapter {
                 SynchronousQueue: () => ({ capacity: 0 }),
             } as Record<string, (() => object) | undefined>)[className];
             if (coordinatorProperties) {
-                return { __kind: 'object', className, ...coordinatorProperties(), fields: Object.create(null) };
+                return { __kind: 'object', className, ...coordinatorProperties(), fields: createFieldTable() };
             }
             return className.endsWith('Hamster')
                 ? { __kind: 'hamster', id: 0, className }
-                : { __kind: 'object', className, fields: Object.create(null) };
+                : { __kind: 'object', className, fields: createFieldTable() };
         },
         getMember(value, property) {
             const receiver = value as FakeValue | null;
@@ -73,7 +75,9 @@ function createTestRuntime(log: string[]): RuntimeAdapter {
             if (receiver?.fields) { receiver.fields[property] = value; return true; }
             return false;
         },
-        callMethod(_receiver, methodName, args, functions) { return this.callBuiltin(methodName, args, functions ?? new Map()); },
+        callMethod(_receiver, methodName, args, functions) {
+            return this.callBuiltin(methodName, args, functions ?? new Map<string, FunctionDeclaration[]>());
+        },
         callBuiltin(name, args) {
             const method = name.includes('.') ? name.slice(name.lastIndexOf('.') + 1) : name;
             if (method === 'schreib' || method === 'write') { log.push(String(args[0])); return undefined; }

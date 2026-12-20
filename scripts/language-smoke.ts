@@ -4,6 +4,7 @@ import type { HamsterLanguageError, TokenLocation } from '../lang/hamster-lexer.
 import type { AstNode, ParseOptions } from '../lang/hamster-parser.ts';
 import * as runner from '../lang/hamster-runner.ts';
 import type { RuntimeAdapter } from '../lang/hamster-state.ts';
+import { createFieldTable } from '../lang/hamster-java-value.ts';
 
 type NodeOfType<K extends AstNode['type']> = Extract<AstNode, { type: K }>;
 
@@ -95,7 +96,7 @@ function createRuntime(failures = new Set<string>()): RuntimeAdapter {
             return {
                 __kind: 'object',
                 className,
-                fields: Object.create(null),
+                fields: createFieldTable(),
             };
         },
     };
@@ -222,7 +223,7 @@ function runProgram(source: string, runtime: RuntimeAdapter = createRuntime()) {
     );
     assert.deepEqual(separateClassProgram.classes, []);
     assert.equal(separateClassState.ast, separateClassProgram);
-    while (runner.executeRunnerStep(separateClassState)) {}
+    while (runner.executeRunnerStep(separateClassState)) { /* run to the end */ }
     assert.equal(separateClassState.scopes[0].get('result'), 42);
 
     const lazyInitializationProgram = parser.parseProgram(`
@@ -251,7 +252,7 @@ function runProgram(source: string, runtime: RuntimeAdapter = createRuntime()) {
     ].map(source => parser.parseProgram(source, { requireMain: false, strict: true }));
     const initializationOrder: string[] = [];
     const lazyRuntime = createRuntime();
-    const lazyCallBuiltin = lazyRuntime.callBuiltin;
+    const lazyCallBuiltin = lazyRuntime.callBuiltin.bind(lazyRuntime);
     lazyRuntime.callBuiltin = (name, args, functions) => {
         if (name.startsWith('mark')) {
             initializationOrder.push(name);
@@ -264,7 +265,7 @@ function runProgram(source: string, runtime: RuntimeAdapter = createRuntime()) {
         lazyRuntime,
         lazyClassSources
     );
-    while (runner.executeRunnerStep(lazyInitializationState)) {}
+    while (runner.executeRunnerStep(lazyInitializationState)) { /* run to the end */ }
     assert.deepEqual(initializationOrder, ['markBase', 'markChild', 'markConstructed']);
     assert.equal(lazyInitializationState.scopes[0].get('result'), 20);
     assert.equal(lazyInitializationState.classInitialization.get('Unused')?.status, 'uninitialized');
@@ -715,7 +716,7 @@ function runProgram(source: string, runtime: RuntimeAdapter = createRuntime()) {
         () => runner.executeRunnerStep(pauseState),
         error => error instanceof runner.RunnerPause && error.message === 'number needed'
     );
-    while (runner.executeRunnerStep(pauseState)) {}
+    while (runner.executeRunnerStep(pauseState)) { /* run to the end */ }
     assert.equal(pauseState.scopes[0].get('value'), 7);
 
     assert.throws(
@@ -1047,7 +1048,7 @@ function runProgram(source: string, runtime: RuntimeAdapter = createRuntime()) {
         }
     `), createRuntime());
     assert.throws(
-        () => { while (runner.executeRunnerStep(uncaughtFinallyState)) {} },
+        () => { while (runner.executeRunnerStep(uncaughtFinallyState)) { /* run to the end */ } },
         error => error instanceof runner.HamsterLanguageException && error.name === 'MauerDaException'
     );
     assert.equal(uncaughtFinallyState.scopes[0].get('count'), 1);
@@ -1233,6 +1234,8 @@ function runProgram(source: string, runtime: RuntimeAdapter = createRuntime()) {
     parses('void main() { int x = 0L; }');
     const longLiteral = parser.parseExpression('9223372036854775807L');
     assert.equal(longLiteral.type, parser.ASTNodeType.Literal);
+    // Long.MAX_VALUE, which a number can only hold rounded.
+    // eslint-disable-next-line no-loss-of-precision
     assert.equal(longLiteral.value, 9223372036854775807);
     assert.equal(asNode(parser.parseExpression('7l'), 'Literal').value, 7);
     assert.equal(runProgram(`
@@ -1546,7 +1549,7 @@ function runProgram(source: string, runtime: RuntimeAdapter = createRuntime()) {
         createRuntime(),
         [parser.parseProgram('/*class*/ public enum Farbe { ROT, BLAU }', { requireMain: false, strict: true })]
     );
-    while (runner.executeRunnerStep(enumModuleState)) {}
+    while (runner.executeRunnerStep(enumModuleState)) { /* run to the end */ }
     assert.equal(enumModuleState.scopes[0].get('position'), 1);
 
     // ── program/thread state split (003-cooperative-threads, T016) ──────────
@@ -1557,7 +1560,7 @@ function runProgram(source: string, runtime: RuntimeAdapter = createRuntime()) {
         parses('int total = 0; void main() { total = 7; }'),
         createRuntime()
     );
-    while (runner.executeRunnerStep(splitState)) {}
+    while (runner.executeRunnerStep(splitState)) { /* run to the end */ }
     assert.equal(splitState.scopes[0].get('total'), 7);
     assert.equal(splitState.scopes[0], splitState.programState.globalScope,
         'scopes[0] must be the shared globals Map, not a copy');
@@ -1573,7 +1576,7 @@ function runProgram(source: string, runtime: RuntimeAdapter = createRuntime()) {
                 parses('void main() { int i = 0; while (true) { i = i + 1; } }'),
                 createRuntime()
             );
-            while (runner.executeRunnerStep(spinState)) {}
+            while (runner.executeRunnerStep(spinState)) { /* run to the end */ }
         },
         /Loop iteration limit exceeded/
     );

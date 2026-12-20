@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createDebuggerController } from '../src/webview/simulator/debugger.ts';
 import type { PanelToHostMessage } from '../src/webviewProtocol.ts';
+import { createFieldTable } from '../lang/hamster-java-value.ts';
 
 const GLOBALS_REFERENCE = 1;
 
@@ -13,7 +14,7 @@ async function createController(globals: Map<string, unknown>) {
     // Listing variables reads only the program's globals and posts its answer.
     const controller = createDebuggerController({
         vscodeApi: { postMessage: (message: PanelToHostMessage) => messages.push(message) } as unknown as DebuggerDeps['vscodeApi'],
-        engine: {} as DebuggerDeps['engine'], render: noop, getEngineState: () => null,
+        engine: {} as DebuggerDeps['engine'], render: noop,
         session: { mainState: () => ({ scopes: [globals] }) } as unknown as DebuggerDeps['session'],
         compileProgram: () => false, appendLog: noop, setStatus: noop,
         requestTerminalInput: noop, cancelTerminalInput: noop,
@@ -29,7 +30,7 @@ async function createController(globals: Map<string, unknown>) {
 }
 
 function hamsterObject(className: string, fields: Record<string, unknown>) {
-    return { __kind: 'object', __className: className, fields: Object.assign(Object.create(null), fields) };
+    return { __kind: 'object', __className: className, fields: Object.assign(createFieldTable(), fields) };
 }
 
 test('arrays and objects expand into their elements and fields', async () => {
@@ -69,11 +70,11 @@ test('library collections and user subclasses of them expand into fields and ele
     const store = {
         __kind: 'collection', __className: 'AktionsSpeicher', className: 'java.util.Vector',
         collectionType: 'list', values: ['links', 'vor'], entries: [],
-        fields: Object.assign(Object.create(null), { maxAktionen: 5 }),
+        fields: Object.assign(createFieldTable(), { maxAktionen: 5 }),
     };
     const map = {
         __kind: 'collection', className: 'HashMap', collectionType: 'map', values: [],
-        entries: [{ key: 7, value: 'seven' }], fields: Object.create(null),
+        entries: [{ key: 7, value: 'seven' }], fields: createFieldTable(),
     };
     const { variables } = await createController(new Map<string, unknown>([['store', store], ['map', map]]));
 

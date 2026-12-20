@@ -77,6 +77,14 @@ export type JavaReference =
     | ConditionObject
     | ThreadHandle;
 
+/**
+ * A Java object's field table. It has no prototype, so a field named like an
+ * Object method, such as `toString`, is just a field.
+ */
+export function createFieldTable<Value = unknown>(): Record<string, Value> {
+    return Object.create(null) as Record<string, Value>;
+}
+
 export type JavaValue = number | boolean | string | JavaChar | JavaReference | JavaValue[] | null | undefined;
 
 export type JavaKind = JavaReference['__kind'];
