@@ -13,6 +13,9 @@ programs (`.ham` files) with an integrated simulator webview, terrain editor, an
   - `hamster-parser.ts` – recursive-descent parser producing a plain-object AST (two entry points:
     normal `parseProgram` for imperative Band-1 programs, and `parseCompatibilityProgram` for
     "flattened" OO programs)
+  - `hamster-ast.ts` – the AST the parser produces: the `ASTNodeType` constants, one interface per
+    node, and the `Statement`/`Expression`/`AstNode` unions. Modules that only walk the AST import
+    it from here, not from the parser
   - `hamster-runner.ts` – generator-based (`function*`) interpreter that walks the AST and yields
     `{ kind: 'instruction', ... }` / `{ kind: 'needsInput', ... }` steps for the UI. It keeps
     program and thread state, the public step API, and statement and expression evaluation
@@ -133,12 +136,12 @@ description turns out to be wrong, e.g. dead code paths), update the skill file 
 
 Key conventions:
 - AST nodes are plain objects: `{ type, ...fields, loc: { line, column } }`, typed in
-  `hamster-parser.ts` as one interface per node in the `Statement`/`Expression` unions, so a
+  `hamster-ast.ts` as one interface per node in the `Statement`/`Expression` unions, so a
   check of `node.type` against `ASTNodeType` narrows the node.
 - The runner must `yield*` when delegating to sub-generators (cooperative multitasking with the UI).
 - The parser uses a checkpoint/rollback pattern (`tryParseFunction`) for speculative parsing of
   ambiguous constructs — follow the same pattern for new ambiguous grammar.
-- Every new AST node type needs an `ASTNodeType` constant and an interface in the parser's
+- Every new AST node type needs an `ASTNodeType` constant and an interface in `hamster-ast.ts`'s
   `Statement` or `Expression` union *and* a matching `case` in `hamster-runner.ts`'s
   `executeStatementGen`/`evalExpressionGen`.
 

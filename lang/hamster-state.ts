@@ -4,10 +4,11 @@
  * evaluators the runner hands to the call, construction and assignment
  * factories. Types only: the factories import these instead of the runner.
  */
+import type { ParsedProgram } from './hamster-parser.ts';
 import type {
-    ClassLikeDeclaration, FieldDeclaration, FunctionDeclaration, ParsedProgram, Program,
-    SourceLocation, Statement, BlockStatement, VariableInitializer,
-} from './hamster-parser.ts';
+    ClassLikeDeclaration, FieldDeclaration, FunctionDeclaration, Program, SourceLocation, Statement,
+    BlockStatement, VariableInitializer,
+} from './hamster-ast.ts';
 import type { ControlSignal } from './hamster-signals.ts';
 import type { BlockedYield, ThreadStatusValue } from './hamster-parking.ts';
 import type { EnumConstant } from './hamster-classes.ts';

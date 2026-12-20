@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
 import * as parser from '../lang/hamster-parser.ts';
 import type { HamsterLanguageError, TokenLocation } from '../lang/hamster-lexer.ts';
-import type { AstNode, ParseOptions } from '../lang/hamster-parser.ts';
+import type { ParseOptions } from '../lang/hamster-parser.ts';
+import { ASTNodeType, type AstNode } from '../lang/hamster-ast.ts';
 import * as runner from '../lang/hamster-runner.ts';
 import type { RuntimeAdapter } from '../lang/hamster-state.ts';
 import { createFieldTable } from '../lang/hamster-java-value.ts';
@@ -724,18 +725,18 @@ function runProgram(source: string, runtime: RuntimeAdapter = createRuntime()) {
         /break is only valid inside a loop or switch/
     );
     // ── try with multiple catch clauses and finally (US1, T009) ──
-    const multiCatchTry = findNode(parses('void main() { try {} catch (A a) {} catch (B b) {} }'), parser.ASTNodeType.TryStatement);
+    const multiCatchTry = findNode(parses('void main() { try {} catch (A a) {} catch (B b) {} }'), ASTNodeType.TryStatement);
     assert.equal(multiCatchTry.handlers.length, 2);
-    assert.ok(multiCatchTry.handlers.every(handler => handler.type === parser.ASTNodeType.CatchClause));
+    assert.ok(multiCatchTry.handlers.every(handler => handler.type === ASTNodeType.CatchClause));
     assert.deepEqual(multiCatchTry.handlers.map(handler => handler.paramType), ['A', 'B']);
     assert.deepEqual(multiCatchTry.handlers.map(handler => handler.paramName), ['a', 'b']);
     assert.equal(multiCatchTry.finalizer, null);
-    const catchFinallyTry = findNode(parses('void main() { try {} catch (A a) {} finally {} }'), parser.ASTNodeType.TryStatement);
+    const catchFinallyTry = findNode(parses('void main() { try {} catch (A a) {} finally {} }'), ASTNodeType.TryStatement);
     assert.equal(catchFinallyTry.handlers.length, 1);
-    assert.equal(catchFinallyTry.finalizer?.type, parser.ASTNodeType.Block);
-    const finallyOnlyTry = findNode(parses('void main() { try {} finally {} }'), parser.ASTNodeType.TryStatement);
+    assert.equal(catchFinallyTry.finalizer?.type, ASTNodeType.Block);
+    const finallyOnlyTry = findNode(parses('void main() { try {} finally {} }'), ASTNodeType.TryStatement);
     assert.equal(finallyOnlyTry.handlers.length, 0);
-    assert.equal(finallyOnlyTry.finalizer?.type, parser.ASTNodeType.Block);
+    assert.equal(finallyOnlyTry.finalizer?.type, ASTNodeType.Block);
     parses('void main() { try {} catch (final A a) {} }');
     parseFails('void main() { try {} }', /Expected catch or finally after try block/);
     assert.deepEqual(parser.collectExecutableLines(parses([
@@ -779,11 +780,11 @@ function runProgram(source: string, runtime: RuntimeAdapter = createRuntime()) {
         /Expected array dimension after new int/
     );
 
-    assert.equal(parser.parseExpression('(a) + b').type, parser.ASTNodeType.BinaryExpression);
-    assert.equal(parser.parseExpression('(a) - 1').type, parser.ASTNodeType.BinaryExpression);
-    assert.equal(parser.parseExpression('(int) -x').type, parser.ASTNodeType.CastExpression);
+    assert.equal(parser.parseExpression('(a) + b').type, ASTNodeType.BinaryExpression);
+    assert.equal(parser.parseExpression('(a) - 1').type, ASTNodeType.BinaryExpression);
+    assert.equal(parser.parseExpression('(int) -x').type, ASTNodeType.CastExpression);
     assert.equal(asNode(parser.parseExpression('(a.b.Type[]) x'), 'CastExpression').targetType, 'a.b.Type');
-    assert.equal(parser.parseExpression('((Base) b).value()').type, parser.ASTNodeType.CallExpression);
+    assert.equal(parser.parseExpression('((Base) b).value()').type, ASTNodeType.CallExpression);
 
     const castRuntime = createRuntime();
     // Mirrors the webview runtime, which resolves capitalized names to class references.
@@ -866,11 +867,11 @@ function runProgram(source: string, runtime: RuntimeAdapter = createRuntime()) {
     assert.deepEqual(summeClass.interfaces, ['Callable']);
     assert.deepEqual(summeClass.typeParameters, []);
     const genericInterface = parses('/*class*/public interface Callable<V> {}').classes[0];
-    assert.equal(genericInterface.type, parser.ASTNodeType.InterfaceDecl);
+    assert.equal(genericInterface.type, ASTNodeType.InterfaceDecl);
     assert.deepEqual(genericInterface.typeParameters, ['V']);
     assert.equal(parses('Speicher<Integer> s = null; void main() {}').globals[0].varType, 'Speicher');
     parseFails('void main() { Speicher<> k = null; }', /Unexpected token in expression/);
-    assert.equal(parser.parseExpression('a < b').type, parser.ASTNodeType.BinaryExpression);
+    assert.equal(parser.parseExpression('a < b').type, ASTNodeType.BinaryExpression);
     assert.equal(asNode(parser.parseExpression('i < n && j > m'), 'BinaryExpression').operator, '&&');
     assert.equal(asNode(parser.parseExpression('x < y == z'), 'BinaryExpression').operator, '==');
 
@@ -893,20 +894,20 @@ function runProgram(source: string, runtime: RuntimeAdapter = createRuntime()) {
     assert.equal(lagerMethods.length, 4);
     assert.ok(['synchronized', 'static'].every(modifier => lagerMethods[0].modifiers?.includes(modifier)));
     assert.ok(lagerMethods[1].modifiers?.includes('synchronized'));
-    const synchronizedBlock = findNode(lagerMethods[3], parser.ASTNodeType.SynchronizedStatement);
+    const synchronizedBlock = findNode(lagerMethods[3], ASTNodeType.SynchronizedStatement);
     assert.ok(synchronizedBlock, 'synchronized block should parse to a SynchronizedStatement');
-    assert.equal(synchronizedBlock.lock.type, parser.ASTNodeType.CallExpression);
+    assert.equal(synchronizedBlock.lock.type, ASTNodeType.CallExpression);
     assert.deepEqual(parser.collectExecutableLines(synchronizedProgram), [7, 9]);
 
     // ── instanceof (US1, T010) ──
     const simpleInstanceof = asNode(parser.parseExpression('h instanceof BeuteHamster'), 'InstanceofExpression');
-    assert.equal(simpleInstanceof.type, parser.ASTNodeType.InstanceofExpression);
+    assert.equal(simpleInstanceof.type, ASTNodeType.InstanceofExpression);
     assert.equal(simpleInstanceof.targetType, 'BeuteHamster');
     assert.equal(simpleInstanceof.arrayDimensions, 0);
     const instanceofAnd = asNode(parser.parseExpression('a instanceof B && c'), 'BinaryExpression');
     assert.equal(instanceofAnd.operator, '&&');
-    assert.equal(instanceofAnd.left.type, parser.ASTNodeType.InstanceofExpression);
-    assert.equal(parser.parseExpression('!(a instanceof B)').type, parser.ASTNodeType.UnaryExpression);
+    assert.equal(instanceofAnd.left.type, ASTNodeType.InstanceofExpression);
+    assert.equal(parser.parseExpression('!(a instanceof B)').type, ASTNodeType.UnaryExpression);
     const arrayInstanceof = asNode(parser.parseExpression('x instanceof pkg.Foo[]'), 'InstanceofExpression');
     assert.equal(arrayInstanceof.targetType, 'pkg.Foo');
     assert.equal(arrayInstanceof.arrayDimensions, 1);
@@ -916,7 +917,7 @@ function runProgram(source: string, runtime: RuntimeAdapter = createRuntime()) {
     parses('void main() { if (hamster[i] instanceof BeuteHamster) { vor(); } }');
 
     // ── Array initializers (US1, T011) ──
-    const isInitializer = (node: AstNode | null | undefined) => node?.type === parser.ASTNodeType.ArrayInitializer;
+    const isInitializer = (node: AstNode | null | undefined) => node?.type === ASTNodeType.ArrayInitializer;
     /** The array initializer of the local or field `name`. */
     const initializerOf = (source: string, name: string) => {
         const declaration = searchNode(parses(source), node => 'name' in node && node.name === name && 'initializer' in node);
@@ -934,15 +935,15 @@ function runProgram(source: string, runtime: RuntimeAdapter = createRuntime()) {
     assert.ok(isInitializer(parses('boolean[] g = { true }; void main() {}').globals[0].initializer));
     assert.ok(isInitializer(initializerOf('void main() { for (int[] r = { 1 }; false;) {} }', 'r')));
     const newWithInitializer = findNode(parses('void main() { int[] n = new int[] { 1, 2 }; }'),
-        parser.ASTNodeType.NewExpression);
+        ASTNodeType.NewExpression);
     assert.deepEqual(newWithInitializer.dimensions, [null]);
     assert.equal(newWithInitializer.initializer?.elements.length, 2);
     const newNestedInitializer = findNode(parses('void main() { int[][] n = new int[][] { { 1 }, { 2 } }; }'),
-        parser.ASTNodeType.NewExpression);
+        ASTNodeType.NewExpression);
     assert.deepEqual(newNestedInitializer.dimensions, [null, null]);
     assert.ok(newNestedInitializer.initializer?.elements.every(isInitializer));
     assert.equal(findNode(parses('void main() { int[] s = new int[2]; }'),
-        parser.ASTNodeType.NewExpression).initializer, null);
+        ASTNodeType.NewExpression).initializer, null);
     parseFails('void main() { int[] a = new int[3] { 1 }; }', /Array initializer not allowed with explicit dimensions/);
 
     // ── Diagnostics stay precise around the new constructs (US1, T012) ──
@@ -1233,7 +1234,7 @@ function runProgram(source: string, runtime: RuntimeAdapter = createRuntime()) {
     // ── long literals (002, T003) ──
     parses('void main() { int x = 0L; }');
     const longLiteral = parser.parseExpression('9223372036854775807L');
-    assert.equal(longLiteral.type, parser.ASTNodeType.Literal);
+    assert.equal(longLiteral.type, ASTNodeType.Literal);
     // Long.MAX_VALUE, which a number can only hold rounded.
     // eslint-disable-next-line no-loss-of-precision
     assert.equal(longLiteral.value, 9223372036854775807);
@@ -1245,7 +1246,7 @@ function runProgram(source: string, runtime: RuntimeAdapter = createRuntime()) {
 
     // ── Several declarators in one declaration (002, T005) ──
     const declarationGroup = findNode(parses('void main() { MeinHamster paul = null, willi = null; }'),
-        parser.ASTNodeType.VariableDeclarationGroup);
+        ASTNodeType.VariableDeclarationGroup);
     assert.deepEqual(declarationGroup.declarations.map(declaration => declaration.name), ['paul', 'willi']);
     assert.ok(declarationGroup.declarations.every(declaration => declaration.varType === 'MeinHamster'));
     assert.deepEqual(parses('int a = 1, b = 2; void main() {}').globals.map(global => global.name), ['a', 'b']);
@@ -1271,7 +1272,7 @@ function runProgram(source: string, runtime: RuntimeAdapter = createRuntime()) {
 
     // ── Qualified type names resolve by simple name (002, T008) ──
     const qualifiedLocal = findNode(parses('void main() { reversi.ReversiHamster paul = null; }'),
-        parser.ASTNodeType.VariableDecl);
+        ASTNodeType.VariableDecl);
     assert.equal(qualifiedLocal.varType, 'ReversiHamster');
     const qualifiedClass = parses(`
         /*class*/
@@ -1286,9 +1287,9 @@ function runProgram(source: string, runtime: RuntimeAdapter = createRuntime()) {
     assert.equal(qualifiedClass.superClass, 'Base');
     assert.deepEqual(qualifiedClass.interfaces, ['Marker', 'Named']);
     assert.equal(findNode(parses('void main() { Territorium.getAnzahlReihen(); }'),
-        parser.ASTNodeType.ExpressionStmt).expression.type, parser.ASTNodeType.CallExpression);
+        ASTNodeType.ExpressionStmt).expression.type, ASTNodeType.CallExpression);
     assert.equal(findNode(parses('void main() { a.b = 1; }'),
-        parser.ASTNodeType.Assignment).target.type, parser.ASTNodeType.MemberExpression);
+        ASTNodeType.Assignment).target.type, ASTNodeType.MemberExpression);
     const qualifiedState = runProgram(`
         class Box {
             int value;
@@ -1313,7 +1314,7 @@ function runProgram(source: string, runtime: RuntimeAdapter = createRuntime()) {
     assert.equal(qualifiedState.scopes[0].get('nested'), 42);
 
     // ── Class literals and getClass() (002, T011) ──
-    assert.equal(findNode(parses('void main() { Object o = Hamster.class; }'), parser.ASTNodeType.ClassLiteral).typeName, 'Hamster');
+    assert.equal(findNode(parses('void main() { Object o = Hamster.class; }'), ASTNodeType.ClassLiteral).typeName, 'Hamster');
     assert.equal(asNode(parser.parseExpression('pkg.Foo.class'), 'ClassLiteral').typeName, 'Foo');
     const classLiteralState = runProgram(`
         class Foo {}
@@ -1341,10 +1342,10 @@ function runProgram(source: string, runtime: RuntimeAdapter = createRuntime()) {
 
     // ── for-each loops over arrays and runtime collections (002, T014) ──
     const forEachNode = findNode(parses('/*class*/ class C { Belegung[] belegungen; void f() { for (Belegung b : this.belegungen) {} } }'),
-        parser.ASTNodeType.ForEachStatement);
+        ASTNodeType.ForEachStatement);
     assert.equal(forEachNode.varType, 'Belegung');
     assert.equal(forEachNode.name, 'b');
-    assert.equal(forEachNode.iterable.type, parser.ASTNodeType.MemberExpression);
+    assert.equal(forEachNode.iterable.type, ASTNodeType.MemberExpression);
     const forEachState = runProgram(`
         int sum = 0;
         int firstOnly = 0;

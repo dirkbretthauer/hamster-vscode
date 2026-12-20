@@ -11,7 +11,7 @@ import assert from 'node:assert/strict';
 import * as parser from '../lang/hamster-parser.ts';
 import * as runner from '../lang/hamster-runner.ts';
 import * as schedulerModule from '../lang/hamster-scheduler.ts';
-import type { FunctionDeclaration } from '../lang/hamster-parser.ts';
+import type { FunctionDeclaration } from '../lang/hamster-ast.ts';
 import type { ProgramState, RuntimeAdapter } from '../lang/hamster-state.ts';
 import { createFieldTable } from '../lang/hamster-java-value.ts';
 

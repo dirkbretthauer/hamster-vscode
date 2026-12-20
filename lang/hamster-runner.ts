@@ -1,9 +1,8 @@
 import {
     ASTNodeType, type BinaryExpression, type CatchClause, type ClassLikeDeclaration,
-    type Expression,
-    type FunctionDeclaration, type IndexExpression, type MemberExpression, type Program,
-    type Statement, type TryStatement, type VariableInitializer,
-} from './hamster-parser.ts';
+    type Expression, type FunctionDeclaration, type IndexExpression, type MemberExpression,
+    type Program, type Statement, type TryStatement, type VariableInitializer,
+} from './hamster-ast.ts';
 import { isJavaChar } from './hamster-char.ts';
 import { HamsterLanguageException, exceptionMatchesType, javaException } from './hamster-exceptions.ts';
 import {

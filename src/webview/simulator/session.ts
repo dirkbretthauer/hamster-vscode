@@ -7,7 +7,8 @@
  * program runs or step it from two loops at once.
  */
 import type { HamsterLanguageError } from '../../../lang/hamster-lexer.ts';
-import { parseProgram, type Program } from '../../../lang/hamster-parser.ts';
+import { parseProgram } from '../../../lang/hamster-parser.ts';
+import type { Program } from '../../../lang/hamster-ast.ts';
 import { createRunnerState, type StepOptions } from '../../../lang/hamster-runner.ts';
 import { createScheduler, type SchedulerOptions, type StepResult } from '../../../lang/hamster-scheduler.ts';
 import { collectDiagnostics } from '../../../lang/hamster-semantics.ts';

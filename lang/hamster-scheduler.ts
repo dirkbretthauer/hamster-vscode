@@ -19,7 +19,7 @@ import {
 import { createLocks, type LockOperations } from './hamster-locks.ts';
 import { createCoordinators, isCoordinatorRecord, type CoordinatorOperations } from './hamster-coordinators.ts';
 import { createTimers, type TimerOperations } from './hamster-timers.ts';
-import type { FunctionDeclaration } from './hamster-parser.ts';
+import type { FunctionDeclaration } from './hamster-ast.ts';
 import type {
     ProgramState, RunnerGenerator, SchedulerThread, SteppedYield, ThreadState,
 } from './hamster-state.ts';

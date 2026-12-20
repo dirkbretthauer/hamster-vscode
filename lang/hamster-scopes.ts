@@ -3,7 +3,7 @@
  * and static fields behind a bare name or a member access, and the dotted
  * name a call or `new` expression refers to. No user code runs here.
  */
-import { ASTNodeType, type Expression } from './hamster-parser.ts';
+import { ASTNodeType, type Expression } from './hamster-ast.ts';
 import { nullPointerException } from './hamster-exceptions.ts';
 import { findInstanceFieldOwner, findStaticFieldOwner } from './hamster-classes.ts';
 import {

@@ -9,7 +9,7 @@
  */
 import { findMethod, runtimeTypeName } from './hamster-classes.ts';
 import { javaException } from './hamster-exceptions.ts';
-import type { SourceLocation } from './hamster-parser.ts';
+import type { SourceLocation } from './hamster-ast.ts';
 import type { MapEntry } from './hamster-java-util.ts';
 import { isJavaCollection, libraryClassName } from './hamster-java-value.ts';
 import type { InvokeInstanceMethodGen, RunnerGenerator, ThreadState } from './hamster-state.ts';
