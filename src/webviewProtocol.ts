@@ -52,9 +52,20 @@ export interface TerrainSource {
     pinned: boolean;
 }
 
+/** A `.ter` file the simulator's terrain picker offers. */
+export interface TerrainListItem {
+    /** Opaque to the webview; the host accepts only ids from the list it sent last. */
+    id: string;
+    /** The workspace-relative path. */
+    label: string;
+    isNextToProgram: boolean;
+}
+
 export type HostToPanelMessage =
     | { type: 'loadProgram'; source: string; classSources: string[] }
     | { type: 'loadTerrain'; terrain: string; source: TerrainSource }
+    /** `selectedId` is the pinned terrain's id, or null while the program's terrain applies. */
+    | { type: 'terrainList'; items: TerrainListItem[]; selectedId: string | null }
     | { type: 'resetTerrain' }
     | { type: 'command'; command: SimulatorCommand }
     | DebugHostToPanelMessage;
@@ -85,6 +96,9 @@ export type PanelToHostMessage =
     | { type: 'commandRequest'; command: Extract<SimulatorCommand, 'compile' | 'run' | 'step'> }
     | { type: 'highlightLine'; line: number }
     | { type: 'clearHighlight' }
+    | { type: 'requestTerrainList' }
+    /** Pins the terrain with this id from the last `terrainList`, or with null goes back to the program's terrain. */
+    | { type: 'selectTerrain'; id: string | null }
     | DebugPanelToHostMessage;
 
 const DEBUG_MESSAGE_PREFIX = 'dbg:';
@@ -153,6 +167,10 @@ function isTerrainSource(value: unknown): value is TerrainSource {
     return isRecord(value) && isString(value.name) && typeof value.pinned === 'boolean';
 }
 
+function isTerrainListItem(value: unknown): value is TerrainListItem {
+    return isRecord(value) && isString(value.id) && isString(value.label) && typeof value.isNextToProgram === 'boolean';
+}
+
 const hasThreadId = (message: MessageFields) => isNumber(message.threadId);
 const hasRequestId = (message: MessageFields) => isNumber(message.requestId);
 
@@ -163,6 +181,8 @@ export const isPanelToHostMessage = createMessageGuard<PanelToHostMessage>({
     'commandRequest': message => message.command === 'compile' || message.command === 'run' || message.command === 'step',
     'highlightLine': message => isNumber(message.line),
     'clearHighlight': always,
+    'requestTerrainList': always,
+    'selectTerrain': message => message.id === null || isString(message.id),
     'dbg:stopped': message => isString(message.reason) && hasThreadId(message) &&
         isOptional(message.line, isNumber) && isOptional(message.column, isNumber) && isOptional(message.text, isString),
     'dbg:terminated': always,
@@ -184,6 +204,8 @@ export const isHostToPanelMessage = createMessageGuard<HostToPanelMessage>({
     'loadProgram': message => isString(message.source) && isArrayOf(message.classSources, isString),
     'loadTerrain': message => isString(message.terrain) && isTerrainSource(message.source),
     'resetTerrain': always,
+    'terrainList': message => isArrayOf(message.items, isTerrainListItem) &&
+        (message.selectedId === null || isString(message.selectedId)),
     'command': message => isSimulatorCommand(message.command),
     'dbg:launch': message => isString(message.source) && isArrayOf(message.classSources, isString) &&
         typeof message.stopOnEntry === 'boolean' && isArrayOf(message.breakpoints, isNumber),

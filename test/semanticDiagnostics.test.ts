@@ -266,6 +266,7 @@ test('the simulator compile command reports diagnostics without rejecting valid 
             export function hamsterLogColor() {}
             export const DEFAULT_CELL_SIZE = 32, ZOOM_STEP = 4;
             export function createDebuggerController() { return { isActive: () => false, programStopped() {} }; }
+            export function createTerrainPicker() { return { showLoaded() {}, showNewTerritory() {}, setList() {} }; }
             export function eventToCell() {}
             export function updateHoverText() {}
             export function readCornAmount() {}
@@ -280,7 +281,7 @@ test('the simulator compile command reports diagnostics without rejecting valid 
         const sessionUrl = moduleUrl(readSimulatorModule('session.ts'));
         let simulator = readSimulatorModule('index.ts').replace("'./session.ts'", JSON.stringify(sessionUrl));
         for (const specifier of [
-            './engine.ts', './runtime.ts', './renderer.ts', './debugger.ts',
+            './engine.ts', './runtime.ts', './renderer.ts', './debugger.ts', './terrainPicker.ts',
             '../shared/terrainHitTest.ts',
         ]) {
             simulator = simulator.replace(`'${specifier}'`, JSON.stringify(stubUrl));

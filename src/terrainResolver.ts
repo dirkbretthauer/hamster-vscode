@@ -53,3 +53,24 @@ export async function resolveTerrain(hamUri: vscode.Uri): Promise<TerrainFile | 
 export function terrainFileName(uri: vscode.Uri): string {
     return uri.path.substring(uri.path.lastIndexOf('/') + 1);
 }
+
+/** A workspace `.ter` file as the terrain pickers list it. */
+export interface TerrainListEntry {
+    uri: vscode.Uri;
+    /** The workspace-relative path. */
+    label: string;
+    isNextToProgram: boolean;
+}
+
+/** Lists the workspace's `.ter` files, those in the program's folder first, each group by path. */
+export async function listTerrainFiles(programUri: vscode.Uri | undefined): Promise<TerrainListEntry[]> {
+    const files = await vscode.workspace.findFiles('**/*.ter', '**/node_modules/**');
+    const programFolder = programUri && vscode.Uri.joinPath(programUri, '..').toString();
+    return files
+        .map(uri => ({
+            uri,
+            label: vscode.workspace.asRelativePath(uri),
+            isNextToProgram: vscode.Uri.joinPath(uri, '..').toString() === programFolder,
+        }))
+        .sort((a, b) => Number(b.isNextToProgram) - Number(a.isNextToProgram) || a.label.localeCompare(b.label));
+}

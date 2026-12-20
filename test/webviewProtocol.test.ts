@@ -27,6 +27,9 @@ test('isPanelToHostMessage accepts well-formed simulator-webview messages', () =
     assert.equal(isPanelToHostMessage({ type: 'commandRequest', command: 'run' }), true);
     assert.equal(isPanelToHostMessage({ type: 'commandRequest', command: 'step' }), true);
     assert.equal(isPanelToHostMessage({ type: 'highlightLine', line: 3 }), true);
+    assert.equal(isPanelToHostMessage({ type: 'requestTerrainList' }), true);
+    assert.equal(isPanelToHostMessage({ type: 'selectTerrain', id: 'file:///maze.ter' }), true);
+    assert.equal(isPanelToHostMessage({ type: 'selectTerrain', id: null }), true, 'null chooses the program\'s terrain');
     assert.equal(isPanelToHostMessage({ type: 'clearHighlight' }), true);
     assert.equal(isPanelToHostMessage({ type: 'dbg:stopped', reason: 'breakpoint', threadId: 1, line: 2 }), true);
     assert.equal(isPanelToHostMessage({ type: 'dbg:terminated' }), true);
@@ -79,6 +82,8 @@ test('isPanelToHostMessage rejects malformed or unknown simulator-webview messag
     assert.equal(isPanelToHostMessage(undefined), false);
     assert.equal(isPanelToHostMessage('error'), false);
     assert.equal(isPanelToHostMessage({}), false);
+    assert.equal(isPanelToHostMessage({ type: 'selectTerrain' }), false, 'id required, null is not the same as missing');
+    assert.equal(isPanelToHostMessage({ type: 'selectTerrain', id: 3 }), false);
     assert.equal(isPanelToHostMessage({ type: 'error' }), false, 'missing message field');
     assert.equal(isPanelToHostMessage({ type: 'commandRequest', command: 'stop' }), false);
     assert.equal(isPanelToHostMessage({ type: 'commandRequest' }), false);
@@ -118,6 +123,9 @@ test('isHostToPanelMessage accepts what the extension host posts to the simulato
         type: 'loadTerrain', terrain: '10\n8\n', source: { name: 'maze.ter', pinned: true },
     }), true);
     assert.equal(isHostToPanelMessage({ type: 'resetTerrain' }), true);
+    assert.equal(isHostToPanelMessage({
+        type: 'terrainList', items: [{ id: 'file:///maze.ter', label: 'maze.ter', isNextToProgram: true }], selectedId: null,
+    }), true);
     assert.equal(isHostToPanelMessage({ type: 'command', command: 'stop' }), true);
     assert.equal(isHostToPanelMessage({
         type: 'dbg:launch', source: 'void main() {}', classSources: ['class A {}'], stopOnEntry: true, breakpoints: [2],
@@ -136,6 +144,10 @@ test('isHostToPanelMessage rejects malformed or unknown host messages', () => {
     assert.equal(isHostToPanelMessage({ type: 'loadProgram', source: 'x', classSources: [1] }), false);
     assert.equal(isHostToPanelMessage({ type: 'command', command: 'launch' }), false);
     assert.equal(isHostToPanelMessage({ type: 'loadTerrain', terrain: 'x' }), false, 'source required');
+    assert.equal(isHostToPanelMessage({ type: 'terrainList', items: [] }), false, 'selectedId required');
+    assert.equal(isHostToPanelMessage({
+        type: 'terrainList', items: [{ id: 'file:///maze.ter', label: 'maze.ter' }], selectedId: null,
+    }), false, 'each item says whether it is next to the program');
     assert.equal(isHostToPanelMessage({
         type: 'loadTerrain', terrain: 'x', source: { name: 'maze.ter', pinned: 'yes' },
     }), false);

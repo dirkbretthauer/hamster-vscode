@@ -179,9 +179,14 @@ export function buildSimulatorHtml(params: SimulatorHtmlParams): string {
             border-radius: 2px;
             font-size: 12px;
         }
-        #terrain-name {
-            font-weight: 600;
-            white-space: nowrap;
+        #terrain-select {
+            max-width: 260px;
+            padding: 2px 4px;
+            background: var(--vscode-dropdown-background, #3c3c3c);
+            color: var(--vscode-dropdown-foreground, #ccc);
+            border: 1px solid var(--vscode-dropdown-border, #3a3d41);
+            border-radius: 2px;
+            font-size: 12px;
         }
         #hover-info {
             font-size: 11px;
@@ -211,7 +216,7 @@ export function buildSimulatorHtml(params: SimulatorHtmlParams): string {
         </div>
     </div>
     <div class="edit-toolbar">
-        <span id="terrain-name"></span>
+        <select id="terrain-select" aria-label="Terrain"></select>
         <span style="opacity:0.4;margin:0 2px">|</span>
         <label>W <input type="number" id="ter-w" value="10" min="1" max="30"></label>
         <label>H <input type="number" id="ter-h" value="10" min="1" max="20"></label>
