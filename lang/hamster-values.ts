@@ -6,7 +6,7 @@
  */
 import {
     ASTNodeType, type CastExpression, type Literal, type SourceLocation, type VariableInitializer,
-} from './hamster-parser.ts';
+} from './hamster-ast.ts';
 import { isJavaChar, javaChar, javaCharAt } from './hamster-char.ts';
 import {
     HamsterLanguageException, createExceptionValue, javaArithmeticException,

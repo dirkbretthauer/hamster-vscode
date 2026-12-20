@@ -11,7 +11,7 @@ import {
     ASTNodeType, type ClassDeclaration, type ClassLikeDeclaration, type ConstructorDeclaration,
     type Expression, type FunctionDeclaration, type InstanceofExpression, type Parameter,
     type SourceLocation, type Statement,
-} from './hamster-parser.ts';
+} from './hamster-ast.ts';
 import { BUILTIN_EXCEPTION_SUPERTYPES, javaException } from './hamster-exceptions.ts';
 import { declaredClassName, isHamsterObject } from './hamster-java-value.ts';
 import type { ClassLiteralValue, ProgramState } from './hamster-state.ts';

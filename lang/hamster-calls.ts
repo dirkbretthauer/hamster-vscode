@@ -7,7 +7,7 @@
  */
 import {
     ASTNodeType, type CallExpression, type FunctionDeclaration, type SourceLocation,
-} from './hamster-parser.ts';
+} from './hamster-ast.ts';
 import {
     exceptionMatchesType,
     invokeExceptionMethod,

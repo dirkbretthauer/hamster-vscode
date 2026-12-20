@@ -1,10 +1,14 @@
-import { HamsterParserError, ASTNodeType, parseProgram, collectProgramErrors } from './hamster-parser.ts';
+import {
+    HamsterParserError, parseProgram, collectProgramErrors, type HamsterLanguageError,
+    type ParseOptions,
+} from './hamster-parser.ts';
+import { ASTNodeType } from './hamster-ast.ts';
 import type {
     AssignmentStatement, AstNode, CallExpression, ClassLikeDeclaration, ConstructorDeclaration,
-    DoWhileStatement, Expression, ForEachStatement, FunctionDeclaration, HamsterLanguageError,
-    Identifier, IfStatement, Literal, MemberExpression, ParseOptions, Program, SourceLocation,
-    Statement, SwitchStatement, TryStatement, VariableDeclaration, WhileStatement,
-} from './hamster-parser.ts';
+    DoWhileStatement, Expression, ForEachStatement, FunctionDeclaration, Identifier, IfStatement,
+    Literal, MemberExpression, Program, SourceLocation, Statement, SwitchStatement, TryStatement,
+    VariableDeclaration, WhileStatement,
+} from './hamster-ast.ts';
 import { HAMSTER_COMMAND_NAMES } from './hamster-api.ts';
 
 /**

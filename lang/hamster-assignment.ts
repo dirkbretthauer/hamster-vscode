@@ -4,7 +4,7 @@
  * The runner passes its evaluators to `createAssignment`, so this module does
  * not import the runner.
  */
-import { ASTNodeType, type AssignmentTarget } from './hamster-parser.ts';
+import { ASTNodeType, type AssignmentTarget } from './hamster-ast.ts';
 import { nullPointerException } from './hamster-exceptions.ts';
 import { findInstanceFieldOwner, findStaticFieldOwner } from './hamster-classes.ts';
 import { checkIndexBounds, readIndexValue } from './hamster-values.ts';

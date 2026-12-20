@@ -12,6 +12,7 @@ The language pipeline lives in `lang/` as strict TypeScript ES modules with no b
 ```
 lang/hamster-lexer.ts   → tokenizes .ham source into a flat token array
 lang/hamster-parser.ts  → recursive-descent parser producing an AST
+lang/hamster-ast.ts     → the AST types: ASTNodeType, one interface per node, Statement/Expression/AstNode unions
 lang/hamster-runner.ts  → generator-based interpreter: program/thread state, step API, statements, expressions
 lang/hamster-state.ts → types only: ProgramState, ThreadState, RunnerYield, RunnerGenerator<T>, Interpreter
 lang/hamster-calls.ts → method calls and dispatchLibraryMethodGen (factory: createCalls)
@@ -78,7 +79,7 @@ Always read this file before implementing a feature to check exact grammar rules
 
 #### Adding a new statement (e.g., `switch`, `try/catch`, `break`, `throw`)
 
-1. Add an `ASTNodeType` constant (e.g., `SwitchStatement: 'SwitchStatement'`), and an interface for the node (`interface SwitchStatement extends NodeBase<NodeTypes['SwitchStatement']>`) added to the `Statement` or `Expression` union.
+1. In `lang/hamster-ast.ts`, add an `ASTNodeType` constant (e.g., `SwitchStatement: 'SwitchStatement'`), and an interface for the node (`interface SwitchStatement extends NodeBase<NodeTypes['SwitchStatement']>`) added to the `Statement` or `Expression` union.
 2. In `parseStatement()`, add a `checkKeyword('...')` branch **before** the fallthrough to `parseExpressionStatement()`.
 3. Write a `parseSwitchStatement()` (or similar) method following the pattern of `parseIfStatement()` / `parseWhileStatement()`.
 4. The parser returns plain objects `{ type, ...fields, loc }`. Keep `loc: locationFrom(token)` for diagnostics.
@@ -283,7 +284,7 @@ A started hamster is its own cooperatively-scheduled thread, matching the refere
 
 - All `lang/*.ts` files use **ES module syntax** (`export`/`import`). The extension host bundles the parser through a static import. The simulator and terrain editor webviews import the same modules directly, and webpack bundles them into each webview's own script.
 - Run `npm run watch` while editing `lang/*.ts` so extension-host diagnostics and debugger validation stay in sync with the webview's runtime-loaded scripts.
-- AST nodes are **plain objects** with a `type` string field and `loc: { line, column }` for source mapping. `hamster-parser.ts` types each one; checking `node.type` against `ASTNodeType` narrows a `Statement`, `Expression` or `AstNode` to that node.
+- AST nodes are **plain objects** with a `type` string field and `loc: { line, column }` for source mapping. `hamster-ast.ts` types each one; checking `node.type` against `ASTNodeType` narrows a `Statement`, `Expression` or `AstNode` to that node.
 - The parser uses a **checkpoint/rollback** pattern (`tryParseFunction`) for speculative parsing. Use the same pattern when adding ambiguous constructs.
 - Token helpers: `matchKeyword(v)`, `matchSymbol(s)`, `matchOperator(op)`, `checkKeyword(v)`, `checkSymbol(s)`, `checkOperator(op)`, `consumeKeyword(v, msg)`, `consumeSymbol(s, msg)`, `consumeOperator(op, msg)`.
 - The runner uses **JavaScript generators** (`function*`) for cooperative multitasking with the UI. Every code path in statement/expression execution must use `yield*` when delegating to sub-generators. Type a new generator as `RunnerGenerator<T>` (`hamster-state.ts`), and add a new yield kind to its `RunnerYield` union.

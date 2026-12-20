@@ -5,7 +5,8 @@
  * and `../../webviewProtocol.ts`). It drives the program through the same
  * `ProgramSession` as the toolbar and reports progress back to the host.
  */
-import { parseExpression, type SourceLocation } from '../../../lang/hamster-parser.ts';
+import { parseExpression } from '../../../lang/hamster-parser.ts';
+import type { SourceLocation } from '../../../lang/hamster-ast.ts';
 import { evaluateExpression, formatUncaughtError } from '../../../lang/hamster-runner.ts';
 import type { SchedulerEvent } from '../../../lang/hamster-scheduler.ts';
 import type { SchedulerThread, SteppedYield } from '../../../lang/hamster-state.ts';

@@ -7,7 +7,7 @@
 import {
     ASTNodeType, type ClassLikeDeclaration, type ConstructorDeclaration, type NewExpression,
     type SourceLocation,
-} from './hamster-parser.ts';
+} from './hamster-ast.ts';
 import {
     BUILTIN_EXCEPTION_SUPERTYPES,
     createExceptionValue,
