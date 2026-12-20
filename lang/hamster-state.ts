@@ -157,8 +157,8 @@ export interface SchedulerThread {
  * One thread: the shared program fields, read through to the program state,
  * plus this thread's own scopes, call stack and generator.
  */
-export interface ThreadState extends ProgramState {
-    programState: ProgramState;
+export interface ThreadState {
+    program: ProgramState;
     /** Innermost last; `scopes[0]` is the program's global scope. */
     scopes: Map<string, unknown>[];
     frames: StackFrame[];

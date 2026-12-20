@@ -87,7 +87,7 @@ export function* tryThreadOperationGen(
     args: unknown[],
     state: ThreadState,
 ): RunnerGenerator<unknown> {
-    const scheduler = state.scheduler;
+    const scheduler = state.program.scheduler;
     if (!scheduler) return THREAD_OPERATION_NOT_HANDLED;
     // Any object: a hamster, a user `Runnable` or `Thread` subclass, a `Thread`, or a `Thread.currentThread()` handle.
     if (!receiver || typeof receiver !== 'object') return THREAD_OPERATION_NOT_HANDLED;
@@ -121,7 +121,7 @@ export function* tryThreadOperationGen(
                     throw javaException('IllegalThreadStateException', 'Hamster ' + thread.name + ' has already been started');
                 }
                 const runMethod = className
-                    ? findMethod(state, className, 'run', 0, false)
+                    ? findMethod(state.program, className, 'run', 0, false)
                     : null;
                 if (!runMethod && isConcurrentLibraryInstance(receiver, 'Thread')) {
                     // `new Thread(runnable)` runs its target's run(), or a FutureTask's task.
@@ -176,7 +176,7 @@ export function* tryThreadOperationGen(
 
 /** `Thread.sleep` / `Thread.currentThread` / `Thread.yield` / `Thread.interrupted`. */
 export function* tryThreadStaticGen(methodName: string, args: unknown[], state: ThreadState): RunnerGenerator<unknown> {
-    const scheduler = state.scheduler;
+    const scheduler = state.program.scheduler;
     if (!scheduler) return THREAD_OPERATION_NOT_HANDLED;
     try {
         switch (methodName) {
@@ -354,7 +354,7 @@ const CONCURRENT_METHODS = new Map<string, ConcurrentMethods<ConcurrentReceiver>
             *call(barrier, args, { scheduler, state }) {
                 const action = barrier.barrierAction;
                 const runBarrierAction = action
-                    ? () => state.invokeObjectMethodGen(action, 'run', [], state)
+                    ? () => state.program.invokeObjectMethodGen(action, 'run', [], state)
                     : null;
                 return yield* scheduler.coordinators.barrierAwait(barrier, runBarrierAction);
             },
@@ -409,7 +409,7 @@ const CONCURRENT_METHODS = new Map<string, ConcurrentMethods<ConcurrentReceiver>
                 // submit(Callable) keeps call()'s result; submit(Runnable[, result]) runs run().
                 const taskClass = declaredClassName(task);
                 const isCallable = args.length === 1 && taskClass &&
-                    findMethod(state, taskClass, 'call', 0, false);
+                    findMethod(state.program, taskClass, 'call', 0, false);
                 const future = createJavaFutureTask('FutureTask',
                     isCallable ? [task] : [task, args.length > 1 ? args[1] : null]);
                 scheduler.coordinators.executorExecute(executor, future, runRunnableGen);
@@ -452,7 +452,7 @@ export function* tryConcurrentOperationGen(
     args: unknown[],
     state: ThreadState
 ): RunnerGenerator<unknown> {
-    const scheduler = state.scheduler;
+    const scheduler = state.program.scheduler;
     if (!scheduler) return CONCURRENT_OPERATION_NOT_HANDLED;
     // null for anything but a library object, and then no methods are found below.
     const className = concurrentClassName(receiver) as string;
@@ -480,7 +480,7 @@ function requireQueueHead(head: unknown, className: string): unknown {
 function* runRunnableGen(target: unknown, state: ThreadState): RunnerGenerator<unknown> {
     if (target === null || target === undefined) return undefined;
     if (isConcurrentLibraryInstance(target, 'FutureTask')) return yield* runFutureTaskGen(target, state);
-    return yield* state.invokeObjectMethodGen(target, 'run', [], state);
+    return yield* state.program.invokeObjectMethodGen(target, 'run', [], state);
 }
 
 /**
@@ -490,14 +490,14 @@ function* runRunnableGen(target: unknown, state: ThreadState): RunnerGenerator<u
  */
 function* runFutureTaskGen(future: FutureTaskObject, state: ThreadState): RunnerGenerator<unknown> {
     // FutureTasks only run through scheduler operations, so a scheduler is attached.
-    const scheduler = state.scheduler!;
+    const scheduler = state.program.scheduler!;
     if (!scheduler.coordinators.futureTaskClaim(future)) return undefined;
     let outcome: FutureOutcome;
     try {
         if (future.usesCall) {
-            outcome = { value: yield* state.invokeObjectMethodGen(future.task, 'call', [], state) };
+            outcome = { value: yield* state.program.invokeObjectMethodGen(future.task, 'call', [], state) };
         } else {
-            yield* state.invokeObjectMethodGen(future.task, 'run', [], state);
+            yield* state.program.invokeObjectMethodGen(future.task, 'run', [], state);
             outcome = { value: future.result };
         }
     } catch (error) {
@@ -599,7 +599,7 @@ export function tryTimerOperation(
         : null;
     if (!receiver) return TIMER_OPERATION_NOT_HANDLED;
     const isTimerTask = receiver.className === 'TimerTask';
-    const scheduler = state.scheduler;
+    const scheduler = state.program.scheduler;
     if (!scheduler) throw new Error(receiver.className + '.' + methodName + ' needs the thread scheduler');
 
     try {

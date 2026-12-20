@@ -56,10 +56,10 @@ export function createConstruction(interpreter: Pick<Interpreter, 'evalExpressio
         callDepth: number,
         loc: SourceLocation | null | undefined
     ): RunnerGenerator<void> {
-        const declaration = state.classes.get(className);
+        const declaration = state.program.classes.get(className);
         if (!declaration) return;
         // Every declared class has an initialization record from program start.
-        const initialization = state.classInitialization.get(className)!;
+        const initialization = state.program.classInitialization.get(className)!;
         if (initialization.status === 'initialized' || initialization.status === 'initializing') return;
         if (initialization.status === 'failed') throw initialization.error;
         if (isDebuggerEvaluation(state)) {
@@ -69,10 +69,10 @@ export function createConstruction(interpreter: Pick<Interpreter, 'evalExpressio
 
         initialization.status = 'initializing';
         try {
-            if (declaration.superClass && state.classes.has(declaration.superClass)) {
+            if (declaration.superClass && state.program.classes.has(declaration.superClass)) {
                 yield* initializeClassGen(state, declaration.superClass, callDepth + 1, loc);
             }
-            for (const initializer of state.staticInitializersByClass.get(className) || []) {
+            for (const initializer of state.program.staticInitializersByClass.get(className) || []) {
                 const initializerLoc = initializer.field?.loc || initializer.body?.loc || loc || null;
                 state.frames.push({
                     name: '<static>',
@@ -84,7 +84,7 @@ export function createConstruction(interpreter: Pick<Interpreter, 'evalExpressio
                 try {
                     if (initializer.kind === 'field') {
                         // Static field initializers are only recorded for fields that have an initializer.
-                        state.staticFields.get(className)!.set(
+                        state.program.staticFields.get(className)!.set(
                             initializer.field.name,
                             convertForDeclaredType(
                                 initializer.field.varType,
@@ -123,14 +123,14 @@ export function createConstruction(interpreter: Pick<Interpreter, 'evalExpressio
         }
         // Packages aren't modelled: `new pkg.Type()` and `new Outer.Inner()` resolve by simple name.
         const className = simpleTypeName(resolveCalleeName(node.callee) || 'Object');
-        if (state.classes.has(className)) {
+        if (state.program.classes.has(className)) {
             yield* initializeClassGen(state, className, callDepth, node.loc);
             return yield* instantiateClassGen(className, args, state, callDepth, node.loc);
         }
         if (BUILTIN_EXCEPTION_SUPERTYPES.has(className)) {
             return createExceptionValue(className, args);
         }
-        if (typeof state.runtime.createObject === 'function') {
+        if (typeof state.program.runtime.createObject === 'function') {
             // Hamster constructor is a breakpoint (CreateInstruction).
             // Yield BEFORE constructing so the debugger highlights the line
             // that is *about to* run.
@@ -138,7 +138,7 @@ export function createConstruction(interpreter: Pick<Interpreter, 'evalExpressio
                 yield { kind: 'instruction', name: 'createHamster', loc: node.loc || null };
             }
             try {
-                return state.runtime.createObject(className, args, state.functions);
+                return state.program.runtime.createObject(className, args, state.program.functions);
             } catch (e) {
                 throw normalizeBuiltinFailure(e);
             }
@@ -174,7 +174,7 @@ export function createConstruction(interpreter: Pick<Interpreter, 'evalExpressio
         callDepth: number,
         loc: SourceLocation | null | undefined
     ): RunnerGenerator<UserObject> {
-        const declaration = state.classes.get(className);
+        const declaration = state.program.classes.get(className);
         if (!declaration || declaration.type !== ASTNodeType.ClassDecl) {
             throw new Error('Cannot instantiate unknown or non-class type ' + className);
         }
@@ -320,7 +320,7 @@ export function createConstruction(interpreter: Pick<Interpreter, 'evalExpressio
         if (!declaration.superClass || declaration.superClass === 'Object') {
             return;
         }
-        const superDeclaration = state.classes.get(declaration.superClass);
+        const superDeclaration = state.program.classes.get(declaration.superClass);
         if (superDeclaration) {
             const constructor = selectByArity(superDeclaration.constructors || [], args.length);
             if (!constructor && (superDeclaration.constructors || []).length > 0) {
@@ -337,7 +337,7 @@ export function createConstruction(interpreter: Pick<Interpreter, 'evalExpressio
             receiver.cause = exception.cause;
             return;
         }
-        if (typeof state.runtime.createObject !== 'function') {
+        if (typeof state.program.runtime.createObject !== 'function') {
             throw new Error('Unknown superclass ' + declaration.superClass);
         }
         if (isHamsterCreation(declaration.superClass, args)) {
@@ -345,7 +345,7 @@ export function createConstruction(interpreter: Pick<Interpreter, 'evalExpressio
         }
         let nativeObject: unknown;
         try {
-            nativeObject = state.runtime.createObject(declaration.superClass, args, state.functions);
+            nativeObject = state.program.runtime.createObject(declaration.superClass, args, state.program.functions);
         } catch (e) {
             throw normalizeBuiltinFailure(e);
         }

@@ -228,7 +228,7 @@ A started hamster is its own cooperatively-scheduled thread, matching the refere
 `IHamster extends Thread` and every hamster command is a scheduling point.
 - `lang/hamster-scheduler.ts` owns threads, their life cycle, and the simulation clock. Imports flow
   one way: the scheduler imports the runner; the runner reaches it at runtime via
-  `programState.scheduler`. The `Scheduler` interface keeps stepping, the clock and thread queries
+  `state.program.scheduler`. The `Scheduler` interface keeps stepping, the clock and thread queries
   at its top level and groups the rest by facility: `scheduler.threads` (`ThreadOperations`), and
   the `operations` of `createLocks`/`createCoordinators`/`createTimers` as `scheduler.locks`,
   `scheduler.coordinators` and `scheduler.timers` (`hamster-locks.ts`, `hamster-coordinators.ts`,
@@ -238,15 +238,16 @@ A started hamster is its own cooperatively-scheduled thread, matching the refere
   `hamster-parking.ts`; add new blocking operations through it (or `parkWaiter` for coordinator
   records) rather than another yield loop. Only idle pool workers (`takePoolTask`) keep their own
   loop, because they ignore interrupts and re-park.
-- Runner state is split: `createProgramState` holds the nine shared fields, `createThreadState`
-  adds the five per-thread registers (`scopes`, `frames`, `generator`, `finished`,
-  `lastInstruction`). **`scopes[0]` must be the same Map as `programState.globalScope`** or globals
-  fork silently. `createRunnerState` stays as the backward-compatible wrapper.
+- Runner state is split: `createProgramState` builds the shared `ProgramState`, and
+  `createThreadState` builds a `ThreadState` that holds it as `program` next to the thread's own
+  registers (`scopes`, `frames`, `generator`, `finished`, `lastInstruction`, …). Read shared
+  fields through it (`state.program.classes`). **`scopes[0]` must be the same Map as
+  `program.globalScope`** or globals fork silently. `createRunnerState` stays as the backward-compatible wrapper.
 - Thread and monitor operations are intercepted before the runtime adapter by
   `lang/hamster-concurrency.ts` (`tryThreadOperationGen` / `tryThreadStaticGen`), which the runner
   calls, because they must block, which means yielding — the adapter is synchronous and cannot.
   That module must not import the runner: it calls user `run()`/`call()` methods through
-  `state.invokeObjectMethodGen`, which the runner puts on the program state.
+  `state.program.invokeObjectMethodGen`, which the runner puts on the program state.
 - `Semaphore.acquire/acquireUninterruptibly/release`, `ReentrantLock.lock/unlock/tryLock`, and
   `Condition.await/signal/signalAll` are also intercepted there and cooperatively block in
   the scheduler. A

@@ -99,7 +99,7 @@ async function runProgram(source: string, { seed = 1, maxSteps = 20000 } = {}) {
             schedulerModule.createScheduler(programState, { random: seededRandom(seed) }),
     });
     // createScheduler above attached the scheduler.
-    const scheduler = state.programState.scheduler!;
+    const scheduler = state.program.scheduler!;
     const errors: string[] = [];
     let steps = 0;
     let result;
@@ -111,7 +111,7 @@ async function runProgram(source: string, { seed = 1, maxSteps = 20000 } = {}) {
         if (result.status === 'finished' || result.status === 'deadlocked') break;
         assert.ok(++steps < maxSteps, 'program did not terminate (status ' + result.status + ')');
     }
-    const staticOf = (className: string, field: string) => state.staticFields.get(className)?.get(field);
+    const staticOf = (className: string, field: string) => state.program.staticFields.get(className)?.get(field);
     return { state, scheduler, result, log, errors, staticOf };
 }
 
@@ -129,7 +129,7 @@ test('debugger evaluation neither initializes classes nor starts threads for the
         createScheduler: (programState: ProgramState) => schedulerModule.createScheduler(programState, { random: seededRandom(1) }),
     });
     // createScheduler above attached the scheduler.
-    const scheduler = state.programState.scheduler!;
+    const scheduler = state.program.scheduler!;
     scheduler.step(); // paused at vor()
     assert.throws(
         () => runner.evaluateExpression(parser.parseExpression('Counter.value'), state),
@@ -152,9 +152,9 @@ test('every thread shares the one globals scope and the one static field table',
     const all = scheduler.allThreads();
     assert.equal(all.length, 2, 'main plus one started hamster');
     for (const thread of all) {
-        assert.equal(thread.state.scopes[0], state.programState.globalScope,
+        assert.equal(thread.state.scopes[0], state.program.globalScope,
             'scopes[0] must be the same Map object, or globals fork silently');
-        assert.equal(thread.state.staticFields, state.programState.staticFields);
+        assert.equal(thread.state.program, state.program, 'every thread shares the one program');
     }
 });
 
@@ -169,7 +169,7 @@ test('weighted selection favours higher priority without starving anyone', async
             schedulerModule.createScheduler(programState, { random: seededRandom(7) }),
     });
     // createScheduler above attached the scheduler.
-    const scheduler = state.programState.scheduler!;
+    const scheduler = state.program.scheduler!;
 
     const low = scheduler.threads.spawn({ __className: 'Low' }, null, 'Low');
     const high = scheduler.threads.spawn({ __className: 'High' }, null, 'High');

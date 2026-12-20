@@ -79,7 +79,7 @@ export function createProgramSession({ runtime, schedulerOptions }: ProgramSessi
     let tickTimer: ReturnType<typeof setTimeout> | null = null;
 
     function scheduler(): Scheduler | null {
-        return mainState?.programState.scheduler ?? null;
+        return mainState?.program.scheduler ?? null;
     }
 
     function parseClassModules(): Program[] {

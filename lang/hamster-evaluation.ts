@@ -53,9 +53,12 @@ export function stateForEvaluation(state: ThreadState, frameId?: number | string
         ...state,
         scopes: state.scopes.slice(0, scopeEnd).map(scope => cloneEvaluationValue(scope, seen)),
         frames: state.frames.slice(0, Math.max(0, frameIndex + 1)),
-        staticFields: cloneEvaluationValue(state.staticFields, seen),
-        // Threads, monitors and timers belong to the live program; evaluation must not start or block them.
-        scheduler: null,
+        program: {
+            ...state.program,
+            staticFields: cloneEvaluationValue(state.program.staticFields, seen),
+            // Threads, monitors and timers belong to the live program; evaluation must not start or block them.
+            scheduler: null,
+        },
         evaluationStepsRemaining: DEBUG_EVALUATION_STEP_LIMIT,
     };
 }
