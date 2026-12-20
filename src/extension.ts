@@ -3,7 +3,7 @@ import { HamsterPanel, type HamsterPanelOptions, stepHighlightDecorationType } f
 import { HamsterDiagnostics } from './diagnostics';
 import { TerrainEditorProvider } from './terrainEditor';
 import { HamsterDebugSession, HamsterDebugConfigurationProvider } from './hamsterDebugSession';
-import { resolveTerrain } from './terrainResolver';
+import { type TerrainFile, readTerrainFile, resolveTerrain } from './terrainResolver';
 import { resolveHamsterClassSources } from './hamsterClassResolver';
 import { createKeyedDebouncer } from './utils';
 
@@ -67,6 +67,26 @@ export function activate(context: vscode.ExtensionContext) {
             }
         }),
 
+        vscode.commands.registerCommand('hamster.loadTerrainInSimulator', async (terrainUri?: vscode.Uri) => {
+            try {
+                await loadTerrainInSimulator(context, terrainUri);
+            } catch (err) {
+                vscode.window.showErrorMessage(`Hamster: Could not load the terrain: ${err}`);
+            }
+        }),
+
+        vscode.commands.registerCommand('hamster.useAutomaticTerrain', async () => {
+            if (!currentPanel?.isTerrainPinned) {
+                vscode.window.showInformationMessage('Hamster: The simulator already uses the terrain that belongs to the program.');
+                return;
+            }
+            try {
+                await currentPanel.useAutomaticTerrain();
+            } catch (err) {
+                vscode.window.showErrorMessage(`Hamster: Could not load the program's terrain: ${err}`);
+            }
+        }),
+
         vscode.commands.registerCommand('hamster.stop', () => {
             currentPanel?.postCommand('stop');
         }),
@@ -127,21 +147,66 @@ export function activate(context: vscode.ExtensionContext) {
     ).catch(err => console.error('initial diagnostics failed:', err));
 }
 
-async function createPanel(context: vscode.ExtensionContext): Promise<HamsterPanel> {
+/**
+ * Loads a `.ter` file into the simulator and pins it there. Without a URI (from the Command
+ * Palette), asks for one of the workspace's terrain files.
+ */
+async function loadTerrainInSimulator(context: vscode.ExtensionContext, terrainUri: vscode.Uri | undefined) {
+    const uri = terrainUri ?? await pickTerrainFile();
+    if (!uri) return;
+    const terrain = await readTerrainFile(uri);
+    if (!currentPanel && !panelCreationPromise) {
+        await ensurePanel(context, terrain);
+        return;
+    }
+    const panel = await ensurePanel(context);
+    panel.pinTerrain(terrain);
+    panel.reveal();
+}
+
+/** Lists the workspace's `.ter` files, those in the current program's folder first. */
+async function pickTerrainFile(): Promise<vscode.Uri | undefined> {
+    const files = await vscode.workspace.findFiles('**/*.ter', '**/node_modules/**');
+    if (files.length === 0) {
+        vscode.window.showInformationMessage('Hamster: The workspace contains no .ter terrain files.');
+        return undefined;
+    }
+    const editor = vscode.window.activeTextEditor;
+    const programFolder = editor?.document.languageId === 'hamster'
+        ? vscode.Uri.joinPath(editor.document.uri, '..').toString()
+        : undefined;
+    const isInProgramFolder = (uri: vscode.Uri) => vscode.Uri.joinPath(uri, '..').toString() === programFolder;
+    const items = files
+        .map(uri => ({
+            uri,
+            label: vscode.workspace.asRelativePath(uri),
+            description: isInProgramFolder(uri) ? 'next to the program' : undefined,
+        }))
+        .sort((a, b) => Number(!!b.description) - Number(!!a.description) || a.label.localeCompare(b.label));
+    const picked = await vscode.window.showQuickPick(items, { placeHolder: 'Terrain to load into the Hamster simulator' });
+    return picked?.uri;
+}
+
+/** Opens the simulator for the active program, with `pinnedTerrain` in place of the program's terrain if given. */
+async function createPanel(context: vscode.ExtensionContext, pinnedTerrain?: TerrainFile): Promise<HamsterPanel> {
     const options: HamsterPanelOptions = {};
     const editor = vscode.window.activeTextEditor;
     if (editor && editor.document.languageId === 'hamster') {
         options.initialProgram = editor.document.getText();
         options.initialProgramUri = editor.document.uri;
         options.initialClassSources = await resolveHamsterClassSources(editor.document.uri);
-        options.initialTerrain = await resolveTerrain(editor.document.uri);
+        if (!pinnedTerrain) options.initialTerrain = await resolveTerrain(editor.document.uri);
+    }
+    if (pinnedTerrain) {
+        options.initialTerrain = pinnedTerrain;
+        options.pinInitialTerrain = true;
     }
     return HamsterPanel.create(context, options);
 }
 
 // Serializes panel creation so concurrent commands share a single in-flight
 // creation and never spawn more than one webview panel.
-function ensurePanel(context: vscode.ExtensionContext): Promise<HamsterPanel> {
+function ensurePanel(context: vscode.ExtensionContext, pinnedTerrain?: TerrainFile): Promise<HamsterPanel> {
     if (currentPanel) {
         const editor = vscode.window.activeTextEditor;
         if (editor && editor.document.languageId === 'hamster') {
@@ -152,7 +217,7 @@ function ensurePanel(context: vscode.ExtensionContext): Promise<HamsterPanel> {
         return Promise.resolve(currentPanel);
     }
     if (!panelCreationPromise) {
-        panelCreationPromise = createPanel(context)
+        panelCreationPromise = createPanel(context, pinnedTerrain)
             .then(panel => {
                 currentPanel = panel;
                 panel.onDidDispose(() => { currentPanel = undefined; });

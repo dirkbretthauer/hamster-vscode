@@ -1,20 +1,23 @@
 import * as vscode from 'vscode';
 import { buildSimulatorHtml } from './simulatorHtml';
 import { getNonce, getWebviewSimulatorScriptUri } from './utils';
-import { resolveTerrain } from './terrainResolver';
+import { type TerrainFile, resolveTerrain, terrainFileName } from './terrainResolver';
 import { resolveHamsterClassSources } from './hamsterClassResolver';
 import {
     type DebugHostToPanelMessage,
     type DebugPanelToHostMessage,
     type HostToPanelMessage,
     type SimulatorCommand,
+    type TerrainSource,
     isDebugMessage,
     isDebugPanelToHostMessage,
     isPanelToHostMessage,
 } from './webviewProtocol';
 
 export interface HamsterPanelOptions {
-    initialTerrain?: string;
+    initialTerrain?: TerrainFile;
+    /** Pins `initialTerrain`, as when the panel opens to load a chosen `.ter` file. */
+    pinInitialTerrain?: boolean;
     initialProgram?: string;
     initialClassSources?: string[];
     initialProgramUri?: vscode.Uri;
@@ -35,6 +38,8 @@ export class HamsterPanel {
      * discard edits made in the simulator and stop a running program.
      */
     private _loadedTerrainKey: string | undefined;
+    /** The `.ter` file the user loaded on purpose; while set, programs no longer pick the terrain. */
+    private _pinnedTerrainUri: vscode.Uri | undefined;
     /** Editors that currently carry the step highlight decoration, so it can be cleared from all of them. */
     private _decoratedEditors = new Set<vscode.TextEditor>();
     private context: vscode.ExtensionContext;
@@ -49,7 +54,9 @@ export class HamsterPanel {
         this.panel = panel;
         this.options = options;
         this._programUri = options.initialProgramUri;
-        if (options.initialProgramUri) {
+        if (options.pinInitialTerrain) {
+            this._pinnedTerrainUri = options.initialTerrain?.uri;
+        } else if (options.initialProgramUri) {
             this._loadedTerrainKey = terrainKey(options.initialProgramUri, options.initialTerrain);
         }
         this.panel.webview.onDidReceiveMessage(
@@ -110,26 +117,45 @@ export class HamsterPanel {
         this.clearHighlight();
     }
 
-    /** Loads the program's `.ter` file (or the default territory) unless it is already loaded unchanged. */
-    async sendTerrain(hamUri: vscode.Uri) {
+    /**
+     * Loads the program's `.ter` file (or the default territory) unless a terrain is pinned or,
+     * without `force`, the same terrain is already loaded unchanged.
+     */
+    async sendTerrain(hamUri: vscode.Uri, { force = false } = {}) {
+        if (this._pinnedTerrainUri) return;
         const terrain = await resolveTerrain(hamUri);
+        // The user may have pinned a terrain while this one was being read.
+        if (this._pinnedTerrainUri) return;
         const key = terrainKey(hamUri, terrain);
-        if (key === this._loadedTerrainKey) return;
+        if (!force && key === this._loadedTerrainKey) return;
         this._loadedTerrainKey = key;
         if (terrain) {
-            this.sendTerrainContent(terrain);
+            this.post({ type: 'loadTerrain', terrain: terrain.content, source: terrainSource(terrain, false) });
         } else {
-            this.resetTerrain();
+            this.post({ type: 'resetTerrain' });
         }
     }
 
-    sendTerrainContent(content: string) {
-        this.post({ type: 'loadTerrain', terrain: content });
+    /** Loads a terrain the user chose and keeps it while programs change. */
+    pinTerrain(terrain: TerrainFile) {
+        this._pinnedTerrainUri = terrain.uri;
+        this._loadedTerrainKey = undefined;
+        this.post({ type: 'loadTerrain', terrain: terrain.content, source: terrainSource(terrain, true) });
     }
 
-    /** Resets the simulator to its default empty terrain, e.g. when no `.ter` file resolves. */
-    resetTerrain() {
-        this.post({ type: 'resetTerrain' });
+    /** Unpins the terrain, so the current program's `.ter` file (or the default territory) applies again. */
+    async useAutomaticTerrain() {
+        this._pinnedTerrainUri = undefined;
+        if (this._programUri) {
+            await this.sendTerrain(this._programUri, { force: true });
+        } else {
+            this._loadedTerrainKey = undefined;
+            this.post({ type: 'resetTerrain' });
+        }
+    }
+
+    get isTerrainPinned() {
+        return this._pinnedTerrainUri !== undefined;
     }
 
     postCommand(command: SimulatorCommand) {
@@ -227,7 +253,9 @@ export class HamsterPanel {
             nonce,
             simulatorScriptUri: simulatorScriptUri.toString(),
             assetsUri: assetsUri.toString(),
-            terrain: this.options.initialTerrain || '',
+            terrain: this.options.initialTerrain?.content ?? '',
+            terrainSource: this.options.initialTerrain &&
+                terrainSource(this.options.initialTerrain, !!this.options.pinInitialTerrain),
             program: this.options.initialProgram || '',
             classSources: this.options.initialClassSources || [],
         });
@@ -245,8 +273,12 @@ export class HamsterPanel {
     }
 }
 
-function terrainKey(hamUri: vscode.Uri, terrain: string | undefined): string {
-    return hamUri.toString() + '\n' + (terrain || '');
+function terrainKey(hamUri: vscode.Uri, terrain: TerrainFile | undefined): string {
+    return hamUri.toString() + '\n' + (terrain ? terrain.uri.toString() + '\n' + terrain.content : '');
+}
+
+function terrainSource(terrain: TerrainFile, pinned: boolean): TerrainSource {
+    return { name: terrainFileName(terrain.uri), pinned };
 }
 
 /**

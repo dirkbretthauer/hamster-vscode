@@ -42,6 +42,7 @@ function renderPage(sampleName) {
     cspSource: "'self'", nonce,
     simulatorScriptUri: '/dist/webview/hamster-simulator.js',
     assetsUri: '/assets', terrain, program, classSources: [],
+    terrainSource: terrain ? { name: path.basename(sampleName) + '.ter', pinned: false } : undefined,
   });
   return html
     .replace('</head>', `<style>${THEME}</style></head>`)

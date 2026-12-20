@@ -70,6 +70,15 @@
         "command": "hamster.reset",
         "title": "Hamster: Reset",
         "icon": "$(debug-restart)"
+      },
+      {
+        "command": "hamster.loadTerrainInSimulator",
+        "title": "Hamster: Load Terrain in Simulator",
+        "icon": "$(open-preview)"
+      },
+      {
+        "command": "hamster.useAutomaticTerrain",
+        "title": "Hamster: Use the Program's Terrain in Simulator"
       }
     ],
     "customEditors": [
@@ -89,6 +98,18 @@
         {
           "command": "hamster.openSimulator",
           "when": "resourceLangId == hamster",
+          "group": "navigation"
+        },
+        {
+          "command": "hamster.loadTerrainInSimulator",
+          "when": "activeCustomEditorId == hamster.terrainEditor",
+          "group": "navigation"
+        }
+      ],
+      "explorer/context": [
+        {
+          "command": "hamster.loadTerrainInSimulator",
+          "when": "resourceExtname == .ter",
           "group": "navigation"
         }
       ]

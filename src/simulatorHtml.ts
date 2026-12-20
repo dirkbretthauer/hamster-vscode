@@ -1,9 +1,13 @@
+import type { TerrainSource } from './webviewProtocol';
+
 export interface SimulatorHtmlParams {
     cspSource: string;
     nonce: string;
     simulatorScriptUri: string;
     assetsUri: string;
     terrain: string;
+    /** Where `terrain` came from; without it the simulator starts with its default territory. */
+    terrainSource?: TerrainSource;
     program: string;
     classSources: string[];
 }
@@ -14,6 +18,7 @@ const escapeAttr = (s: string) => s.replace(/&/g, '&amp;').replace(/"/g, '&quot;
 export function buildSimulatorHtml(params: SimulatorHtmlParams): string {
     const { cspSource, nonce, simulatorScriptUri } = params;
     const escapedTerrain = escapeAttr(params.terrain);
+    const escapedTerrainSource = escapeAttr(JSON.stringify(params.terrainSource ?? null));
     const escapedProgram = escapeAttr(params.program);
     const escapedClassSources = escapeAttr(JSON.stringify(params.classSources));
     const escapedAssetsUri = escapeAttr(params.assetsUri);
@@ -174,6 +179,10 @@ export function buildSimulatorHtml(params: SimulatorHtmlParams): string {
             border-radius: 2px;
             font-size: 12px;
         }
+        #terrain-name {
+            font-weight: 600;
+            white-space: nowrap;
+        }
         #hover-info {
             font-size: 11px;
             opacity: 0.7;
@@ -183,7 +192,7 @@ export function buildSimulatorHtml(params: SimulatorHtmlParams): string {
     </style>
 </head>
 <body>
-    <div id="initial-data" style="display:none" data-terrain="${escapedTerrain}" data-program="${escapedProgram}" data-class-sources="${escapedClassSources}" data-assets-uri="${escapedAssetsUri}"></div>
+    <div id="initial-data" style="display:none" data-terrain="${escapedTerrain}" data-terrain-source="${escapedTerrainSource}" data-program="${escapedProgram}" data-class-sources="${escapedClassSources}" data-assets-uri="${escapedAssetsUri}"></div>
     <div class="toolbar">
         <button id="btn-compile" title="Compile Program">&#10003; Compile</button>
         <button id="btn-run" title="Run">&#9654; Run</button>
@@ -202,6 +211,8 @@ export function buildSimulatorHtml(params: SimulatorHtmlParams): string {
         </div>
     </div>
     <div class="edit-toolbar">
+        <span id="terrain-name"></span>
+        <span style="opacity:0.4;margin:0 2px">|</span>
         <label>W <input type="number" id="ter-w" value="10" min="1" max="30"></label>
         <label>H <input type="number" id="ter-h" value="10" min="1" max="20"></label>
         <button id="btn-new-terrain">New</button>
