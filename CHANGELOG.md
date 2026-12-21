@@ -1,5 +1,28 @@
 # Changelog
 
+## 1.0.0
+
+### Terrains in the Simulator
+
+- A terrain dropdown at the start of the simulator's terrain toolbar lists the workspace's `.ter`
+  files, those next to the program first. **From program** goes back to the program's own terrain
+- A chosen terrain stays loaded (📌) while you switch programs, run, step, compile or debug, so one
+  program can run against several terrains and terrains from other folders can be used.
+  **Hamster: Load Terrain in Simulator** pins one from the Explorer, the terrain editor's title bar
+  or the Command Palette, and **Hamster: Use the Program's Terrain in Simulator** unpins it
+- **Save** and **Save As...** write the simulator's territory to a `.ter` file, as toolbar buttons
+  and commands. Unsaved edits are marked ● in the dropdown, and choosing another terrain asks before
+  discarding them. Saving waits until the program has stopped and **Reset** has restored the
+  territory from before the run
+- The simulator follows changes to its terrain's file, from the terrain editor (even before saving)
+  or from other tools. During a run it reloads once the program stops (↻ in the dropdown), and it
+  asks first when the simulator has unsaved edits of its own
+- Unsaved edits in the terrain editor now reach the simulator
+
+### Under the Hood
+
+- The tests are TypeScript and type-checked, and CI lints with `typescript-eslint`
+
 ## 0.6.0
 
 ### Java Library for the Course Samples
