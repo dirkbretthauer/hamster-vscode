@@ -10,3 +10,4 @@ node_modules/**
 out/**
 examples/**/*.class
 examples/**/*.java
+test/**
