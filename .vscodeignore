@@ -11,3 +11,15 @@ out/**
 examples/**/*.class
 examples/**/*.java
 test/**
+.agents/**
+.amp/**
+.claude/**
+.github/**
+.specify/**
+.gitignore
+AGENTS.md
+lang/**
+scripts/**
+spec/**
+specs/**
+*.vsix
