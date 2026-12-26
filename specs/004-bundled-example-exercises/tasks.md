@@ -89,14 +89,14 @@ VS Code extension (plan.md → Structure Decision):
 
 ### Tests for User Story 2
 
-- [ ] T014 [P] [US2] Extend `test/examples.test.ts`: `nextExample` before any start opens the first example; at the end of a level it opens the next level's first; after the last it shows "All examples complete" with an **Open list** button; `markExampleDone` on the active copy adds the mark and offers **Next example**; on a non-example file it shows "no example is active" and changes nothing; marking twice and `markExampleNotDone` toggle without error; the status bar item stays hidden until the first open or mark, then reads `Level {n} · {done}/{total}`
+- [x] T014 [P] [US2] Extend `test/examples.test.ts`: `nextExample` before any start opens the first example; at the end of a level it opens the next level's first; after the last it shows "All examples complete" with an **Open list** button; `markExampleDone` on the active copy adds the mark and offers **Next example**; on a non-example file it shows "no example is active" and changes nothing; marking twice and `markExampleNotDone` toggle without error; the status bar item stays hidden until the first open or mark, then reads `Level {n} · {done}/{total}`
 
 ### Implementation for User Story 2
 
-- [ ] T015 [US2] In `src/examples.ts` implement `hamster.nextExample` using `nextAfter` and `currentExample`, including the "all complete" message with an **Open list** button that runs `hamster.openExample`
-- [ ] T016 [US2] In `src/examples.ts` implement `hamster.markExampleDone` and `hamster.markExampleNotDone` for the active editor's example via `exampleForUri`; show the information message required by contracts/commands.md when none is active
-- [ ] T017 [US2] Extend the mock with `window.createStatusBarItem`, `StatusBarAlignment`, `window.onDidChangeActiveTextEditor` and `commands.executeCommand('setContext')` handling, then in `src/examples.ts` add the lazily created status bar item (`$(mortar-board) Level {n} · {done}/{total}`, tooltip with the current name, command `hamster.nextExample`) and the context keys `hamster.exampleActive` / `hamster.exampleDone` via `setContext`, refreshed on `onDidChangeActiveTextEditor` and after each progress change; all disposables on `context.subscriptions`
-- [ ] T018 [US2] Declare `hamster.nextExample`, `hamster.markExampleDone`, `hamster.markExampleNotDone` in `package.json` commands and the three `editor/title` entries with the `when` clauses from contracts/commands.md
+- [x] T015 [US2] In `src/examples.ts` implement `hamster.nextExample` using `nextAfter` and `currentExample`, including the "all complete" message with an **Open list** button that runs `hamster.openExample`
+- [x] T016 [US2] In `src/examples.ts` implement `hamster.markExampleDone` and `hamster.markExampleNotDone` for the active editor's example via `exampleForUri`; show the information message required by contracts/commands.md when none is active
+- [x] T017 [US2] Extend the mock with `window.createStatusBarItem`, `StatusBarAlignment`, `window.onDidChangeActiveTextEditor` and `commands.executeCommand('setContext')` handling, then in `src/examples.ts` add the lazily created status bar item (`$(mortar-board) Level {n} · {done}/{total}`, tooltip with the current name, command `hamster.nextExample`) and the context keys `hamster.exampleActive` / `hamster.exampleDone` via `setContext`, refreshed on `onDidChangeActiveTextEditor` and after each progress change; all disposables on `context.subscriptions`
+- [x] T018 [US2] Declare `hamster.nextExample`, `hamster.markExampleDone`, `hamster.markExampleNotDone` in `package.json` commands and the three `editor/title` entries with the `when` clauses from contracts/commands.md
 
 **Checkpoint**: US1 and US2 give the full "work through the levels" loop.
 

@@ -208,6 +208,12 @@ export class ExampleProgress {
         await this.write(state);
     }
 
+    /** Whether the learner has opened or finished an example since the last reset. */
+    hasStarted(): boolean {
+        const { current, done } = this.read();
+        return current !== undefined || done.length > 0;
+    }
+
     /** The id of the example a program file was copied from, if any. */
     exampleForUri(programUri: string): string | undefined {
         return this.read().copies[programUri];

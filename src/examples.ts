@@ -8,6 +8,9 @@ const COPY_ROOT_FOLDER = 'hamster-examples';
 
 const OPEN_EXISTING = 'Open existing';
 const OVERWRITE = 'Overwrite';
+const NEXT_EXAMPLE = 'Next example';
+const OPEN_LIST = 'Open list';
+const STATUS_BAR_PRIORITY = 100;
 
 interface ExampleQuickPickItem extends vscode.QuickPickItem {
     exampleId?: string;
@@ -16,25 +19,98 @@ interface ExampleQuickPickItem extends vscode.QuickPickItem {
 export interface ExampleContext {
     extensionUri: vscode.Uri;
     progress: ExampleProgress;
+    /** Called after the learner's progress changed, so the status bar and context keys follow. */
+    onProgressChanged: () => Promise<void>;
 }
 
 export function registerExampleCommands(context: vscode.ExtensionContext) {
+    const progress = new ExampleProgress(context.globalState);
+    let catalog: Promise<Catalog> | undefined;
+    const loadCatalog = () => catalog ??= readCatalog(context.extensionUri);
+    let statusBar: vscode.StatusBarItem | undefined;
+
+    /** Sets the editor-title context keys and, when asked, shows and updates the status bar item. */
+    async function refreshUi(showStatusBar: boolean) {
+        const activeUri = vscode.window.activeTextEditor?.document.uri.toString();
+        const activeId = activeUri ? progress.exampleForUri(activeUri) : undefined;
+        // Learners who never opened an example cost no file read on editor changes.
+        const loaded = showStatusBar || activeId !== undefined ? await loadCatalog() : undefined;
+        const active = loaded && activeId ? findExample(loaded, activeId) : undefined;
+        await vscode.commands.executeCommand('setContext', 'hamster.exampleActive', active !== undefined);
+        await vscode.commands.executeCommand('setContext', 'hamster.exampleDone', active !== undefined && progress.isDone(active.example.id));
+        if (!loaded || !showStatusBar) return;
+        const levelProgress = progress.levelProgress(loaded);
+        if (!levelProgress) return;
+        if (!statusBar) {
+            statusBar = vscode.window.createStatusBarItem(vscode.StatusBarAlignment.Left, STATUS_BAR_PRIORITY);
+            statusBar.command = 'hamster.nextExample';
+            context.subscriptions.push(statusBar);
+        }
+        statusBar.text = `$(mortar-board) Level ${levelProgress.levelNumber} · ${levelProgress.done}/${levelProgress.total}`;
+        statusBar.tooltip = `${progress.currentExample(loaded)?.example.name ?? ''} - click for the next example`;
+        statusBar.show();
+    }
+
     const examples: ExampleContext = {
         extensionUri: context.extensionUri,
-        progress: new ExampleProgress(context.globalState),
+        progress,
+        onProgressChanged: () => refreshUi(true),
     };
-    let catalog: Promise<Catalog> | undefined;
-    const loadCatalog = () => catalog ??= readCatalog(examples.extensionUri);
 
-    context.subscriptions.push(
-        vscode.commands.registerCommand('hamster.openExample', async (exampleId?: string) => {
+    function registerCommand(id: string, failure: string, handler: (...args: unknown[]) => Promise<void>) {
+        context.subscriptions.push(vscode.commands.registerCommand(id, async (...args: unknown[]) => {
             try {
-                await openExampleCommand(examples, await loadCatalog(), exampleId);
+                await handler(...args);
             } catch (err) {
-                vscode.window.showErrorMessage(`Hamster: Could not open the example: ${err}`);
+                vscode.window.showErrorMessage(`Hamster: ${failure}: ${err}`);
             }
-        }),
-    );
+        }));
+    }
+
+    registerCommand('hamster.openExample', 'Could not open the example', async exampleId => {
+        await openExampleCommand(examples, await loadCatalog(), typeof exampleId === 'string' ? exampleId : undefined);
+    });
+    registerCommand('hamster.nextExample', 'Could not open the next example', async () => {
+        await openNextExample(examples, await loadCatalog());
+    });
+    registerCommand('hamster.markExampleDone', 'Could not mark the example as done', async () => {
+        const placed = await activeExample(examples, await loadCatalog());
+        if (!placed) return;
+        await progress.markDone(placed.example.id);
+        await examples.onProgressChanged();
+        const choice = await vscode.window.showInformationMessage(`Hamster: "${placed.example.name}" is done.`, NEXT_EXAMPLE);
+        if (choice === NEXT_EXAMPLE) await vscode.commands.executeCommand('hamster.nextExample');
+    });
+    registerCommand('hamster.markExampleNotDone', 'Could not mark the example as not done', async () => {
+        const placed = await activeExample(examples, await loadCatalog());
+        if (!placed) return;
+        await progress.markNotDone(placed.example.id);
+        await examples.onProgressChanged();
+    });
+
+    const refreshQuietly = (showStatusBar: boolean) =>
+        refreshUi(showStatusBar).catch(err => console.error('example status refresh failed:', err));
+    context.subscriptions.push(vscode.window.onDidChangeActiveTextEditor(() => { void refreshQuietly(false); }));
+    void refreshQuietly(progress.hasStarted());
+}
+
+/** The bundled example open in the active editor; tells the learner when there is none. */
+async function activeExample(examples: ExampleContext, catalog: Catalog) {
+    const uri = vscode.window.activeTextEditor?.document.uri.toString();
+    const id = uri ? examples.progress.exampleForUri(uri) : undefined;
+    const placed = id ? findExample(catalog, id) : undefined;
+    if (!placed) vscode.window.showInformationMessage('Hamster: No bundled example is active in the editor.');
+    return placed;
+}
+
+async function openNextExample(examples: ExampleContext, catalog: Catalog) {
+    const next = examples.progress.nextExample(catalog);
+    if (next) {
+        await openExample(examples, next.example);
+        return;
+    }
+    const choice = await vscode.window.showInformationMessage('Hamster: All examples are complete.', OPEN_LIST);
+    if (choice === OPEN_LIST) await vscode.commands.executeCommand('hamster.openExample');
 }
 
 async function readCatalog(extensionUri: vscode.Uri): Promise<Catalog> {
@@ -89,6 +165,7 @@ export async function openExample(examples: ExampleContext, example: Example): P
     await examples.progress.setCurrent(example.id);
     await examples.progress.recordCopy(programUri.toString(), example.id);
     await vscode.window.showTextDocument(programUri);
+    await examples.onProgressChanged();
     await vscode.commands.executeCommand('hamster.openSimulator');
 }
 

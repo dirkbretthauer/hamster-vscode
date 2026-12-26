@@ -147,3 +147,14 @@ test('done marks stay when the catalog is reordered, because they are keyed by i
     assert.equal(progress.isDone('c'), true);
     assert.equal(progress.levelProgress(reordered)?.done, 1);
 });
+
+test('hasStarted is true after opening or finishing an example and false again after a reset', async () => {
+    const progress = new ExampleProgress(makeStore());
+    assert.equal(progress.hasStarted(), false);
+    await progress.setCurrent('a');
+    assert.equal(progress.hasStarted(), true);
+    await progress.reset();
+    assert.equal(progress.hasStarted(), false);
+    await progress.markDone('b');
+    assert.equal(progress.hasStarted(), true);
+});

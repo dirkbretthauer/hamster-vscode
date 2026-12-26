@@ -30,6 +30,9 @@ function setUp(options: { workspace?: boolean } = {}) {
     vscode.workspace.workspaceFolders = options.workspace === false ? undefined : [{ uri: vscode.Uri.file(workspaceDir) }];
     vscode.window.errors.length = 0;
     vscode.window.infos.length = 0;
+    vscode.window.infoAnswer = undefined;
+    vscode.window.activeTextEditor = undefined;
+    vscode.window.statusBarItems.length = 0;
     vscode.window.shownDocuments.length = 0;
     vscode.commands.executed.length = 0;
     vscode.window.showQuickPick = async () => undefined;
@@ -41,8 +44,8 @@ function setUp(options: { workspace?: boolean } = {}) {
         subscriptions: [] as { dispose(): void }[],
     } as unknown as vscodeTypes.ExtensionContext;
     registerExampleCommands(context);
-    const openExample = vscode.commands.registered.get('hamster.openExample')!;
-    return { workspaceDir, memento, openExample };
+    const command = (id: string) => vscode.commands.registered.get(id)!;
+    return { workspaceDir, memento, openExample: command('hamster.openExample'), command };
 }
 
 function pickByLabel(label: string) {
@@ -176,4 +179,88 @@ test('an example id argument opens that example without the list', async () => {
 
     await openExample('no-such-example');
     assert.match(vscode.window.errors[0], /no-such-example/);
+});
+
+/** Opens the example by id and waits for the commands it triggers to settle. */
+async function openById(openExample: (id: string) => unknown, id: string) {
+    await openExample(id);
+}
+
+const statusText = () => vscode.window.statusBarItems.at(-1)?.text;
+
+test('Next Example before any start opens the first example, then follows level by level', async () => {
+    const { workspaceDir, command } = setUp();
+    const next = command('hamster.nextExample');
+
+    await next();
+    assert.equal(fs.existsSync(copiedFile(workspaceDir, 'move-to-corn', 'MoveToCorn.ham')), true);
+    await next();
+    assert.equal(fs.existsSync(copiedFile(workspaceDir, 'corn-row', 'CornRow.ham')), true);
+    await next();
+    assert.equal(fs.existsSync(copiedFile(workspaceDir, 'two-collectors', 'TwoCollectors.ham')), true);
+    assert.equal(statusText(), '$(mortar-board) Level 2 · 0/1');
+});
+
+test('after the last example Next Example says all are complete and Open list shows the list', async () => {
+    const { command } = setUp();
+    await openById(command('hamster.openExample'), 'two-collectors');
+    vscode.commands.executed.length = 0;
+    vscode.window.infoAnswer = 'Open list';
+
+    await command('hamster.nextExample')();
+
+    assert.deepEqual(vscode.window.infos, ['Hamster: All examples are complete.']);
+    assert.deepEqual(vscode.commands.executed, ['hamster.openExample']);
+});
+
+test('Mark as done counts in the status bar and offers the next example', async () => {
+    const { workspaceDir, command } = setUp();
+    await openById(command('hamster.openExample'), 'move-to-corn');
+    assert.equal(statusText(), '$(mortar-board) Level 1 · 0/2');
+    assert.equal(vscode.commands.contextKeys['hamster.exampleActive'], true);
+    assert.equal(vscode.commands.contextKeys['hamster.exampleDone'], false);
+
+    vscode.window.infoAnswer = 'Next example';
+    await command('hamster.markExampleDone')();
+
+    assert.equal(statusText(), '$(mortar-board) Level 1 · 1/2');
+    assert.equal(vscode.commands.contextKeys['hamster.exampleDone'], true);
+    assert.equal(vscode.commands.executed.at(-1), 'hamster.nextExample');
+    assert.equal(fs.existsSync(copiedFile(workspaceDir, 'corn-row', 'CornRow.ham')), false, 'the mocked command does not run');
+});
+
+test('marking done twice and Mark as not done toggle without error', async () => {
+    const { command } = setUp();
+    await openById(command('hamster.openExample'), 'corn-row');
+
+    await command('hamster.markExampleDone')();
+    await command('hamster.markExampleDone')();
+    assert.equal(statusText(), '$(mortar-board) Level 1 · 1/2');
+
+    await command('hamster.markExampleNotDone')();
+    assert.equal(statusText(), '$(mortar-board) Level 1 · 0/2');
+    assert.equal(vscode.commands.contextKeys['hamster.exampleDone'], false);
+    assert.deepEqual(vscode.window.errors, []);
+});
+
+test('Mark as done on a file that is not a copied example changes nothing', async () => {
+    const { workspaceDir, command, memento } = setUp();
+    vscode.window.activeTextEditor = { document: { uri: vscode.Uri.file(path.join(workspaceDir, 'mine.ham')) } };
+
+    await command('hamster.markExampleDone')();
+
+    assert.deepEqual(vscode.window.infos, ['Hamster: No bundled example is active in the editor.']);
+    assert.equal(memento.get('hamster.examples.progress'), undefined);
+    assert.equal(vscode.window.statusBarItems.length, 0);
+});
+
+test('the status bar item stays hidden until an example is opened or marked', async () => {
+    const { command } = setUp();
+    assert.equal(vscode.window.statusBarItems.length, 0);
+
+    await openById(command('hamster.openExample'), 'corn-row');
+
+    assert.equal(vscode.window.statusBarItems.length, 1);
+    assert.equal(vscode.window.statusBarItems[0].visible, true);
+    assert.equal(vscode.window.statusBarItems[0].command, 'hamster.nextExample');
 });

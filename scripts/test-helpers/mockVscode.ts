@@ -39,6 +39,16 @@ class EventEmitter<T> {
     }
 }
 
+interface StatusBarItemMock {
+    text: string;
+    tooltip: string | undefined;
+    command: string | undefined;
+    visible: boolean;
+    show(): void;
+    hide(): void;
+    dispose(): void;
+}
+
 class Position {
     line: number;
     character: number;
@@ -73,6 +83,7 @@ class ThemeColor {
 
 const vscode = {
     EventEmitter,
+    StatusBarAlignment: { Left: 1, Right: 2 },
     QuickPickItemKind: { Separator: -1, Default: 0 },
     ThemeColor,
     ViewColumn: { Beside: -2 },
@@ -86,8 +97,19 @@ const vscode = {
             this.errors.push(message);
         },
         infos: [] as string[],
-        showInformationMessage(message: string) {
+        /** The button the learner clicks on the next information message; none by default. */
+        infoAnswer: undefined as string | undefined,
+        async showInformationMessage(message: string, ..._buttons: string[]): Promise<string | undefined> {
             this.infos.push(message);
+            return this.infoAnswer;
+        },
+        activeTextEditor: undefined as { document: { uri: vscodeTypes.Uri } } | undefined,
+        onDidChangeActiveTextEditor: new EventEmitter<unknown>().event,
+        statusBarItems: [] as StatusBarItemMock[],
+        createStatusBarItem(_alignment?: number, _priority?: number) {
+            const item: StatusBarItemMock = { text: '', tooltip: undefined, command: undefined, visible: false, show() { item.visible = true; }, hide() { item.visible = false; }, dispose() {} };
+            this.statusBarItems.push(item);
+            return item as unknown as vscodeTypes.StatusBarItem;
         },
         /** Replaced by tests that save files; the default cancels. */
         showSaveDialog: async (_options?: vscodeTypes.SaveDialogOptions): Promise<vscodeTypes.Uri | undefined> => undefined,
@@ -98,6 +120,7 @@ const vscode = {
         shownDocuments: [] as vscodeTypes.Uri[],
         async showTextDocument(uri: vscodeTypes.Uri) {
             this.shownDocuments.push(uri);
+            this.activeTextEditor = { document: { uri } };
         },
         /** Replaced by tests that answer questions; the default dismisses them. */
         showWarningMessage: async (_message: string, ..._rest: unknown[]): Promise<string | undefined> => undefined,
@@ -112,11 +135,17 @@ const vscode = {
         /** Handlers by command id, so tests run the commands an extension registered. */
         registered: new Map<string, (...args: unknown[]) => unknown>(),
         executed: [] as string[],
+        /** Values of the context keys the extension set. */
+        contextKeys: {} as Record<string, unknown>,
         registerCommand(id: string, handler: (...args: unknown[]) => unknown) {
             this.registered.set(id, handler);
             return { dispose: () => this.registered.delete(id) };
         },
-        async executeCommand(id: string) {
+        async executeCommand(id: string, ...args: unknown[]) {
+            if (id === 'setContext') {
+                this.contextKeys[args[0] as string] = args[1];
+                return;
+            }
             this.executed.push(id);
         },
     },

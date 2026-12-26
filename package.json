@@ -85,6 +85,21 @@
         "title": "Hamster: Open Example…"
       },
       {
+        "command": "hamster.nextExample",
+        "title": "Hamster: Next Example",
+        "icon": "$(arrow-right)"
+      },
+      {
+        "command": "hamster.markExampleDone",
+        "title": "Hamster: Mark Example as Done",
+        "icon": "$(pass)"
+      },
+      {
+        "command": "hamster.markExampleNotDone",
+        "title": "Hamster: Mark Example as Not Done",
+        "icon": "$(pass-filled)"
+      },
+      {
         "command": "hamster.saveTerrain",
         "title": "Hamster: Save Simulator Terrain"
       },
@@ -110,6 +125,21 @@
         {
           "command": "hamster.openSimulator",
           "when": "resourceLangId == hamster",
+          "group": "navigation"
+        },
+        {
+          "command": "hamster.markExampleDone",
+          "when": "resourceLangId == hamster && hamster.exampleActive && !hamster.exampleDone",
+          "group": "navigation"
+        },
+        {
+          "command": "hamster.markExampleNotDone",
+          "when": "resourceLangId == hamster && hamster.exampleActive && hamster.exampleDone",
+          "group": "navigation"
+        },
+        {
+          "command": "hamster.nextExample",
+          "when": "resourceLangId == hamster && hamster.exampleActive && hamster.exampleDone",
           "group": "navigation"
         },
         {
