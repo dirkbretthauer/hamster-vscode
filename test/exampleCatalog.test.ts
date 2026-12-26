@@ -37,6 +37,14 @@ test('parseCatalog defaults the folder to the id and accepts an empty pack', () 
     assert.deepEqual(parseCatalog(manifest([])).levels, []);
 });
 
+test('parseCatalog accepts a folder path with spaces and rejects one that leaves examples/', () => {
+    const withFolder = (folder: string) => manifest([{ id: 'lvl', title: 'T', examples: [{ ...example('a'), folder }] }]);
+    assert.equal(parseCatalog(withFolder('kapitel 7/beispielprogramm 1')).levels[0].examples[0].folder, 'kapitel 7/beispielprogramm 1');
+    for (const bad of ['../x', 'a/../b', '/abs', 'a//b', 'a\\\\b', '']) {
+        assert.throws(() => parseCatalog(withFolder(bad)), /Example manifest/, bad);
+    }
+});
+
 test('parseCatalog rejects each invalid manifest', () => {
     const level = (examples: unknown[], id = 'lvl') => ({ id, title: 'T', examples });
     const invalid: [string, unknown][] = [

@@ -25,7 +25,7 @@
               "properties": {
                 "id": { "$ref": "#/$defs/id" },
                 "name": { "type": "string", "minLength": 1 },
-                "folder": { "$ref": "#/$defs/fileName" },
+                "folder": { "type": "string", "minLength": 1, "description": "Path below examples/; '/'-separated names, none empty or '..'" },
                 "description": { "type": "string" },
                 "files": {
                   "type": "array",

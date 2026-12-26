@@ -8,7 +8,7 @@ export interface Example {
     id: string;
     /** The original example's name, as the learner sees it. */
     name: string;
-    /** Folder under `examples/` that holds the files. */
+    /** Folder under `examples/` that holds the files; may be a path such as `kapitel 7/beispielprogramm 1`. */
     folder: string;
     /** File names inside `folder`; the first one is the `.ham` program. */
     files: string[];
@@ -66,11 +66,18 @@ function requireFileName(value: unknown, where: string): string {
     return value;
 }
 
+/** A folder path below `examples/`: one or more names joined by "/", each staying inside its parent. */
+function requireFolderPath(value: unknown, where: string): string {
+    if (typeof value !== 'string') throw new Error(`Example manifest: ${where} has an invalid folder ${JSON.stringify(value)}`);
+    value.split('/').forEach(segment => requireFileName(segment, where));
+    return value;
+}
+
 function parseExample(raw: unknown, seenIds: Set<string>): Example {
     if (!isRecord(raw)) throw new Error('Example manifest: an example must be an object');
     const id = requireId(raw, 'an example', seenIds);
     const name = requireString(raw, 'name', `example "${id}"`);
-    const folder = raw.folder === undefined ? id : requireFileName(raw.folder, `example "${id}" folder`);
+    const folder = raw.folder === undefined ? id : requireFolderPath(raw.folder, `example "${id}" folder`);
     if (!Array.isArray(raw.files) || raw.files.length === 0) {
         throw new Error(`Example manifest: example "${id}" needs a non-empty "files" list`);
     }
