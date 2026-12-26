@@ -133,8 +133,8 @@ VS Code extension (plan.md → Structure Decision):
 ## Phase 7: Polish & Cross-Cutting
 
 - [ ] T025 **Maintainer input**: copy the original example programs and terrains into `examples/<example-id>/` keeping their original names, assign levels and order, and write `examples/manifest.json` (replaces the T002 placeholder)
-- [ ] T026 Add a test in `test/exampleCatalog.test.ts` over the real `examples/` folder: manifest parses, every listed file exists, no `examples/` folder is unlisted, every listed `.ham` passes `collectDiagnostics`; report failures by example id and record any language gap in `.agents/skills/hamster-language/SKILL.md` (principle I)
-- [ ] T027 [P] Update `AGENTS.md` architecture list with `src/exampleCatalog.ts`, `src/examples.ts`, `examples/` and `media/walkthrough/`, and add the release note to `CHANGELOG.md`
+- [x] T026 Add a test in `test/exampleCatalog.test.ts` over the real `examples/` folder: manifest parses, every listed file exists, no `examples/` folder is unlisted, every listed `.ham` passes `collectDiagnostics`; report failures by example id and record any language gap in `.agents/skills/hamster-language/SKILL.md` (principle I)
+- [x] T027 [P] Update `AGENTS.md` architecture list with `src/exampleCatalog.ts`, `src/examples.ts`, `examples/` and `media/walkthrough/`, and add the release note to `CHANGELOG.md`
 - [ ] T028 Run `npm test`, `npm run compile`, `npm run typecheck`, `npm run lint`
 - [ ] T029 Run the manual scenarios in quickstart.md in the Extension Development Host and in the Web Extension Host; record the result in the PR test plan
 - [ ] T030 Run `npm run package` and confirm `examples/` and `media/walkthrough/` are in the `.vsix` (quickstart.md, Packaging)

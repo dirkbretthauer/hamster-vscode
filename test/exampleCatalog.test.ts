@@ -1,5 +1,8 @@
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
 import test from 'node:test';
+import { collectDiagnostics } from '../lang/hamster-semantics.ts';
 import {
     type Catalog,
     ExampleProgress,
@@ -157,4 +160,31 @@ test('hasStarted is true after opening or finishing an example and false again a
     assert.equal(progress.hasStarted(), false);
     await progress.markDone('b');
     assert.equal(progress.hasStarted(), true);
+});
+
+const EXAMPLES_DIR = path.join(import.meta.dirname, '..', 'examples');
+
+test('the shipped example pack lists existing files, lists every program and terrain, and its programs have no diagnostics', () => {
+    const shipped = parseCatalog(JSON.parse(fs.readFileSync(path.join(EXAMPLES_DIR, 'manifest.json'), 'utf8')));
+    const listed = new Set<string>();
+    const problems: string[] = [];
+    for (const { example } of flattenCatalog(shipped)) {
+        for (const file of example.files) {
+            const filePath = path.join(EXAMPLES_DIR, example.folder, file);
+            listed.add(path.resolve(filePath));
+            if (!fs.existsSync(filePath)) {
+                problems.push(`${example.id}: ${file} is listed but missing`);
+            } else if (file.endsWith('.ham')) {
+                const errors = collectDiagnostics(fs.readFileSync(filePath, 'utf8'));
+                if (errors.length > 0) problems.push(`${example.id}: ${file}: ${errors[0].message}`);
+            }
+        }
+    }
+    const onDisk = (fs.readdirSync(EXAMPLES_DIR, { recursive: true, encoding: 'utf8' }))
+        .filter(name => name.endsWith('.ham') || name.endsWith('.ter'))
+        .map(name => path.resolve(EXAMPLES_DIR, name));
+    for (const file of onDisk) {
+        if (!listed.has(file)) problems.push(`${path.relative(EXAMPLES_DIR, file)} is not listed in the manifest`);
+    }
+    assert.deepEqual(problems, []);
 });
