@@ -1,0 +1,47 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Hamster example manifest (examples/manifest.json)",
+  "type": "object",
+  "required": ["version", "levels"],
+  "additionalProperties": false,
+  "properties": {
+    "version": { "const": 1 },
+    "levels": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["id", "title", "examples"],
+        "additionalProperties": false,
+        "properties": {
+          "id": { "$ref": "#/$defs/id" },
+          "title": { "type": "string", "minLength": 1 },
+          "examples": {
+            "type": "array",
+            "minItems": 1,
+            "items": {
+              "type": "object",
+              "required": ["id", "name", "files"],
+              "additionalProperties": false,
+              "properties": {
+                "id": { "$ref": "#/$defs/id" },
+                "name": { "type": "string", "minLength": 1 },
+                "folder": { "type": "string", "minLength": 1, "description": "Path below examples/; '/'-separated names, none empty or '..'" },
+                "description": { "type": "string" },
+                "files": {
+                  "type": "array",
+                  "minItems": 1,
+                  "items": { "$ref": "#/$defs/fileName" }
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "$defs": {
+    "id": { "type": "string", "pattern": "^[a-z0-9]+(-[a-z0-9]+)*$" },
+    "fileName": { "type": "string", "pattern": "^[^/\\\\]+$", "not": { "const": ".." } }
+  },
+  "$comment": "Also enforced in code: ids unique across the whole manifest; files[0] ends in .ham; at most one .ter per example."
+}

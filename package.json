@@ -81,12 +81,72 @@
         "title": "Hamster: Use the Program's Terrain in Simulator"
       },
       {
+        "command": "hamster.openExample",
+        "title": "Hamster: Open Example…"
+      },
+      {
+        "command": "hamster.nextExample",
+        "title": "Hamster: Next Example",
+        "icon": "$(arrow-right)"
+      },
+      {
+        "command": "hamster.markExampleDone",
+        "title": "Hamster: Mark Example as Done",
+        "icon": "$(pass)"
+      },
+      {
+        "command": "hamster.markExampleNotDone",
+        "title": "Hamster: Mark Example as Not Done",
+        "icon": "$(pass-filled)"
+      },
+      {
+        "command": "hamster.resetExampleProgress",
+        "title": "Hamster: Reset Example Progress"
+      },
+      {
         "command": "hamster.saveTerrain",
         "title": "Hamster: Save Simulator Terrain"
       },
       {
         "command": "hamster.saveTerrainAs",
         "title": "Hamster: Save Simulator Terrain As..."
+      }
+    ],
+    "walkthroughs": [
+      {
+        "id": "hamster.gettingStarted",
+        "title": "Get Started with Hamster",
+        "description": "Open the bundled example programs and work through them level by level.",
+        "steps": [
+          {
+            "id": "hamster.openExample",
+            "title": "Open your first example",
+            "description": "Copy an example into your workspace and load it into the simulator.\n[Open Example](command:hamster.openExample)",
+            "media": { "markdown": "media/walkthrough/open-example.md" },
+            "completionEvents": ["onCommand:hamster.openExample"]
+          },
+          {
+            "id": "hamster.run",
+            "title": "Run it in the simulator",
+            "description": "Watch the hamster execute your program.\n[Run Program](command:hamster.run)",
+            "media": { "markdown": "media/walkthrough/run.md" },
+            "completionEvents": ["onCommand:hamster.run"]
+          },
+          {
+            "id": "hamster.markExampleDone",
+            "title": "Mark it as done",
+            "description": "Record that you finished the example.\n[Mark Example as Done](command:hamster.markExampleDone)",
+            "media": { "markdown": "media/walkthrough/mark-done.md" },
+            "completionEvents": ["onCommand:hamster.markExampleDone"]
+          },
+          {
+            "id": "hamster.nextExample",
+            "title": "Continue with the next one",
+            "description": "Open the next example, and the next level when one is finished.\n[Next Example](command:hamster.nextExample)",
+            "media": { "markdown": "media/walkthrough/next-level.md" },
+            "completionEvents": ["onCommand:hamster.nextExample"]
+          }
+        ]
       }
     ],
     "customEditors": [
@@ -106,6 +166,21 @@
         {
           "command": "hamster.openSimulator",
           "when": "resourceLangId == hamster",
+          "group": "navigation"
+        },
+        {
+          "command": "hamster.markExampleDone",
+          "when": "resourceLangId == hamster && hamster.exampleActive && !hamster.exampleDone",
+          "group": "navigation"
+        },
+        {
+          "command": "hamster.markExampleNotDone",
+          "when": "resourceLangId == hamster && hamster.exampleActive && hamster.exampleDone",
+          "group": "navigation"
+        },
+        {
+          "command": "hamster.nextExample",
+          "when": "resourceLangId == hamster && hamster.exampleActive && hamster.exampleDone",
           "group": "navigation"
         },
         {

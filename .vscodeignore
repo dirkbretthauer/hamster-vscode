@@ -8,3 +8,6 @@ webpack.config.js
 .vscode/**
 node_modules/**
 out/**
+examples/**/*.class
+examples/**/*.java
+test/**

@@ -1,0 +1,80 @@
+{
+  "version": 1,
+  "levels": [
+    {
+      "id": "kapitel-7",
+      "title": "Buch 1 · Kapitel 7",
+      "examples": [
+        {
+          "id": "kapitel-7-beispiel-1a",
+          "name": "Beispielprogramm 1 (Programm 1)",
+          "folder": "kapitel 7/beispielprogramm 1",
+          "files": [
+            "hamsterprogramm1.ham",
+            "hamsterprogramm1.ter"
+          ]
+        },
+        {
+          "id": "kapitel-7-beispiel-1b",
+          "name": "Beispielprogramm 1 (Programm 2)",
+          "folder": "kapitel 7/beispielprogramm 1",
+          "files": [
+            "hamsterprogramm2.ham",
+            "hamsterprogramm2.ter"
+          ]
+        },
+        {
+          "id": "kapitel-7-beispiel-2",
+          "name": "Beispielprogramm 2",
+          "folder": "kapitel 7/beispielprogramm 2",
+          "files": [
+            "hamsterprogramm.ham",
+            "hamsterprogramm.ter"
+          ]
+        },
+        {
+          "id": "kapitel-7-beispiel-3",
+          "name": "Beispielprogramm 3",
+          "folder": "kapitel 7/beispielprogramm 3",
+          "files": [
+            "hamsterprogramm.ham",
+            "hamsterprogramm.ter"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "kapitel-8",
+      "title": "Buch 1 · Kapitel 8",
+      "examples": [
+        {
+          "id": "kapitel-8-beispiel-1",
+          "name": "Beispielprogramm 1",
+          "folder": "kapitel 8/beispielprogramm 1",
+          "files": [
+            "hamsterprogramm.ham",
+            "hamsterprogramm.ter"
+          ]
+        },
+        {
+          "id": "kapitel-8-beispiel-2",
+          "name": "Beispielprogramm 2",
+          "folder": "kapitel 8/beispielprogramm 2",
+          "files": [
+            "hamsterprogramm.ham",
+            "hamsterprogramm.ter"
+          ]
+        },
+        {
+          "id": "kapitel-8-beispiel-3",
+          "name": "Beispielprogramm 3",
+          "folder": "kapitel 8/beispielprogramm 3",
+          "files": [
+            "hamsterprogramm.ham",
+            "hamsterprogramm.ter"
+          ]
+        }
+      ]
+    }
+  ]
+}
