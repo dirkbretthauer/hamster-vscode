@@ -108,8 +108,8 @@ VS Code extension (plan.md → Structure Decision):
 
 **Independent Test**: Open Get Started on a fresh profile and click the first step's button; the first example opens.
 
-- [ ] T019 [P] [US3] Write the four short step pages `media/walkthrough/open-example.md`, `run.md`, `mark-done.md`, `next-level.md` (what to do, one or two sentences each, command link buttons)
-- [ ] T020 [US3] Add `contributes.walkthroughs` `hamster.gettingStarted` to `package.json` with the four steps, their command buttons and `onCommand:` completion events from contracts/commands.md, pointing at the pages from T019
+- [x] T019 [P] [US3] Write the four short step pages `media/walkthrough/open-example.md`, `run.md`, `mark-done.md`, `next-level.md` (what to do, one or two sentences each, command link buttons)
+- [x] T020 [US3] Add `contributes.walkthroughs` `hamster.gettingStarted` to `package.json` with the four steps, their command buttons and `onCommand:` completion events from contracts/commands.md, pointing at the pages from T019
 
 **Checkpoint**: The walkthrough appears and each step runs its command.
 
@@ -121,10 +121,10 @@ VS Code extension (plan.md → Structure Decision):
 
 **Independent Test**: Mark two examples done, restart VS Code, open **Hamster: Open Example…**; both show a check mark and the status bar count is unchanged.
 
-- [ ] T021 [P] [US4] Extend `test/examples.test.ts`: finished items get a `$(check)` label prefix and the current one is marked in its description; **Reset Example Progress** clears marks only after a modal confirmation and declining changes nothing; opening a non-next example makes it the current one so **Next example** continues after it
-- [ ] T022 [US4] In `src/examples.ts` mark done and current examples in the Quick Pick items from T011
-- [ ] T023 [US4] In `src/examples.ts` implement `hamster.resetExampleProgress` (modal confirmation, `progress.reset()`, refresh status bar and context keys) and declare it in `package.json` commands
-- [ ] T024 [US4] Verify persistence: back `ExampleProgress` with `context.globalState` (no `setKeysForSync`) in `registerExampleCommands`, and confirm in the F5 host that marks survive a restart
+- [x] T021 [P] [US4] Extend `test/examples.test.ts`: finished items get a `$(check)` label prefix and the current one is marked in its description; **Reset Example Progress** clears marks only after a modal confirmation and declining changes nothing; opening a non-next example makes it the current one so **Next example** continues after it
+- [x] T022 [US4] In `src/examples.ts` mark done and current examples in the Quick Pick items from T011
+- [x] T023 [US4] In `src/examples.ts` implement `hamster.resetExampleProgress` (modal confirmation, `progress.reset()`, refresh status bar and context keys) and declare it in `package.json` commands
+- [x] T024 [US4] Verify persistence: back `ExampleProgress` with `context.globalState` (no `setKeysForSync`) in `registerExampleCommands`, and confirm in the F5 host that marks survive a restart
 
 **Checkpoint**: All four stories work together.
 

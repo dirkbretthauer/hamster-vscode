@@ -10,6 +10,7 @@ const OPEN_EXISTING = 'Open existing';
 const OVERWRITE = 'Overwrite';
 const NEXT_EXAMPLE = 'Next example';
 const OPEN_LIST = 'Open list';
+const RESET = 'Reset';
 const STATUS_BAR_PRIORITY = 100;
 
 interface ExampleQuickPickItem extends vscode.QuickPickItem {
@@ -73,6 +74,13 @@ export function registerExampleCommands(context: vscode.ExtensionContext) {
     registerCommand('hamster.nextExample', 'Could not open the next example', async () => {
         await openNextExample(examples, await loadCatalog());
     });
+    registerCommand('hamster.resetExampleProgress', 'Could not reset the progress', async () => {
+        const choice = await vscode.window.showWarningMessage(
+            'Reset your progress through the examples? Your copied files stay untouched.', { modal: true }, RESET);
+        if (choice !== RESET) return;
+        await progress.reset();
+        await examples.onProgressChanged();
+    });
     registerCommand('hamster.markExampleDone', 'Could not mark the example as done', async () => {
         const placed = await activeExample(examples, await loadCatalog());
         if (!placed) return;
@@ -126,7 +134,7 @@ async function openExampleCommand(examples: ExampleContext, catalog: Catalog, ex
         await openExample(examples, placed.example);
         return;
     }
-    const items = buildQuickPickItems(catalog);
+    const items = buildQuickPickItems(catalog, examples.progress);
     if (items.length === 0) {
         vscode.window.showInformationMessage('Hamster: This version of the extension contains no examples.');
         return;
@@ -137,13 +145,14 @@ async function openExampleCommand(examples: ExampleContext, catalog: Catalog, ex
     if (placed) await openExample(examples, placed.example);
 }
 
-/** One separator per level, followed by its examples in play order. */
-function buildQuickPickItems(catalog: Catalog): ExampleQuickPickItem[] {
+/** One separator per level, followed by its examples in play order, finished ones checked and the current one marked. */
+function buildQuickPickItems(catalog: Catalog, progress: ExampleProgress): ExampleQuickPickItem[] {
+    const currentId = progress.hasStarted() ? progress.currentExample(catalog)?.example.id : undefined;
     return catalog.levels.flatMap(level => [
         { label: level.title, kind: vscode.QuickPickItemKind.Separator },
         ...level.examples.map(example => ({
-            label: example.name,
-            description: example.description,
+            label: progress.isDone(example.id) ? `$(check) ${example.name}` : example.name,
+            description: [example.description, example.id === currentId ? 'current' : undefined].filter(Boolean).join(' · '),
             exampleId: example.id,
         })),
     ]);

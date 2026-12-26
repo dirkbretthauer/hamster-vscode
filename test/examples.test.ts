@@ -264,3 +264,63 @@ test('the status bar item stays hidden until an example is opened or marked', as
     assert.equal(vscode.window.statusBarItems[0].visible, true);
     assert.equal(vscode.window.statusBarItems[0].command, 'hamster.nextExample');
 });
+
+test('the list checks finished examples and marks the current one', async () => {
+    const { command } = setUp();
+    await command('hamster.openExample')('move-to-corn');
+    await command('hamster.markExampleDone')();
+    await command('hamster.openExample')('two-collectors');
+    let shown: QuickPickItem[] = [];
+    vscode.window.showQuickPick = (async (items: readonly QuickPickItem[]) => { shown = [...items]; }) as typeof vscode.window.showQuickPick;
+
+    await command('hamster.openExample')();
+
+    const entries = shown.filter(item => item.exampleId).map(item => [item.label, (item as { description?: string }).description]);
+    assert.deepEqual(entries, [
+        ['$(check) Move to the corn', ''],
+        ['Corn row', 'while and kornDa()'],
+        ['Two collectors', 'current'],
+    ]);
+});
+
+test('opening a later example from the list makes it the position Next Example continues from', async () => {
+    const { workspaceDir, command } = setUp();
+    await command('hamster.openExample')('corn-row');
+
+    await command('hamster.nextExample')();
+
+    assert.equal(fs.existsSync(copiedFile(workspaceDir, 'two-collectors', 'TwoCollectors.ham')), true);
+    assert.equal(fs.existsSync(copiedFile(workspaceDir, 'move-to-corn', 'MoveToCorn.ham')), false);
+});
+
+test('Reset Example Progress clears marks only after confirmation', async () => {
+    const { command } = setUp();
+    await command('hamster.openExample')('move-to-corn');
+    await command('hamster.markExampleDone')();
+    assert.equal(statusText(), '$(mortar-board) Level 1 · 1/2');
+
+    await command('hamster.resetExampleProgress')();
+    assert.equal(statusText(), '$(mortar-board) Level 1 · 1/2', 'dismissing the confirmation changes nothing');
+
+    vscode.window.showWarningMessage = async (_message: string, ...rest: unknown[]) => rest.find(item => item === 'Reset');
+    await command('hamster.resetExampleProgress')();
+    assert.equal(statusText(), '$(mortar-board) Level 1 · 0/2');
+    assert.equal(vscode.commands.contextKeys['hamster.exampleDone'], false);
+});
+
+test('progress survives a restart: a new registration over the same store sees the marks', async () => {
+    const { command, memento } = setUp();
+    await command('hamster.openExample')('move-to-corn');
+    await command('hamster.markExampleDone')();
+    vscode.window.statusBarItems.length = 0;
+    const context = {
+        extensionUri: vscode.Uri.file(FIXTURE_ROOT),
+        globalState: memento,
+        subscriptions: [] as { dispose(): void }[],
+    } as unknown as vscodeTypes.ExtensionContext;
+
+    registerExampleCommands(context);
+    await new Promise(resolve => setImmediate(resolve));
+
+    assert.equal(statusText(), '$(mortar-board) Level 1 · 1/2');
+});
