@@ -1,0 +1,20 @@
+{
+  "version": 1,
+  "levels": [
+    {
+      "id": "basics",
+      "title": "Level 1 · Basics",
+      "examples": [
+        { "id": "move-to-corn", "name": "Move to the corn", "files": ["MoveToCorn.ham", "MoveToCorn.ter"] },
+        { "id": "corn-row", "name": "Corn row", "description": "while and kornDa()", "files": ["CornRow.ham"] }
+      ]
+    },
+    {
+      "id": "classes",
+      "title": "Level 2 · Classes",
+      "examples": [
+        { "id": "two-collectors", "name": "Two collectors", "files": ["TwoCollectors.ham", "TwoCollectors.ter", "Collector.ham"] }
+      ]
+    }
+  ]
+}

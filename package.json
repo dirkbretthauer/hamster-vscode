@@ -81,6 +81,10 @@
         "title": "Hamster: Use the Program's Terrain in Simulator"
       },
       {
+        "command": "hamster.openExample",
+        "title": "Hamster: Open Example…"
+      },
+      {
         "command": "hamster.saveTerrain",
         "title": "Hamster: Save Simulator Terrain"
       },

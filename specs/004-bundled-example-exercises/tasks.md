@@ -38,8 +38,8 @@ VS Code extension (plan.md → Structure Decision):
 
 **Purpose**: Folders and a fixture set so code and tests can start before the real pack exists
 
-- [ ] T001 [P] Create `test/fixtures/examples/manifest.json` with two levels (2 and 1 examples), one example without a `.ter`, one with two extra source files, plus the matching `.ham`/`.ter` files under `test/fixtures/examples/<example-id>/`
-- [ ] T002 [P] Create `examples/manifest.json` as `{ "version": 1, "levels": [] }` placeholder and confirm `.vscodeignore` does not exclude `examples/` or `media/`
+- [x] T001 [P] Create `test/fixtures/examples/manifest.json` with two levels (2 and 1 examples), one example without a `.ter`, one with two extra source files, plus the matching `.ham`/`.ter` files under `test/fixtures/examples/<example-id>/`
+- [x] T002 [P] Create `examples/manifest.json` as `{ "version": 1, "levels": [] }` placeholder and confirm `.vscodeignore` does not exclude `examples/` or `media/`
 
 ---
 
@@ -49,11 +49,11 @@ VS Code extension (plan.md → Structure Decision):
 
 **⚠️ CRITICAL**: No user story work can begin until this phase is complete.
 
-- [ ] T003 Add `parseCatalog(json)` to `src/exampleCatalog.ts` with types `Catalog`, `Level`, `Example`; reject (throw an `Error` naming the id or file) duplicate level or example ids across the whole manifest, an empty level, ids not matching `^[a-z0-9]+(-[a-z0-9]+)*$`, a first file not ending in `.ham`, a file name containing `/`, `\` or equal to `..`, more than one `.ter` per example; `folder` defaults to `id`
-- [ ] T004 Add `flattenCatalog(catalog)` and `nextAfter(catalog, id)` to `src/exampleCatalog.ts`: play order across levels, next crosses a level boundary, `undefined` after the last example
-- [ ] T005 Add `ExampleProgress` to `src/exampleCatalog.ts` over a `{ get(key), update(key, value) }` store at key `hamster.examples.progress`: value `{ version: 1, done, current?, copies }`; methods `isDone`, `markDone`, `markNotDone`, `setCurrent`, `recordCopy(programUri, id)`, `exampleForUri(uri)`, `reset` (clears `done` and `current`, keeps `copies`), `currentExample(catalog)` (first example when unset or unknown), `levelProgress(catalog)`; a `version` other than 1 reads as empty and is never overwritten by reads; ids not in the catalog are ignored for counts
-- [ ] T006 [P] Write `test/exampleCatalog.test.ts` for T003 to T005: each invalid-manifest case from data-model.md fails and a valid one passes; `nextAfter` at the last example of level 1 returns level 2's first, and `undefined` after the final one; progress survives a new `ExampleProgress` over the same store; marking done twice keeps one entry; reset keeps `copies`; unknown version is ignored and not overwritten; counts ignore removed ids; reordering the catalog keeps done marks
-- [ ] T007 Extend `scripts/test-helpers/mockVscode.ts` with what `src/examples.ts` will call and the tests will fake: `commands.registerCommand/executeCommand`, `window.createStatusBarItem/showQuickPick/showInformationMessage/showErrorMessage/showOpenDialog/showTextDocument/onDidChangeActiveTextEditor`, `workspace.workspaceFolders`, `StatusBarAlignment`, `Uri.joinPath` if missing, keeping the file's existing style
+- [x] T003 Add `parseCatalog(json)` to `src/exampleCatalog.ts` with types `Catalog`, `Level`, `Example`; reject (throw an `Error` naming the id or file) duplicate level or example ids across the whole manifest, an empty level, ids not matching `^[a-z0-9]+(-[a-z0-9]+)*$`, a first file not ending in `.ham`, a file name containing `/`, `\` or equal to `..`, more than one `.ter` per example; `folder` defaults to `id`
+- [x] T004 Add `flattenCatalog(catalog)` and `nextAfter(catalog, id)` to `src/exampleCatalog.ts`: play order across levels, next crosses a level boundary, `undefined` after the last example
+- [x] T005 Add `ExampleProgress` to `src/exampleCatalog.ts` over a `{ get(key), update(key, value) }` store at key `hamster.examples.progress`: value `{ version: 1, done, current?, copies }`; methods `isDone`, `markDone`, `markNotDone`, `setCurrent`, `recordCopy(programUri, id)`, `exampleForUri(uri)`, `reset` (clears `done` and `current`, keeps `copies`), `currentExample(catalog)` (first example when unset or unknown), `levelProgress(catalog)`; a `version` other than 1 reads as empty and is never overwritten by reads; ids not in the catalog are ignored for counts
+- [x] T006 [P] Write `test/exampleCatalog.test.ts` for T003 to T005: each invalid-manifest case from data-model.md fails and a valid one passes; `nextAfter` at the last example of level 1 returns level 2's first, and `undefined` after the final one; progress survives a new `ExampleProgress` over the same store; marking done twice keeps one entry; reset keeps `copies`; unknown version is ignored and not overwritten; counts ignore removed ids; reordering the catalog keeps done marks
+- [x] T007 Extend `scripts/test-helpers/mockVscode.ts` with what `src/examples.ts` will call and the tests will fake: `commands.registerCommand/executeCommand`, `window.showQuickPick/showOpenDialog/showTextDocument`, `QuickPickItemKind`, `workspace.workspaceFolders`, `workspace.fs.createDirectory`; the status bar and active-editor mocks follow with T017
 
 **Checkpoint**: `npm test` passes with the catalog suite; user stories can start.
 
@@ -67,15 +67,15 @@ VS Code extension (plan.md → Structure Decision):
 
 ### Tests for User Story 1
 
-- [ ] T008 [P] [US1] Write `test/examples.test.ts` (uses `loadHostModule` and the mock, fixture pack from T001): the Quick Pick items are separated by level in order with original names; picking copies every file of the example into `<folder>/hamster-examples/<id>/` byte for byte; an existing file triggers the Open existing / Overwrite choice and dismissing writes nothing; Open existing leaves a user-edited file intact; with no workspace folder `showOpenDialog` is used and cancelling writes nothing; a copy error shows `showErrorMessage` and leaves progress unchanged
+- [x] T008 [P] [US1] Write `test/examples.test.ts` (uses `loadHostModule` and the mock, fixture pack from T001): the Quick Pick items are separated by level in order with original names; picking copies every file of the example into `<folder>/hamster-examples/<id>/` byte for byte; an existing file triggers the Open existing / Overwrite choice and dismissing writes nothing; Open existing leaves a user-edited file intact; with no workspace folder `showOpenDialog` is used and cancelling writes nothing; a copy error shows `showErrorMessage` and leaves progress unchanged
 
 ### Implementation for User Story 1
 
-- [ ] T009 [US1] In `src/examples.ts` add `registerExampleCommands(context)`: read and parse `examples/manifest.json` through `workspace.fs` from `context.extensionUri` on first use and cache it; on parse failure show one error and register the commands to repeat it (research R2, data-model)
-- [ ] T010 [US1] In `src/examples.ts` implement the open flow from contracts/commands.md steps 1 to 6 as an exported `openExample(id)`: destination (first workspace folder, else `showOpenDialog`), target `<destination>/hamster-examples/<folder>`, overwrite prompt, write files with `workspace.fs`, `progress.setCurrent` and `recordCopy`, `showTextDocument`, then `executeCommand('hamster.openSimulator')`
-- [ ] T011 [US1] In `src/examples.ts` implement `hamster.openExample` (Quick Pick grouped with `QuickPickItemKind.Separator` per level, label = original name, optional example id argument) and wire it to `openExample`
-- [ ] T012 [US1] Call `registerExampleCommands(context)` from `activate()` in `src/extension.ts` (registration only, no file reads at activation)
-- [ ] T013 [US1] Declare `hamster.openExample` in `package.json` `contributes.commands` (title "Hamster: Open Example…")
+- [x] T009 [US1] In `src/examples.ts` add `registerExampleCommands(context)`: read and parse `examples/manifest.json` through `workspace.fs` from `context.extensionUri` on first use and cache it; on parse failure show one error and register the commands to repeat it (research R2, data-model)
+- [x] T010 [US1] In `src/examples.ts` implement the open flow from contracts/commands.md steps 1 to 6 as an exported `openExample(id)`: destination (first workspace folder, else `showOpenDialog`), target `<destination>/hamster-examples/<folder>`, overwrite prompt, write files with `workspace.fs`, `progress.setCurrent` and `recordCopy`, `showTextDocument`, then `executeCommand('hamster.openSimulator')`
+- [x] T011 [US1] In `src/examples.ts` implement `hamster.openExample` (Quick Pick grouped with `QuickPickItemKind.Separator` per level, label = original name, optional example id argument) and wire it to `openExample`
+- [x] T012 [US1] Call `registerExampleCommands(context)` from `activate()` in `src/extension.ts` (registration only, no file reads at activation)
+- [x] T013 [US1] Declare `hamster.openExample` in `package.json` `contributes.commands` (title "Hamster: Open Example…")
 
 **Checkpoint**: US1 works alone with the fixture pack or any real pack.
 
@@ -95,7 +95,7 @@ VS Code extension (plan.md → Structure Decision):
 
 - [ ] T015 [US2] In `src/examples.ts` implement `hamster.nextExample` using `nextAfter` and `currentExample`, including the "all complete" message with an **Open list** button that runs `hamster.openExample`
 - [ ] T016 [US2] In `src/examples.ts` implement `hamster.markExampleDone` and `hamster.markExampleNotDone` for the active editor's example via `exampleForUri`; show the information message required by contracts/commands.md when none is active
-- [ ] T017 [US2] In `src/examples.ts` add the lazily created status bar item (`$(mortar-board) Level {n} · {done}/{total}`, tooltip with the current name, command `hamster.nextExample`) and the context keys `hamster.exampleActive` / `hamster.exampleDone` via `setContext`, refreshed on `onDidChangeActiveTextEditor` and after each progress change; all disposables on `context.subscriptions`
+- [ ] T017 [US2] Extend the mock with `window.createStatusBarItem`, `StatusBarAlignment`, `window.onDidChangeActiveTextEditor` and `commands.executeCommand('setContext')` handling, then in `src/examples.ts` add the lazily created status bar item (`$(mortar-board) Level {n} · {done}/{total}`, tooltip with the current name, command `hamster.nextExample`) and the context keys `hamster.exampleActive` / `hamster.exampleDone` via `setContext`, refreshed on `onDidChangeActiveTextEditor` and after each progress change; all disposables on `context.subscriptions`
 - [ ] T018 [US2] Declare `hamster.nextExample`, `hamster.markExampleDone`, `hamster.markExampleNotDone` in `package.json` commands and the three `editor/title` entries with the `when` clauses from contracts/commands.md
 
 **Checkpoint**: US1 and US2 give the full "work through the levels" loop.

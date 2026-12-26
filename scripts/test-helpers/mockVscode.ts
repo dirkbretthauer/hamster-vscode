@@ -73,6 +73,7 @@ class ThemeColor {
 
 const vscode = {
     EventEmitter,
+    QuickPickItemKind: { Separator: -1, Default: 0 },
     ThemeColor,
     ViewColumn: { Beside: -2 },
     Position,
@@ -90,6 +91,14 @@ const vscode = {
         },
         /** Replaced by tests that save files; the default cancels. */
         showSaveDialog: async (_options?: vscodeTypes.SaveDialogOptions): Promise<vscodeTypes.Uri | undefined> => undefined,
+        /** Replaced by tests that pick from a list; the default cancels. */
+        showQuickPick: async <T>(_items: readonly T[], _options?: unknown): Promise<T | undefined> => undefined,
+        /** Replaced by tests that choose a folder; the default cancels. */
+        showOpenDialog: async (_options?: vscodeTypes.OpenDialogOptions): Promise<vscodeTypes.Uri[] | undefined> => undefined,
+        shownDocuments: [] as vscodeTypes.Uri[],
+        async showTextDocument(uri: vscodeTypes.Uri) {
+            this.shownDocuments.push(uri);
+        },
         /** Replaced by tests that answer questions; the default dismisses them. */
         showWarningMessage: async (_message: string, ..._rest: unknown[]): Promise<string | undefined> => undefined,
         createTextEditorDecorationType: () => ({ dispose() {} }),
@@ -99,6 +108,18 @@ const vscode = {
         },
     },
     FileType,
+    commands: {
+        /** Handlers by command id, so tests run the commands an extension registered. */
+        registered: new Map<string, (...args: unknown[]) => unknown>(),
+        executed: [] as string[],
+        registerCommand(id: string, handler: (...args: unknown[]) => unknown) {
+            this.registered.set(id, handler);
+            return { dispose: () => this.registered.delete(id) };
+        },
+        async executeCommand(id: string) {
+            this.executed.push(id);
+        },
+    },
     Uri: {
         file: (p: string) => makeUri(p),
         parse: (value: string) => makeUri(decodeURIComponent(new URL(value).pathname)),
@@ -106,6 +127,8 @@ const vscode = {
     },
     workspace: {
         textDocuments: [] as vscodeTypes.TextDocument[],
+        /** Replaced by tests that open a folder. */
+        workspaceFolders: undefined as { uri: vscodeTypes.Uri }[] | undefined,
         /** Replaced by tests that edit documents. */
         applyEdit: async (_edit: WorkspaceEdit): Promise<boolean> => true,
         /** Replaced by tests that change documents. */
@@ -133,6 +156,9 @@ const vscode = {
             },
             async writeFile(uri: vscodeTypes.Uri, content: Uint8Array) {
                 fs.writeFileSync(uri.fsPath, content);
+            },
+            async createDirectory(uri: vscodeTypes.Uri) {
+                fs.mkdirSync(uri.fsPath, { recursive: true });
             },
             async readDirectory(uri: vscodeTypes.Uri): Promise<[string, number][]> {
                 const entries = fs.readdirSync(uri.fsPath, { withFileTypes: true });

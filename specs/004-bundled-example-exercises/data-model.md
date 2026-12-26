@@ -27,6 +27,7 @@ Levels are played in the order they appear in the manifest. The level number sho
 
 Validation (`parseCatalog`) rejects: duplicate level or example ids, an empty level, a first file
 that is not `.ham`, a file name containing a path separator or `..`, more than one `.ter`.
+The pack may have no levels yet (the Open Example list then says so); a level always has at least one example.
 A rejected manifest is a packaging error; the host shows one error message and registers the
 commands as no-ops that repeat it.
 

@@ -1,0 +1,141 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import {
+    type Catalog,
+    ExampleProgress,
+    flattenCatalog,
+    nextAfter,
+    parseCatalog,
+    PROGRESS_KEY,
+} from '../src/exampleCatalog.ts';
+
+function manifest(levels: unknown[]) {
+    return { version: 1, levels };
+}
+
+function example(id: string, files: string[] = [`${id}.ham`]) {
+    return { id, name: `Name of ${id}`, files };
+}
+
+const catalog: Catalog = parseCatalog(manifest([
+    { id: 'basics', title: 'Level 1', examples: [example('a'), example('b')] },
+    { id: 'loops', title: 'Level 2', examples: [example('c')] },
+]));
+
+function makeStore(initial?: unknown) {
+    const values = new Map<string, unknown>();
+    if (initial !== undefined) values.set(PROGRESS_KEY, initial);
+    return {
+        values,
+        get: <T>(key: string) => values.get(key) as T | undefined,
+        update: async (key: string, value: unknown) => { values.set(key, value); },
+    };
+}
+
+test('parseCatalog defaults the folder to the id and accepts an empty pack', () => {
+    assert.equal(catalog.levels[0].examples[0].folder, 'a');
+    assert.deepEqual(parseCatalog(manifest([])).levels, []);
+});
+
+test('parseCatalog rejects each invalid manifest', () => {
+    const level = (examples: unknown[], id = 'lvl') => ({ id, title: 'T', examples });
+    const invalid: [string, unknown][] = [
+        ['wrong version', { version: 2, levels: [] }],
+        ['duplicate example id', manifest([level([example('a'), example('a')])])],
+        ['example id equal to a level id', manifest([level([example('lvl')])])],
+        ['empty level', manifest([level([])])],
+        ['id with capitals', manifest([level([example('Bad_Id')])])],
+        ['first file is not a program', manifest([level([example('a', ['a.ter', 'a.ham'])])])],
+        ['path separator in a file name', manifest([level([example('a', ['a.ham', 'sub/b.ham'])])])],
+        ['backslash in a file name', manifest([level([example('a', ['a.ham', 'sub\\b.ham'])])])],
+        ['parent folder as a file name', manifest([level([example('a', ['a.ham', '..'])])])],
+        ['two terrains', manifest([level([example('a', ['a.ham', 'a.ter', 'b.ter'])])])],
+        ['empty file list', manifest([level([example('a', [])])])],
+    ];
+    for (const [name, json] of invalid) {
+        assert.throws(() => parseCatalog(json), /Example manifest/, name);
+    }
+});
+
+test('nextAfter crosses a level boundary and ends after the last example', () => {
+    assert.equal(nextAfter(catalog, 'a')?.example.id, 'b');
+    const crossing = nextAfter(catalog, 'b');
+    assert.equal(crossing?.example.id, 'c');
+    assert.equal(crossing?.levelNumber, 2);
+    assert.equal(nextAfter(catalog, 'c'), undefined);
+    assert.equal(nextAfter(catalog, 'unknown'), undefined);
+    assert.deepEqual(flattenCatalog(catalog).map(placed => placed.example.id), ['a', 'b', 'c']);
+});
+
+test('progress survives a new ExampleProgress over the same store and marking twice keeps one entry', async () => {
+    const store = makeStore();
+    const first = new ExampleProgress(store);
+    await first.markDone('a');
+    await first.markDone('a');
+    await first.setCurrent('b');
+
+    const second = new ExampleProgress(store);
+    assert.equal(second.isDone('a'), true);
+    assert.equal(second.isDone('b'), false);
+    assert.deepEqual((store.values.get(PROGRESS_KEY) as { done: string[] }).done, ['a']);
+    assert.equal(second.currentExample(catalog)?.example.id, 'b');
+});
+
+test('nextExample starts at the first example and then follows the current one', async () => {
+    const progress = new ExampleProgress(makeStore());
+    assert.equal(progress.nextExample(catalog)?.example.id, 'a');
+    await progress.setCurrent('b');
+    assert.equal(progress.nextExample(catalog)?.example.id, 'c');
+    await progress.setCurrent('c');
+    assert.equal(progress.nextExample(catalog), undefined);
+});
+
+test('markNotDone removes the mark and reset keeps the recorded copies', async () => {
+    const progress = new ExampleProgress(makeStore());
+    await progress.markDone('a');
+    await progress.markDone('b');
+    await progress.markNotDone('a');
+    await progress.recordCopy('file:///ws/b.ham', 'b');
+    await progress.setCurrent('b');
+    assert.equal(progress.isDone('a'), false);
+    assert.equal(progress.isDone('b'), true);
+
+    await progress.reset();
+    assert.equal(progress.isDone('b'), false);
+    assert.equal(progress.nextExample(catalog)?.example.id, 'a');
+    assert.equal(progress.exampleForUri('file:///ws/b.ham'), 'b');
+});
+
+test('a progress record of an unknown version reads as empty and is not overwritten by reading', () => {
+    const future = { version: 2, done: ['a'], copies: {} };
+    const store = makeStore(future);
+    const progress = new ExampleProgress(store);
+    assert.equal(progress.isDone('a'), false);
+    assert.equal(progress.currentExample(catalog)?.example.id, 'a');
+    assert.equal(store.values.get(PROGRESS_KEY), future);
+});
+
+test('level progress counts only the current level and ignores ids no longer in the catalog', async () => {
+    const progress = new ExampleProgress(makeStore());
+    await progress.markDone('a');
+    await progress.markDone('removed-later');
+    await progress.markDone('c');
+    assert.deepEqual(
+        { done: progress.levelProgress(catalog)?.done, total: progress.levelProgress(catalog)?.total },
+        { done: 1, total: 2 },
+    );
+    await progress.setCurrent('c');
+    const level2 = progress.levelProgress(catalog);
+    assert.deepEqual([level2?.levelNumber, level2?.done, level2?.total], [2, 1, 1]);
+});
+
+test('done marks stay when the catalog is reordered, because they are keyed by id', async () => {
+    const progress = new ExampleProgress(makeStore());
+    await progress.markDone('c');
+    const reordered = parseCatalog(manifest([
+        { id: 'loops', title: 'Level 1', examples: [example('c')] },
+        { id: 'basics', title: 'Level 2', examples: [example('b'), example('a')] },
+    ]));
+    assert.equal(progress.isDone('c'), true);
+    assert.equal(progress.levelProgress(reordered)?.done, 1);
+});
