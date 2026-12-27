@@ -94,14 +94,14 @@ programs (`.ham` files) with an integrated simulator webview, terrain editor, an
     script and asset URIs, the program and terrain passed in)
   - `hamsterClassResolver.ts` – finds the class-program sources next to a program, which the panel
     and the debug session load with it
-  - `exampleCatalog.ts` – the bundled example pack, with no `vscode` import: `parseCatalog`
-    validates `examples/manifest.json`, `flattenCatalog`/`nextAfter` give the play order across
-    levels, and `ExampleProgress` keeps the learner's done marks, position and copied files by
-    example id over a `Memento`-shaped store
-  - `examples.ts` – the host side of the examples: `hamster.openExample` (Quick Pick, copy into
-    `hamster-examples/<folder>` without overwriting unasked, open program and simulator),
-    `nextExample`, `markExampleDone`/`NotDone`, `resetExampleProgress`, the status bar item and the
-    `hamster.exampleActive`/`hamster.exampleDone` context keys. Progress is in `globalState`
+  - `puzzleCatalog.ts` – the bundled puzzle pack, with no `vscode` import: `parseCatalog`
+    validates `puzzles/manifest.json`, `flattenCatalog`/`nextAfter` give the play order across
+    levels, and `PuzzleProgress` keeps the learner's done marks, position and copied files by
+    puzzle id over a `Memento`-shaped store
+  - `puzzles.ts` – the host side of the puzzles: `hamster.openPuzzle` (Quick Pick, copy into
+    `hamster-puzzles/<folder>` without overwriting unasked, open program and simulator),
+    `nextPuzzle`, `markPuzzleDone`/`NotDone`, `resetPuzzleProgress`, the status bar item and the
+    `hamster.puzzleActive`/`hamster.puzzleDone` context keys. Progress is in `globalState`
   - `terrainResolver.ts` – picks the `.ter` file that belongs to a `.ham` program
   - `diagnostics.ts` – runs `collectDiagnostics` on open/change for red-squiggle errors
   - `terrainEditor.ts` – custom editor *lifecycle/host integration* for `.ter` terrain files — its
@@ -136,9 +136,9 @@ programs (`.ham` files) with an integrated simulator webview, terrain editor, an
   - `terrainEditor/` – the terrain editor webview: `engine.ts` (terrain edit state), `renderer.ts`
     (untinted canvas rendering), `index.ts` (paint/drag/undo bootstrap, stroke coalescing) —
     bundled as `dist/webview/hamster-terrain-editor.js`
-- **`examples/`** – the shipped example programs (`.ham` and `.ter`) and `manifest.json`, which
-  lists levels, examples and files; `media/walkthrough/` holds the Get Started pages. Add an example
-  by copying its files in and listing it in the manifest; `test/exampleCatalog.test.ts` checks the
+- **`puzzles/`** – the shipped puzzle programs (`.ham` and `.ter`) and `manifest.json`, which
+  lists levels, puzzles and files; `media/walkthrough/` holds the Get Started pages. Add an puzzle
+  by copying its files in and listing it in the manifest; `test/puzzleCatalog.test.ts` checks the
   pack. `.class`/`.java` files may sit next to them and are left out of the package
 - **`syntaxes/hamster.tmLanguage.json`** – TextMate grammar for syntax highlighting
 - **`spec/`** – Local copies of the reference language spec

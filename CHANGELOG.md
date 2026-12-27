@@ -2,15 +2,15 @@
 
 ## Unreleased
 
-### Bundled Examples
+### Bundled Puzzles
 
-- The example programs from book 1, chapters 7 and 8, now ship with the extension, grouped into
-  levels. **Hamster: Open Example…** lists them, copies the chosen one into
-  `hamster-examples/` in your workspace (asking before it overwrites anything), opens it and loads
+- The example programs from book 1, chapters 7 and 8 now ship with the extension as puzzles, grouped into
+  levels. **Hamster: Open Puzzle…** lists them, copies the chosen one into
+  `hamster-puzzles/` in your workspace (asking before it overwrites anything), opens it and loads
   the simulator with its terrain
-- **Hamster: Next Example** continues with the following example and the next level. Mark an
-  example as done with the check button in the editor title or **Hamster: Mark Example as Done**;
-  the status bar shows your level and how many of its examples are done. **Hamster: Reset Example
+- **Hamster: Next Puzzle** continues with the following example and the next level. Mark an
+  example as done with the check button in the editor title or **Hamster: Mark Puzzle as Done**;
+  the status bar shows your level and how many of its puzzles are done. **Hamster: Reset Puzzle
   Progress** starts over. Progress stays on your computer
 - A **Get Started with Hamster** walkthrough leads through these steps
 

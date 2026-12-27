@@ -1,14 +1,14 @@
 /**
- * The bundled example pack: its manifest, the order the examples are played in, and the
+ * The bundled puzzle pack: its manifest, the order the puzzles are played in, and the
  * learner's local progress through them. Pure logic with no `vscode` import, so the commands in
- * `examples.ts`, the unit tests and a later sidebar view all use the same rules.
+ * `puzzles.ts`, the unit tests and a later sidebar view all use the same rules.
  */
 
-export interface Example {
+export interface Puzzle {
     id: string;
-    /** The original example's name, as the learner sees it. */
+    /** The original puzzle's name, as the learner sees it. */
     name: string;
-    /** Folder under `examples/` that holds the files; may be a path such as `kapitel 7/beispielprogramm 1`. */
+    /** Folder under `puzzles/` that holds the files; may be a path such as `kapitel 7/beispielprogramm 1`. */
     folder: string;
     /** File names inside `folder`; the first one is the `.ham` program. */
     files: string[];
@@ -18,16 +18,16 @@ export interface Example {
 export interface Level {
     id: string;
     title: string;
-    examples: Example[];
+    puzzles: Puzzle[];
 }
 
 export interface Catalog {
     levels: Level[];
 }
 
-/** An example together with where it sits in the pack. */
-export interface PlacedExample {
-    example: Example;
+/** An puzzle together with where it sits in the pack. */
+export interface PlacedPuzzle {
+    puzzle: Puzzle;
     level: Level;
     /** 1-based, as shown to the learner. */
     levelNumber: number;
@@ -45,15 +45,15 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 function requireString(record: Record<string, unknown>, field: string, where: string): string {
     const value = record[field];
     if (typeof value !== 'string' || value.length === 0) {
-        throw new Error(`Example manifest: ${where} needs a non-empty "${field}"`);
+        throw new Error(`Puzzle manifest: ${where} needs a non-empty "${field}"`);
     }
     return value;
 }
 
 function requireId(record: Record<string, unknown>, where: string, seenIds: Set<string>): string {
     const id = requireString(record, 'id', where);
-    if (!ID_PATTERN.test(id)) throw new Error(`Example manifest: "${id}" is not a valid id (use lower-case words joined by "-")`);
-    if (seenIds.has(id)) throw new Error(`Example manifest: id "${id}" is used more than once`);
+    if (!ID_PATTERN.test(id)) throw new Error(`Puzzle manifest: "${id}" is not a valid id (use lower-case words joined by "-")`);
+    if (seenIds.has(id)) throw new Error(`Puzzle manifest: id "${id}" is used more than once`);
     seenIds.add(id);
     return id;
 }
@@ -61,73 +61,73 @@ function requireId(record: Record<string, unknown>, where: string, seenIds: Set<
 /** A name that stays inside its folder: no separators, no `.` or `..`. */
 function requireFileName(value: unknown, where: string): string {
     if (typeof value !== 'string' || value === '' || value === '.' || value === '..' || /[\\/]/.test(value)) {
-        throw new Error(`Example manifest: ${where} has an invalid file name ${JSON.stringify(value)}`);
+        throw new Error(`Puzzle manifest: ${where} has an invalid file name ${JSON.stringify(value)}`);
     }
     return value;
 }
 
-/** A folder path below `examples/`: one or more names joined by "/", each staying inside its parent. */
+/** A folder path below `puzzles/`: one or more names joined by "/", each staying inside its parent. */
 function requireFolderPath(value: unknown, where: string): string {
-    if (typeof value !== 'string') throw new Error(`Example manifest: ${where} has an invalid folder ${JSON.stringify(value)}`);
+    if (typeof value !== 'string') throw new Error(`Puzzle manifest: ${where} has an invalid folder ${JSON.stringify(value)}`);
     value.split('/').forEach(segment => requireFileName(segment, where));
     return value;
 }
 
-function parseExample(raw: unknown, seenIds: Set<string>): Example {
-    if (!isRecord(raw)) throw new Error('Example manifest: an example must be an object');
-    const id = requireId(raw, 'an example', seenIds);
-    const name = requireString(raw, 'name', `example "${id}"`);
-    const folder = raw.folder === undefined ? id : requireFolderPath(raw.folder, `example "${id}" folder`);
+function parsePuzzle(raw: unknown, seenIds: Set<string>): Puzzle {
+    if (!isRecord(raw)) throw new Error('Puzzle manifest: an puzzle must be an object');
+    const id = requireId(raw, 'an puzzle', seenIds);
+    const name = requireString(raw, 'name', `puzzle "${id}"`);
+    const folder = raw.folder === undefined ? id : requireFolderPath(raw.folder, `puzzle "${id}" folder`);
     if (!Array.isArray(raw.files) || raw.files.length === 0) {
-        throw new Error(`Example manifest: example "${id}" needs a non-empty "files" list`);
+        throw new Error(`Puzzle manifest: puzzle "${id}" needs a non-empty "files" list`);
     }
-    const files = raw.files.map(file => requireFileName(file, `example "${id}"`));
+    const files = raw.files.map(file => requireFileName(file, `puzzle "${id}"`));
     if (!files[0].endsWith(PROGRAM_EXTENSION)) {
-        throw new Error(`Example manifest: the first file of example "${id}" must be a ${PROGRAM_EXTENSION} program`);
+        throw new Error(`Puzzle manifest: the first file of puzzle "${id}" must be a ${PROGRAM_EXTENSION} program`);
     }
     if (files.filter(file => file.endsWith(TERRAIN_EXTENSION)).length > 1) {
-        throw new Error(`Example manifest: example "${id}" lists more than one ${TERRAIN_EXTENSION} terrain`);
+        throw new Error(`Puzzle manifest: puzzle "${id}" lists more than one ${TERRAIN_EXTENSION} terrain`);
     }
     const description = typeof raw.description === 'string' ? raw.description : undefined;
     return { id, name, folder, files, description };
 }
 
 function parseLevel(raw: unknown, seenIds: Set<string>): Level {
-    if (!isRecord(raw)) throw new Error('Example manifest: a level must be an object');
+    if (!isRecord(raw)) throw new Error('Puzzle manifest: a level must be an object');
     const id = requireId(raw, 'a level', seenIds);
     const title = requireString(raw, 'title', `level "${id}"`);
-    if (!Array.isArray(raw.examples) || raw.examples.length === 0) {
-        throw new Error(`Example manifest: level "${id}" has no examples`);
+    if (!Array.isArray(raw.puzzles) || raw.puzzles.length === 0) {
+        throw new Error(`Puzzle manifest: level "${id}" has no puzzles`);
     }
-    return { id, title, examples: raw.examples.map(example => parseExample(example, seenIds)) };
+    return { id, title, puzzles: raw.puzzles.map(puzzle => parsePuzzle(puzzle, seenIds)) };
 }
 
 /**
- * Validates the parsed `examples/manifest.json`. Level and example ids share one namespace so an
+ * Validates the parsed `puzzles/manifest.json`. Level and puzzle ids share one namespace so an
  * id never names two things.
  */
 export function parseCatalog(json: unknown): Catalog {
     if (!isRecord(json) || json.version !== MANIFEST_VERSION || !Array.isArray(json.levels)) {
-        throw new Error(`Example manifest: expected { "version": ${MANIFEST_VERSION}, "levels": [...] }`);
+        throw new Error(`Puzzle manifest: expected { "version": ${MANIFEST_VERSION}, "levels": [...] }`);
     }
     const seenIds = new Set<string>();
     return { levels: json.levels.map(level => parseLevel(level, seenIds)) };
 }
 
-/** Every example once, in the order the learner plays them. */
-export function flattenCatalog(catalog: Catalog): PlacedExample[] {
+/** Every puzzle once, in the order the learner plays them. */
+export function flattenCatalog(catalog: Catalog): PlacedPuzzle[] {
     return catalog.levels.flatMap((level, index) =>
-        level.examples.map(example => ({ example, level, levelNumber: index + 1 })));
+        level.puzzles.map(puzzle => ({ puzzle, level, levelNumber: index + 1 })));
 }
 
-export function findExample(catalog: Catalog, id: string): PlacedExample | undefined {
-    return flattenCatalog(catalog).find(placed => placed.example.id === id);
+export function findPuzzle(catalog: Catalog, id: string): PlacedPuzzle | undefined {
+    return flattenCatalog(catalog).find(placed => placed.puzzle.id === id);
 }
 
-/** The example after `id`, crossing level boundaries; `undefined` after the last one or for an unknown id. */
-export function nextAfter(catalog: Catalog, id: string): PlacedExample | undefined {
+/** The puzzle after `id`, crossing level boundaries; `undefined` after the last one or for an unknown id. */
+export function nextAfter(catalog: Catalog, id: string): PlacedPuzzle | undefined {
     const all = flattenCatalog(catalog);
-    const index = all.findIndex(placed => placed.example.id === id);
+    const index = all.findIndex(placed => placed.puzzle.id === id);
     return index < 0 ? undefined : all[index + 1];
 }
 
@@ -136,7 +136,7 @@ interface ProgressState {
     version: number;
     done: string[];
     current?: string;
-    /** Program URI string to the id of the example it was copied from. */
+    /** Program URI string to the id of the puzzle it was copied from. */
     copies: Record<string, string>;
 }
 
@@ -153,15 +153,15 @@ export interface LevelProgress {
     total: number;
 }
 
-export const PROGRESS_KEY = 'hamster.examples.progress';
+export const PROGRESS_KEY = 'hamster.puzzles.progress';
 const PROGRESS_VERSION = 1;
 
 function emptyState(): ProgressState {
     return { version: PROGRESS_VERSION, done: [], copies: {} };
 }
 
-/** Progress is keyed by example id, so reordering or renaming examples keeps it. */
-export class ExampleProgress {
+/** Progress is keyed by puzzle id, so reordering or renaming puzzles keeps it. */
+export class PuzzleProgress {
     private readonly store: ProgressStore;
 
     constructor(store: ProgressStore) {
@@ -208,18 +208,18 @@ export class ExampleProgress {
         await this.write(state);
     }
 
-    /** Whether the learner has opened or finished an example since the last reset. */
+    /** Whether the learner has opened or finished an puzzle since the last reset. */
     hasStarted(): boolean {
         const { current, done } = this.read();
         return current !== undefined || done.length > 0;
     }
 
-    /** The id of the example a program file was copied from, if any. */
-    exampleForUri(programUri: string): string | undefined {
+    /** The id of the puzzle a program file was copied from, if any. */
+    puzzleForUri(programUri: string): string | undefined {
         return this.read().copies[programUri];
     }
 
-    /** Clears the done marks and the position; the recorded copies stay so open files still count as examples. */
+    /** Clears the done marks and the position; the recorded copies stay so open files still count as puzzles. */
     async reset(): Promise<void> {
         const state = this.read();
         state.done = [];
@@ -227,30 +227,30 @@ export class ExampleProgress {
         await this.write(state);
     }
 
-    /** The example last opened, or the first one before any was. */
-    currentExample(catalog: Catalog): PlacedExample | undefined {
+    /** The puzzle last opened, or the first one before any was. */
+    currentPuzzle(catalog: Catalog): PlacedPuzzle | undefined {
         const { current } = this.read();
-        return (current && findExample(catalog, current)) || flattenCatalog(catalog)[0];
+        return (current && findPuzzle(catalog, current)) || flattenCatalog(catalog)[0];
     }
 
-    /** The example to open next: the one after the current, the first before any was opened, `undefined` at the end. */
-    nextExample(catalog: Catalog): PlacedExample | undefined {
+    /** The puzzle to open next: the one after the current, the first before any was opened, `undefined` at the end. */
+    nextPuzzle(catalog: Catalog): PlacedPuzzle | undefined {
         const { current } = this.read();
-        if (!current || !findExample(catalog, current)) return flattenCatalog(catalog)[0];
+        if (!current || !findPuzzle(catalog, current)) return flattenCatalog(catalog)[0];
         return nextAfter(catalog, current);
     }
 
-    /** How many examples of the current example's level are done; ids no longer in the catalog do not count. */
+    /** How many puzzles of the current puzzle's level are done; ids no longer in the catalog do not count. */
     levelProgress(catalog: Catalog): LevelProgress | undefined {
-        const placed = this.currentExample(catalog);
+        const placed = this.currentPuzzle(catalog);
         if (!placed) return undefined;
         const { done } = this.read();
         const { level, levelNumber } = placed;
         return {
             level,
             levelNumber,
-            done: level.examples.filter(example => done.includes(example.id)).length,
-            total: level.examples.length,
+            done: level.puzzles.filter(puzzle => done.includes(puzzle.id)).length,
+            total: level.puzzles.length,
         };
     }
 }
