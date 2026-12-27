@@ -425,6 +425,10 @@ export class HamsterPanel {
             case 'terrainEdited':
                 this._isTerrainEdited = msg.isEdited;
                 break;
+            case 'showSolution':
+                // The command checks that this is the puzzle in the active editor.
+                void vscode.commands.executeCommand('hamster.showPuzzleSolution', msg.puzzleId);
+                break;
             case 'selectTerrain':
                 this.selectTerrain(msg.id).catch(error => {
                     vscode.window.showErrorMessage(`Hamster: Could not load the terrain: ${error}`);

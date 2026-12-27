@@ -27,6 +27,9 @@ test('isPanelToHostMessage accepts well-formed simulator-webview messages', () =
     assert.equal(isPanelToHostMessage({ type: 'commandRequest', command: 'run' }), true);
     assert.equal(isPanelToHostMessage({ type: 'commandRequest', command: 'step' }), true);
     assert.equal(isPanelToHostMessage({ type: 'highlightLine', line: 3 }), true);
+    assert.equal(isPanelToHostMessage({ type: 'showSolution', puzzleId: 'corn-row' }), true);
+    assert.equal(isPanelToHostMessage({ type: 'showSolution' }), false);
+    assert.equal(isPanelToHostMessage({ type: 'showSolution', puzzleId: 3 }), false);
     assert.equal(isPanelToHostMessage({ type: 'requestTerrainList' }), true);
     assert.equal(isPanelToHostMessage({ type: 'selectTerrain', id: 'file:///maze.ter' }), true);
     assert.equal(isPanelToHostMessage({ type: 'selectTerrain', id: null }), true, 'null chooses the program\'s terrain');

@@ -51,10 +51,10 @@ description: "Task list for Puzzle Task Panel"
 
 ## Phase 4: User Story 3 - Solution on request (P2)
 
-- [ ] T014 [US3] In `src/puzzles.ts` add a `TextDocumentContentProvider` for `hamster-solution` that reads `solution` from the extension, and `hamster.showPuzzleSolution` (modal confirmation, open beside, language `hamster`, no progress change, information message without active puzzle); register both on `context.subscriptions`
-- [ ] T015 [US3] Declare `hamster.showPuzzleSolution` and its `editor/title` entry (`when: resourceLangId == hamster && hamster.puzzleActive`) in `package.json`
-- [ ] T016 [US3] Handle the webview `showSolution` message in `src/hamsterPanel.ts` by running the same command for the active puzzle id only; add the panel button in `taskPanel.ts`
-- [ ] T017 [US3] Tests in `test/puzzles.test.ts`: declining opens nothing, confirming opens the `hamster-solution:` document with the shipped text, nothing is written to the workspace, progress unchanged, a mismatched puzzle id from the webview is ignored
+- [x] T014 [US3] In `src/puzzles.ts` add a `TextDocumentContentProvider` for `hamster-solution` that reads `solution` from the extension, and `hamster.showPuzzleSolution` (modal confirmation, open beside, language `hamster`, no progress change, information message without active puzzle); register both on `context.subscriptions`
+- [x] T015 [US3] Declare `hamster.showPuzzleSolution` and its `editor/title` entry (`when: resourceLangId == hamster && hamster.puzzleActive`) in `package.json`
+- [x] T016 [US3] Handle the webview `showSolution` message in `src/hamsterPanel.ts` by running the same command for the active puzzle id only; add the panel button in `taskPanel.ts`
+- [x] T017 [US3] Tests in `test/puzzles.test.ts`: declining opens nothing, confirming opens the `hamster-solution:` document with the shipped text, nothing is written to the workspace, progress unchanged, a mismatched puzzle id from the webview is ignored
 
 ---
 

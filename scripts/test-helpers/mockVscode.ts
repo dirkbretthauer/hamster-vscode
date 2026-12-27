@@ -118,9 +118,10 @@ const vscode = {
         /** Replaced by tests that choose a folder; the default cancels. */
         showOpenDialog: async (_options?: vscodeTypes.OpenDialogOptions): Promise<vscodeTypes.Uri[] | undefined> => undefined,
         shownDocuments: [] as vscodeTypes.Uri[],
-        async showTextDocument(uri: vscodeTypes.Uri) {
-            this.shownDocuments.push(uri);
-            this.activeTextEditor = { document: { uri, languageId: 'hamster' } };
+        async showTextDocument(target: vscodeTypes.Uri | { uri: vscodeTypes.Uri; languageId: string }) {
+            const document = 'languageId' in target ? target : { uri: target, languageId: 'hamster' };
+            this.shownDocuments.push(document.uri);
+            this.activeTextEditor = { document };
         },
         /** Replaced by tests that answer questions; the default dismisses them. */
         showWarningMessage: async (_message: string, ..._rest: unknown[]): Promise<string | undefined> => undefined,
@@ -131,6 +132,11 @@ const vscode = {
         },
     },
     FileType,
+    languages: {
+        async setTextDocumentLanguage<T extends { languageId: string }>(document: T, languageId: string): Promise<T> {
+            return { ...document, languageId };
+        },
+    },
     commands: {
         /** Handlers by command id, so tests run the commands an extension registered. */
         registered: new Map<string, (...args: unknown[]) => unknown>(),
@@ -151,11 +157,26 @@ const vscode = {
     },
     Uri: {
         file: (p: string) => makeUri(p),
-        parse: (value: string) => makeUri(decodeURIComponent(new URL(value).pathname)),
+        parse: (value: string) => {
+            const url = new URL(value);
+            return Object.assign(makeUri(decodeURIComponent(url.pathname)), { scheme: url.protocol.slice(0, -1) });
+        },
         joinPath: (base: vscodeTypes.Uri, ...segments: string[]) => makeUri(path.join(base.fsPath, ...segments)),
     },
     workspace: {
         textDocuments: [] as vscodeTypes.TextDocument[],
+        contentProviders: new Map<string, vscodeTypes.TextDocumentContentProvider>(),
+        registerTextDocumentContentProvider(scheme: string, provider: vscodeTypes.TextDocumentContentProvider) {
+            this.contentProviders.set(scheme, provider);
+            return { dispose: () => this.contentProviders.delete(scheme) };
+        },
+        /** Documents of a registered scheme get their text from its provider. */
+        async openTextDocument(uri: vscodeTypes.Uri & { scheme?: string }) {
+            const provider = this.contentProviders.get(uri.scheme ?? '');
+            if (!provider) throw new Error('openTextDocument is only mocked for content providers');
+            const text = await provider.provideTextDocumentContent(uri, { isCancellationRequested: false } as vscodeTypes.CancellationToken);
+            return { uri, languageId: 'plaintext', getText: () => text ?? '' };
+        },
         /** Replaced by tests that open a folder. */
         workspaceFolders: undefined as { uri: vscodeTypes.Uri }[] | undefined,
         /** Replaced by tests that edit documents. */

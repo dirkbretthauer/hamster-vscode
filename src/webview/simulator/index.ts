@@ -71,7 +71,10 @@ export function bootstrap() {
         // Malformed data leaves the program without class programs.
     }
 
-    const taskPanel = createTaskPanel(document.getElementById('task-panel')!);
+    const taskPanel = createTaskPanel(
+        document.getElementById('task-panel')!,
+        puzzleId => vscodeApi.postMessage({ type: 'showSolution', puzzleId }),
+    );
     try {
         const initialTask: unknown = JSON.parse(initialDataEl?.getAttribute('data-task') || 'null');
         if (typeof initialTask === 'object' && initialTask !== null && isPuzzleTask(initialTask as Record<string, unknown>)) {
