@@ -426,3 +426,16 @@ test('looking at a solution keeps the puzzle\'s task showing', async () => {
 
     assert.deepEqual(tasks.map(task => task?.puzzleId), ['corn-row']);
 });
+
+test('a solution request from the simulator works while no editor is active, because the simulator has focus', async () => {
+    const { openPuzzle, command } = setUp();
+    await openPuzzle('corn-row');
+    vscode.window.shownDocuments.length = 0;
+    vscode.window.activeTextEditor = undefined;
+    confirmSolution();
+
+    await command('hamster.showPuzzleSolution')('corn-row');
+
+    assert.equal(vscode.window.shownDocuments.length, 1);
+    assert.deepEqual(vscode.window.infos, []);
+});
