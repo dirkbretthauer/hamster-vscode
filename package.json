@@ -100,6 +100,11 @@
         "icon": "$(pass-filled)"
       },
       {
+        "command": "hamster.showPuzzleSolution",
+        "title": "Hamster: Show Solution",
+        "icon": "$(lightbulb)"
+      },
+      {
         "command": "hamster.resetPuzzleProgress",
         "title": "Hamster: Reset Puzzle Progress"
       },
@@ -166,6 +171,11 @@
         {
           "command": "hamster.openSimulator",
           "when": "resourceLangId == hamster",
+          "group": "navigation"
+        },
+        {
+          "command": "hamster.showPuzzleSolution",
+          "when": "resourceLangId == hamster && hamster.puzzleActive",
           "group": "navigation"
         },
         {

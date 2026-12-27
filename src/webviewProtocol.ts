@@ -121,6 +121,8 @@ export type PanelToHostMessage =
     | { type: 'saveTerrain'; content: string; saveAs: boolean }
     /** Whether the territory has edits made in the simulator that no file has. */
     | { type: 'terrainEdited'; isEdited: boolean }
+    /** The learner asks to see the solution of the puzzle whose task the panel shows. */
+    | { type: 'showSolution'; puzzleId: string }
     | DebugPanelToHostMessage;
 
 const DEBUG_MESSAGE_PREFIX = 'dbg:';
@@ -207,6 +209,7 @@ export const isPanelToHostMessage = createMessageGuard<PanelToHostMessage>({
     'selectTerrain': message => message.id === null || isString(message.id),
     'saveTerrain': message => isString(message.content) && typeof message.saveAs === 'boolean',
     'terrainEdited': message => typeof message.isEdited === 'boolean',
+    'showSolution': message => isString(message.puzzleId),
     'dbg:stopped': message => isString(message.reason) && hasThreadId(message) &&
         isOptional(message.line, isNumber) && isOptional(message.column, isNumber) && isOptional(message.text, isString),
     'dbg:terminated': always,

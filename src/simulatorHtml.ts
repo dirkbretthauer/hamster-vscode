@@ -208,7 +208,17 @@ export function buildSimulatorHtml(params: SimulatorHtmlParams): string {
             padding: 4px 8px;
             background: var(--vscode-sideBarSectionHeader-background, transparent);
         }
-        #task-panel h2 { margin: 0; font-size: 13px; font-weight: 600; }
+        #task-panel h2 { margin: 0; font-size: 13px; font-weight: 600; flex: 1; }
+        #task-solution {
+            padding: 2px 8px;
+            cursor: pointer;
+            background: var(--vscode-button-secondaryBackground, #3a3d41);
+            color: var(--vscode-button-secondaryForeground, #ccc);
+            border: none;
+            border-radius: 2px;
+            font-size: 12px;
+        }
+        #task-solution:hover { background: var(--vscode-button-secondaryHoverBackground, #454a50); }
         #task-toggle {
             padding: 0 4px;
             cursor: pointer;
@@ -290,6 +300,7 @@ export function buildSimulatorHtml(params: SimulatorHtmlParams): string {
         <header>
             <button id="task-toggle" aria-expanded="true" aria-controls="task-body" title="Aufgabe ein- oder ausklappen">&#9662;</button>
             <h2 id="task-title"></h2>
+            <button id="task-solution" title="Die Lösung schreibgeschützt neben deinem Programm öffnen">Lösung ansehen</button>
         </header>
         <div id="task-body"></div>
     </section>

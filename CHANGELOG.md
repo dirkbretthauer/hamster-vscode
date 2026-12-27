@@ -15,7 +15,9 @@
 - A **Get Started with Hamster** walkthrough leads through these steps
 - A puzzle opens as a task: the simulator shows the territory with a collapsible panel above it that
   holds the story, the challenge and the technique to use (in German), and the editor shows an
-  empty starter program
+  empty starter program. **Hamster: Show Solution**, the editor title button or **Lösung ansehen** in the
+  panel opens the solution read-only beside your program after a confirmation; it never marks the
+  puzzle done and writes no file
 
 ## 1.0.0
 

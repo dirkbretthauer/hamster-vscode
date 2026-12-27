@@ -51,7 +51,7 @@ function renderBlock(block: Block): HTMLElement {
     }
 }
 
-export function createTaskPanel(root: HTMLElement) {
+export function createTaskPanel(root: HTMLElement, onShowSolution: (puzzleId: string) => void) {
     const toggle = root.querySelector<HTMLButtonElement>('#task-toggle')!;
     const title = root.querySelector<HTMLElement>('#task-title')!;
     const body = root.querySelector<HTMLElement>('#task-body')!;
@@ -61,6 +61,9 @@ export function createTaskPanel(root: HTMLElement) {
         root.classList.toggle('collapsed', isCollapsed);
         toggle.setAttribute('aria-expanded', String(!isCollapsed));
     }
+    root.querySelector('#task-solution')!.addEventListener('click', () => {
+        if (shownPuzzleId !== undefined) onShowSolution(shownPuzzleId);
+    });
     toggle.addEventListener('click', () => setCollapsed(!root.classList.contains('collapsed')));
 
     return {

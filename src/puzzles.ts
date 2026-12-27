@@ -13,6 +13,9 @@ const OVERWRITE = 'Overwrite';
 const NEXT_PUZZLE = 'Next puzzle';
 const OPEN_LIST = 'Open list';
 const RESET = 'Reset';
+const SHOW_SOLUTION = 'Lösung anzeigen';
+/** Solutions open from the extension through this scheme, which makes them read-only and leaves the workspace untouched. */
+const SOLUTION_SCHEME = 'hamster-solution';
 const STATUS_BAR_PRIORITY = 100;
 
 interface PuzzleQuickPickItem extends vscode.QuickPickItem {
@@ -47,6 +50,8 @@ export function registerPuzzleCommands(
     async function refreshTask(active: PlacedPuzzle | undefined) {
         const editor = vscode.window.activeTextEditor;
         if (editor?.document.languageId !== 'hamster') return;
+        // Looking at a solution leaves the task of the puzzle it belongs to showing.
+        if (editor.document.uri.scheme === SOLUTION_SCHEME) return;
         if (active?.puzzle.id === shownTaskId) return;
         shownTaskId = active?.puzzle.id;
         onTaskChanged(active ? await readTask(context.extensionUri, active.puzzle) : undefined);
@@ -104,6 +109,24 @@ export function registerPuzzleCommands(
         await progress.reset();
         await puzzles.onProgressChanged();
     });
+    context.subscriptions.push(vscode.workspace.registerTextDocumentContentProvider(SOLUTION_SCHEME, {
+        async provideTextDocumentContent(uri) {
+            const placed = findPuzzle(await loadCatalog(), uri.path.split('/')[1] ?? '');
+            if (!placed) throw new Error(`There is no solution at ${uri.path}`);
+            return readText(vscode.Uri.joinPath(context.extensionUri, PUZZLES_FOLDER, placed.puzzle.folder, placed.puzzle.solution));
+        },
+    }));
+    registerCommand('hamster.showPuzzleSolution', 'Could not show the solution', async requestedId => {
+        const placed = await activePuzzle(puzzles, await loadCatalog());
+        // A request from the simulator names the puzzle it shows; one for another puzzle is stale.
+        if (!placed || (typeof requestedId === 'string' && requestedId !== placed.puzzle.id)) return;
+        const choice = await vscode.window.showWarningMessage(
+            'Möchtest du die Lösung wirklich ansehen?', { modal: true }, SHOW_SOLUTION);
+        if (choice !== SHOW_SOLUTION) return;
+        const uri = vscode.Uri.parse(`${SOLUTION_SCHEME}:/${placed.puzzle.id}/${placed.puzzle.solution}`);
+        const document = await vscode.languages.setTextDocumentLanguage(await vscode.workspace.openTextDocument(uri), 'hamster');
+        await vscode.window.showTextDocument(document, { viewColumn: vscode.ViewColumn.Beside, preview: true, preserveFocus: true });
+    });
     registerCommand('hamster.markPuzzleDone', 'Could not mark the puzzle as done', async () => {
         const placed = await activePuzzle(puzzles, await loadCatalog());
         if (!placed) return;
@@ -144,10 +167,13 @@ async function openNextPuzzle(puzzles: PuzzleContext, catalog: Catalog) {
     if (choice === OPEN_LIST) await vscode.commands.executeCommand('hamster.openPuzzle');
 }
 
+async function readText(uri: vscode.Uri): Promise<string> {
+    return new TextDecoder('utf-8').decode(await vscode.workspace.fs.readFile(uri));
+}
+
 /** The task text of `puzzle`, read from the extension; its title is the first heading, else the puzzle's name. */
 async function readTask(extensionUri: vscode.Uri, puzzle: Puzzle): Promise<PuzzleTask> {
-    const data = await vscode.workspace.fs.readFile(vscode.Uri.joinPath(extensionUri, PUZZLES_FOLDER, puzzle.folder, puzzle.task));
-    const markdown = new TextDecoder('utf-8').decode(data);
+    const markdown = await readText(vscode.Uri.joinPath(extensionUri, PUZZLES_FOLDER, puzzle.folder, puzzle.task));
     return { puzzleId: puzzle.id, title: firstHeading(parseMarkdown(markdown)) ?? puzzle.name, markdown };
 }
 

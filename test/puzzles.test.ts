@@ -368,3 +368,61 @@ test('a program that is no puzzle clears the task, but a missing or non-program 
     await refresh();
     assert.deepEqual(tasks.map(task => task?.puzzleId), ['corn-row', undefined]);
 });
+
+const confirmSolution = () => {
+    vscode.window.showWarningMessage = async (_message: string, ...rest: unknown[]) => rest.find(item => item === 'Lösung anzeigen');
+};
+
+test('declining the confirmation opens no solution', async () => {
+    const { workspaceDir, openPuzzle, command, memento } = setUp();
+    await openPuzzle('corn-row');
+    vscode.window.shownDocuments.length = 0;
+    const before = JSON.stringify(memento.get('hamster.puzzles.progress'));
+
+    await command('hamster.showPuzzleSolution')();
+
+    assert.deepEqual(vscode.window.shownDocuments, []);
+    assert.deepEqual(fs.readdirSync(copiedFile(workspaceDir, 'corn-row')), ['start.ham']);
+    assert.equal(JSON.stringify(memento.get('hamster.puzzles.progress')), before);
+});
+
+test('confirming opens the shipped solution from the extension, writes nothing and does not mark the puzzle done', async () => {
+    const { workspaceDir, openPuzzle, command } = setUp();
+    await openPuzzle('corn-row');
+    vscode.window.shownDocuments.length = 0;
+    confirmSolution();
+
+    await command('hamster.showPuzzleSolution')();
+
+    assert.equal(vscode.window.shownDocuments.length, 1);
+    const shown = vscode.window.shownDocuments[0] as unknown as { scheme: string; path: string };
+    assert.deepEqual([shown.scheme, shown.path], ['hamster-solution', '/corn-row/solution.ham']);
+    const document = await vscode.workspace.openTextDocument(shown as never);
+    assert.equal(document.getText(), fs.readFileSync(path.join(FIXTURE_EXAMPLES, 'corn-row', 'solution.ham'), 'utf8'));
+    assert.deepEqual(fs.readdirSync(copiedFile(workspaceDir, 'corn-row')), ['start.ham']);
+    assert.equal(vscode.commands.contextKeys['hamster.puzzleDone'], false);
+});
+
+test('a solution request for another puzzle than the active one, or without a puzzle, shows nothing', async () => {
+    const { openPuzzle, command } = setUp();
+    confirmSolution();
+    await command('hamster.showPuzzleSolution')();
+    assert.deepEqual(vscode.window.infos, ['Hamster: No bundled puzzle is active in the editor.']);
+
+    await openPuzzle('corn-row');
+    vscode.window.shownDocuments.length = 0;
+    await command('hamster.showPuzzleSolution')('move-to-corn');
+    assert.deepEqual(vscode.window.shownDocuments, []);
+});
+
+test('looking at a solution keeps the puzzle\'s task showing', async () => {
+    const { openPuzzle, command, tasks } = setUp();
+    await openPuzzle('corn-row');
+    confirmSolution();
+
+    await command('hamster.showPuzzleSolution')();
+    vscode.window.showWarningMessage = async (_message: string, ...rest: unknown[]) => rest.find(item => item === 'Reset');
+    await command('hamster.resetPuzzleProgress')();
+
+    assert.deepEqual(tasks.map(task => task?.puzzleId), ['corn-row']);
+});
