@@ -6,6 +6,7 @@ import { collectDiagnostics } from '../lang/hamster-semantics.ts';
 import {
     type Catalog,
     PuzzleProgress,
+    filesToCopy,
     flattenCatalog,
     nextAfter,
     parseCatalog,
@@ -13,11 +14,11 @@ import {
 } from '../src/puzzleCatalog.ts';
 
 function manifest(levels: unknown[]) {
-    return { version: 1, levels };
+    return { version: 2, levels };
 }
 
-function puzzle(id: string, files: string[] = [`${id}.ham`]) {
-    return { id, name: `Name of ${id}`, files };
+function puzzle(id: string, overrides: Record<string, unknown> = {}) {
+    return { id, name: `Name of ${id}`, task: 'task.md', start: `${id}.ham`, solution: 'solution.ham', ...overrides };
 }
 
 const catalog: Catalog = parseCatalog(manifest([
@@ -35,6 +36,12 @@ function makeStore(initial?: unknown) {
     };
 }
 
+test('filesToCopy lists the start, its terrain and its sources, but not the task or the solution', () => {
+    const full = parseCatalog(manifest([{ id: 'lvl', title: 'T', puzzles: [puzzle('a', { terrain: 'a.ter', sources: ['Helper.ham'] })] }]));
+    assert.deepEqual(filesToCopy(full.levels[0].puzzles[0]), ['a.ham', 'a.ter', 'Helper.ham']);
+    assert.deepEqual(filesToCopy(catalog.levels[0].puzzles[0]), ['a.ham']);
+});
+
 test('parseCatalog defaults the folder to the id and accepts an empty pack', () => {
     assert.equal(catalog.levels[0].puzzles[0].folder, 'a');
     assert.deepEqual(parseCatalog(manifest([])).levels, []);
@@ -51,17 +58,21 @@ test('parseCatalog accepts a folder path with spaces and rejects one that leaves
 test('parseCatalog rejects each invalid manifest', () => {
     const level = (puzzles: unknown[], id = 'lvl') => ({ id, title: 'T', puzzles });
     const invalid: [string, unknown][] = [
-        ['wrong version', { version: 2, levels: [] }],
+        ['version 1', { version: 1, levels: [] }],
         ['duplicate puzzle id', manifest([level([puzzle('a'), puzzle('a')])])],
         ['puzzle id equal to a level id', manifest([level([puzzle('lvl')])])],
         ['empty level', manifest([level([])])],
         ['id with capitals', manifest([level([puzzle('Bad_Id')])])],
-        ['first file is not a program', manifest([level([puzzle('a', ['a.ter', 'a.ham'])])])],
-        ['path separator in a file name', manifest([level([puzzle('a', ['a.ham', 'sub/b.ham'])])])],
-        ['backslash in a file name', manifest([level([puzzle('a', ['a.ham', 'sub\\b.ham'])])])],
-        ['parent folder as a file name', manifest([level([puzzle('a', ['a.ham', '..'])])])],
-        ['two terrains', manifest([level([puzzle('a', ['a.ham', 'a.ter', 'b.ter'])])])],
-        ['empty file list', manifest([level([puzzle('a', [])])])],
+        ['no task', manifest([level([puzzle('a', { task: undefined })])])],
+        ['task that is not Markdown', manifest([level([puzzle('a', { task: 'task.txt' })])])],
+        ['start that is not a program', manifest([level([puzzle('a', { start: 'a.ter' })])])],
+        ['solution that is not a program', manifest([level([puzzle('a', { solution: 'solution.md' })])])],
+        ['terrain with another base name', manifest([level([puzzle('a', { terrain: 'b.ter' })])])],
+        ['path separator in a file name', manifest([level([puzzle('a', { solution: 'sub/s.ham' })])])],
+        ['backslash in a file name', manifest([level([puzzle('a', { sources: ['sub\\b.ham'] })])])],
+        ['parent folder as a file name', manifest([level([puzzle('a', { sources: ['..'] })])])],
+        ['source that is not a program', manifest([level([puzzle('a', { sources: ['x.ter'] })])])],
+        ['sources that is not a list', manifest([level([puzzle('a', { sources: 'x.ham' })])])],
     ];
     for (const [name, json] of invalid) {
         assert.throws(() => parseCatalog(json), /Puzzle manifest/, name);
@@ -164,12 +175,13 @@ test('hasStarted is true after opening or finishing an puzzle and false again af
 
 const PUZZLES_DIR = path.join(import.meta.dirname, '..', 'puzzles');
 
-test('the shipped puzzle pack lists existing files, lists every program and terrain, and its programs have no diagnostics', () => {
+test('the shipped puzzle pack lists existing files, lists every file, and its programs have no diagnostics', () => {
     const shipped = parseCatalog(JSON.parse(fs.readFileSync(path.join(PUZZLES_DIR, 'manifest.json'), 'utf8')));
     const listed = new Set<string>();
     const problems: string[] = [];
     for (const { puzzle } of flattenCatalog(shipped)) {
-        for (const file of puzzle.files) {
+        const files = [...filesToCopy(puzzle), puzzle.task, puzzle.solution];
+        for (const file of files) {
             const filePath = path.join(PUZZLES_DIR, puzzle.folder, file);
             listed.add(path.resolve(filePath));
             if (!fs.existsSync(filePath)) {
@@ -177,11 +189,13 @@ test('the shipped puzzle pack lists existing files, lists every program and terr
             } else if (file.endsWith('.ham')) {
                 const errors = collectDiagnostics(fs.readFileSync(filePath, 'utf8'));
                 if (errors.length > 0) problems.push(`${puzzle.id}: ${file}: ${errors[0].message}`);
+            } else if (file === puzzle.task && !/^# \S/m.test(fs.readFileSync(filePath, 'utf8'))) {
+                problems.push(`${puzzle.id}: ${file} has no title heading`);
             }
         }
     }
     const onDisk = (fs.readdirSync(PUZZLES_DIR, { recursive: true, encoding: 'utf8' }))
-        .filter(name => name.endsWith('.ham') || name.endsWith('.ter'))
+        .filter(name => /\.(ham|ter|md)$/.test(name))
         .map(name => path.resolve(PUZZLES_DIR, name));
     for (const file of onDisk) {
         if (!listed.has(file)) problems.push(`${path.relative(PUZZLES_DIR, file)} is not listed in the manifest`);

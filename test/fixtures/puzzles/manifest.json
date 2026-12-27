@@ -1,19 +1,19 @@
 {
-  "version": 1,
+  "version": 2,
   "levels": [
     {
       "id": "basics",
       "title": "Level 1 · Basics",
       "puzzles": [
-        { "id": "move-to-corn", "name": "Move to the corn", "files": ["MoveToCorn.ham", "MoveToCorn.ter"] },
-        { "id": "corn-row", "name": "Corn row", "description": "while and kornDa()", "files": ["CornRow.ham"] }
+        { "id": "move-to-corn", "name": "Move to the corn", "task": "task.md", "start": "start.ham", "solution": "solution.ham", "terrain": "start.ter" },
+        { "id": "corn-row", "name": "Corn row", "description": "while and kornDa()", "task": "task.md", "start": "start.ham", "solution": "solution.ham" }
       ]
     },
     {
       "id": "classes",
       "title": "Level 2 · Classes",
       "puzzles": [
-        { "id": "two-collectors", "name": "Two collectors", "files": ["TwoCollectors.ham", "TwoCollectors.ter", "Collector.ham"] }
+        { "id": "two-collectors", "name": "Two collectors", "task": "task.md", "start": "start.ham", "solution": "solution.ham", "terrain": "start.ter", "sources": ["Collector.ham"] }
       ]
     }
   ]

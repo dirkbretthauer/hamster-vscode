@@ -98,8 +98,10 @@ programs (`.ham` files) with an integrated simulator webview, terrain editor, an
     validates `puzzles/manifest.json`, `flattenCatalog`/`nextAfter` give the play order across
     levels, and `PuzzleProgress` keeps the learner's done marks, position and copied files by
     puzzle id over a `Memento`-shaped store
-  - `puzzles.ts` – the host side of the puzzles: `hamster.openPuzzle` (Quick Pick, copy into
-    `hamster-puzzles/<folder>` without overwriting unasked, open program and simulator),
+  - `puzzles.ts` – the host side of the puzzles: `hamster.openPuzzle` (Quick Pick, copy the starter,
+    terrain and class sources into `hamster-puzzles/<folder>` without overwriting unasked, open the
+    starter and the simulator; the German task text and the solution stay in the extension and the
+    task goes to the simulator's task panel),
     `nextPuzzle`, `markPuzzleDone`/`NotDone`, `resetPuzzleProgress`, the status bar item and the
     `hamster.puzzleActive`/`hamster.puzzleDone` context keys. Progress is in `globalState`
   - `terrainResolver.ts` – picks the `.ter` file that belongs to a `.ham` program
@@ -130,16 +132,20 @@ programs (`.ham` files) with an integrated simulator webview, terrain editor, an
     terminal input, and the one tick timer, so the toolbar, the debugger and the test harness drive
     one program the same way), `renderer.ts` (canvas rendering incl. sprite
     tinting), `debugger.ts` (breakpoints/step/continue/stack/scopes/variables/evaluate),
-    `terrainPicker.ts` (the toolbar's terrain dropdown, filled from the host's `terrainList`), `index.ts`
+    `terrainPicker.ts` (the toolbar's terrain dropdown, filled from the host's `terrainList`),
+    `markdown.ts` (the pure Markdown subset parser for task texts) and `taskPanel.ts` (the puzzle
+    task panel above the territory, built from DOM nodes only, never `innerHTML`), `index.ts`
     (DOM bootstrap, toolbar wiring, `window.addEventListener('message', ...)` dispatch, terminal
     input, zoom/speed controls) — bundled as `dist/webview/hamster-simulator.js`
   - `terrainEditor/` – the terrain editor webview: `engine.ts` (terrain edit state), `renderer.ts`
     (untinted canvas rendering), `index.ts` (paint/drag/undo bootstrap, stroke coalescing) —
     bundled as `dist/webview/hamster-terrain-editor.js`
-- **`puzzles/`** – the shipped puzzle programs (`.ham` and `.ter`) and `manifest.json`, which
-  lists levels, puzzles and files; `media/walkthrough/` holds the Get Started pages. Add an puzzle
-  by copying its files in and listing it in the manifest; `test/puzzleCatalog.test.ts` checks the
-  pack. `.class`/`.java` files may sit next to them and are left out of the package
+- **`puzzles/`** – the shipped puzzles and `manifest.json` (version 2), which lists levels and
+  puzzles. A puzzle is one folder `puzzles/<id>/` with `task.md` (German Markdown shown in the
+  simulator), `start.ham` (the empty starter), `solution.ham` (shown read-only on request),
+  `start.ter` and optional class sources; `media/walkthrough/` holds the Get Started pages. Add a
+  puzzle by adding its folder and listing it in the manifest; `test/puzzleCatalog.test.ts` checks
+  the pack
 - **`syntaxes/hamster.tmLanguage.json`** – TextMate grammar for syntax highlighting
 - **`spec/`** – Local copies of the reference language spec
 

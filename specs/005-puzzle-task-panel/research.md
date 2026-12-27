@@ -15,8 +15,12 @@
 ## R3. Who sends the task
 - **Decision**: `puzzles.ts` computes the active puzzle on every editor change (it already tracks
   context keys) and reports it through a callback; `extension.ts` calls `currentPanel?.sendTask`.
-  `HamsterPanel` stores the last task and posts it right after the initial program, so a new panel
-  shows it as well.
+  `extension.ts` keeps the current task and passes it to a new panel as `initialTask`, which
+  `buildSimulatorHtml` writes into the initial-data element like the program (a message posted
+  right after creation would arrive before the webview script runs and be lost). Later changes go
+  by `showTask`/`clearTask`.
+- **Solution view**: active editors of the `hamster-solution` scheme leave the task unchanged, so
+  looking at the solution does not hide the task.
 - **Rationale**: One source of truth for "which puzzle is active"; the panel stays a thin host.
 
 ## R4. Read-only solution

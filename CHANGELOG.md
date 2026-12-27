@@ -13,6 +13,9 @@
   the status bar shows your level and how many of its puzzles are done. **Hamster: Reset Puzzle
   Progress** starts over. Progress stays on your computer
 - A **Get Started with Hamster** walkthrough leads through these steps
+- A puzzle opens as a task: the simulator shows the territory with a collapsible panel above it that
+  holds the story, the challenge and the technique to use (in German), and the editor shows an
+  empty starter program
 
 ## 1.0.0
 

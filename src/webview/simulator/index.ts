@@ -12,12 +12,13 @@ import { createSimulatorRenderer, hamsterLogColor, DEFAULT_CELL_SIZE, ZOOM_STEP 
 import { createDebuggerController } from './debugger.ts';
 import { createProgramSession } from './session.ts';
 import { createTerrainPicker } from './terrainPicker.ts';
+import { createTaskPanel } from './taskPanel.ts';
 import type { HamsterLanguageError } from '../../../lang/hamster-lexer.ts';
 import { eventToCell, updateHoverText, readCornAmount, type Cell } from '../shared/terrainHitTest.ts';
 import { formatUncaughtError, RunnerPause } from '../../../lang/hamster-runner.ts';
 import { STEPS_PER_MILLISECOND, type StepResult } from '../../../lang/hamster-scheduler.ts';
 import {
-    isHostToPanelMessage, type HostToPanelMessage, type PanelToHostMessage, type TerrainSource,
+    isHostToPanelMessage, isPuzzleTask, type HostToPanelMessage, type PanelToHostMessage, type PuzzleTask, type TerrainSource,
 } from '../../webviewProtocol.ts';
 
 /** Like the reference's log, drop the oldest lines once the text exceeds this many characters. */
@@ -68,6 +69,16 @@ export function bootstrap() {
         initialClassSources = JSON.parse(initialDataEl?.getAttribute('data-class-sources') || '[]') as string[];
     } catch {
         // Malformed data leaves the program without class programs.
+    }
+
+    const taskPanel = createTaskPanel(document.getElementById('task-panel')!);
+    try {
+        const initialTask: unknown = JSON.parse(initialDataEl?.getAttribute('data-task') || 'null');
+        if (typeof initialTask === 'object' && initialTask !== null && isPuzzleTask(initialTask as Record<string, unknown>)) {
+            taskPanel.show(initialTask as PuzzleTask);
+        }
+    } catch {
+        // Malformed data only leaves the panel hidden.
     }
 
     /** Continues the toolbar's or the debugger's run once the user submits terminal input. */
@@ -578,6 +589,12 @@ export function bootstrap() {
                 setTerrainEdited(false);
                 statusEl.textContent = 'Terrain reset to default';
                 updateRunStateButtons();
+                break;
+            case 'showTask':
+                taskPanel.show(msg);
+                break;
+            case 'clearTask':
+                taskPanel.hide();
                 break;
             case 'terrainList':
                 terrainPicker.setList(msg.items, msg.selectedId);

@@ -9,6 +9,7 @@ import {
     type DebugHostToPanelMessage,
     type DebugPanelToHostMessage,
     type HostToPanelMessage,
+    type PuzzleTask,
     type SimulatorCommand,
     type TerrainSource,
     isDebugMessage,
@@ -26,6 +27,7 @@ export interface HamsterPanelOptions {
     initialProgram?: string;
     initialClassSources?: string[];
     initialProgramUri?: vscode.Uri;
+    initialTask?: PuzzleTask;
 }
 
 export class HamsterPanel {
@@ -352,6 +354,11 @@ export class HamsterPanel {
         }
     }
 
+    /** Shows the task of the active puzzle above the territory, or hides the panel with `undefined`. */
+    sendTask(task: PuzzleTask | undefined) {
+        this.post(task ? { type: 'showTask', ...task } : { type: 'clearTask' });
+    }
+
     postCommand(command: SimulatorCommand) {
         this.post({ type: 'command', command });
     }
@@ -468,6 +475,7 @@ export class HamsterPanel {
                 terrainSource(this.options.initialTerrain, !!this.options.pinInitialTerrain),
             program: this.options.initialProgram || '',
             classSources: this.options.initialClassSources || [],
+            task: this.options.initialTask,
         });
     }
 

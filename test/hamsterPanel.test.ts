@@ -6,7 +6,7 @@ import test from 'node:test';
 import type * as vscodeTypes from 'vscode';
 import { loadHostModule } from '../scripts/test-helpers/loadHostModule.ts';
 import vscode from '../scripts/test-helpers/mockVscode.ts';
-import type { HostToPanelMessage, PanelToHostMessage } from '../src/webviewProtocol.ts';
+import type { HostToPanelMessage, PanelToHostMessage, PuzzleTask } from '../src/webviewProtocol.ts';
 
 const { HamsterPanel } = loadHostModule<typeof import('../src/hamsterPanel.ts')>('src/hamsterPanel.ts');
 const { resolveTerrain, readTerrainFile } = loadHostModule<typeof import('../src/terrainResolver.ts')>('src/terrainResolver.ts');
@@ -38,7 +38,7 @@ function makeWorkspace() {
 }
 
 /** Opens a panel for `programUri` the way `createPanel` does, recording what it posts to the webview. */
-async function openPanel(programUri: vscodeTypes.Uri, pinnedTerrainUri?: vscodeTypes.Uri) {
+async function openPanel(programUri: vscodeTypes.Uri, pinnedTerrainUri?: vscodeTypes.Uri, initialTask?: PuzzleTask) {
     const posted: HostToPanelMessage[] = [];
     let sendToHost: (message: PanelToHostMessage) => void = () => {};
     const noDisposable = { dispose() {} };
@@ -75,8 +75,8 @@ async function openPanel(programUri: vscodeTypes.Uri, pinnedTerrainUri?: vscodeT
     const panel = await HamsterPanel.create(
         { extensionUri: vscode.Uri.file('/extension') } as vscodeTypes.ExtensionContext,
         pinnedTerrainUri
-            ? { initialProgramUri: programUri, initialTerrain: await readTerrainFile(pinnedTerrainUri), pinInitialTerrain: true }
-            : { initialProgramUri: programUri, initialTerrain: await resolveTerrain(programUri) },
+            ? { initialProgramUri: programUri, initialTerrain: await readTerrainFile(pinnedTerrainUri), pinInitialTerrain: true, initialTask }
+            : { initialProgramUri: programUri, initialTerrain: await resolveTerrain(programUri), initialTask },
     );
     /** Delivers a message from the webview and waits for the panel to answer it. */
     const fromWebview = async (message: PanelToHostMessage) => {
@@ -423,4 +423,27 @@ test('a deleted pinned terrain stays pinned and is marked in the list', async ()
     const list = lastTerrainList();
     assert.equal(list?.selectedId, files.hardTerrain.toString());
     assert.ok(list?.items.some(item => item.label === 'terrains/hard.ter (deleted)'));
+});
+
+test('a panel opened for a puzzle carries its task in the page, and later tasks arrive as messages', async () => {
+    const files = makeWorkspace();
+    const task = { puzzleId: 'p', title: 'Titel', markdown: '# Titel\n<b onclick="x">fett</b> & "mehr"' };
+    const { panel, posted, html } = await openPanel(files.maze, undefined, task);
+
+    const page = html();
+    assert.match(page, /data-task="/);
+    // The attribute value must not end early or open a tag, whatever the task text contains.
+    const attribute = /data-task="([^"]*)"/.exec(page)![1];
+    assert.doesNotMatch(attribute, /["<]/);
+    assert.equal(attribute.replace(/&lt;/g, '<').replace(/&quot;/g, '"').replace(/&amp;/g, '&'), JSON.stringify(task));
+
+    panel.sendTask({ ...task, puzzleId: 'q' });
+    panel.sendTask(undefined);
+    assert.deepEqual(posted.map(message => message.type === 'showTask' ? message.puzzleId : message.type), ['q', 'clearTask']);
+});
+
+test('a panel opened without a puzzle has no task in the page', async () => {
+    const { html } = await openPanel(makeWorkspace().maze);
+
+    assert.match(html(), /data-task="null"/);
 });

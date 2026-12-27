@@ -17,7 +17,7 @@
 | `start` | file name ending `.ham`; required |
 | `solution` | file name ending `.ham`; required |
 | `terrain` | file name ending `.ter`; optional; must have the same base name as `start` |
-| `sources` | optional list of further `.ham`/`.java`-free class sources copied with the start |
+| `sources` | optional list of further `.ham` class sources copied with the start |
 
 All names obey the existing file-name rule (no separators, not `.`/`..`). Version other than 2 is rejected.
 

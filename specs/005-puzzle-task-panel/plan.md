@@ -19,8 +19,8 @@ Approach, in four parts:
    and solution are read from the extension when needed and never written to the workspace.
 3. **Task to the webview** (`src/webviewProtocol.ts`, `src/hamsterPanel.ts`): new messages
    `showTask`/`clearTask` (host to webview) and `showSolution` (webview to host), each with a
-   validator. The panel remembers the current task and sends it with the initial program, so a
-   freshly created panel shows it too.
+   validator. `extension.ts` keeps the current task; a freshly created panel gets it in its initial HTML data
+   (a message would be lost before the script runs), later changes go by message.
 4. **Rendering** (`src/webview/simulator/markdown.ts`, `taskPanel.ts`): a pure, DOM-free
    `parseMarkdown` returns a small block tree; `taskPanel.ts` builds DOM nodes from it with
    `createElement`/`textContent`. No `innerHTML`, no HTML passthrough, no links that load anything,
