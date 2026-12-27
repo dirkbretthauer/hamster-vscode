@@ -117,9 +117,14 @@ export function registerPuzzleCommands(
         },
     }));
     registerCommand('hamster.showPuzzleSolution', 'Could not show the solution', async requestedId => {
-        const placed = await activePuzzle(puzzles, await loadCatalog());
-        // A request from the simulator names the puzzle it shows; one for another puzzle is stale.
-        if (!placed || (typeof requestedId === 'string' && requestedId !== placed.puzzle.id)) return;
+        const catalog = await loadCatalog();
+        // A request from the simulator names the puzzle it shows. VS Code reports no active editor
+        // while the simulator has focus, so that request is checked against the task shown, and
+        // one for any other puzzle is stale.
+        const placed = typeof requestedId === 'string'
+            ? (requestedId === shownTaskId ? findPuzzle(catalog, requestedId) : undefined)
+            : await activePuzzle(puzzles, catalog);
+        if (!placed) return;
         const choice = await vscode.window.showWarningMessage(
             'Möchtest du die Lösung wirklich ansehen?', { modal: true }, SHOW_SOLUTION);
         if (choice !== SHOW_SOLUTION) return;
