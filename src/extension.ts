@@ -6,7 +6,7 @@ import { HamsterDebugSession, HamsterDebugConfigurationProvider } from './hamste
 import { type TerrainFile, listTerrainFiles, readTerrainFile, resolveTerrain } from './terrainResolver';
 import { resolveHamsterClassSources } from './hamsterClassResolver';
 import { createKeyedDebouncer } from './utils';
-import { registerExampleCommands } from './examples';
+import { registerPuzzleCommands } from './puzzles';
 
 /** Edits closer together than this reparse a program and reload it in the simulator once. */
 const DOCUMENT_CHANGE_DELAY_MS = 300;
@@ -123,7 +123,7 @@ export function activate(context: vscode.ExtensionContext) {
         }),
     );
 
-    registerExampleCommands(context);
+    registerPuzzleCommands(context);
 
     // Register custom editor for .ter files
     context.subscriptions.push(

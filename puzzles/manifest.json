@@ -4,7 +4,7 @@
     {
       "id": "kapitel-7",
       "title": "Buch 1 · Kapitel 7",
-      "examples": [
+      "puzzles": [
         {
           "id": "kapitel-7-beispiel-1a",
           "name": "Beispielprogramm 1 (Programm 1)",
@@ -46,7 +46,7 @@
     {
       "id": "kapitel-8",
       "title": "Buch 1 · Kapitel 8",
-      "examples": [
+      "puzzles": [
         {
           "id": "kapitel-8-beispiel-1",
           "name": "Beispielprogramm 1",

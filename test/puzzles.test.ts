@@ -6,14 +6,14 @@ import test from 'node:test';
 import type * as vscodeTypes from 'vscode';
 import { loadHostModule, repoRoot } from '../scripts/test-helpers/loadHostModule.ts';
 import vscode from '../scripts/test-helpers/mockVscode.ts';
-import { ExampleProgress } from '../src/exampleCatalog.ts';
+import { PuzzleProgress } from '../src/puzzleCatalog.ts';
 
-const { registerExampleCommands } = loadHostModule<typeof import('../src/examples.ts')>('src/examples.ts');
+const { registerPuzzleCommands } = loadHostModule<typeof import('../src/puzzles.ts')>('src/puzzles.ts');
 
 const FIXTURE_ROOT = path.join(repoRoot, 'test', 'fixtures');
-const FIXTURE_EXAMPLES = path.join(FIXTURE_ROOT, 'examples');
+const FIXTURE_EXAMPLES = path.join(FIXTURE_ROOT, 'puzzles');
 
-interface QuickPickItem { label: string; kind?: number; exampleId?: string }
+interface QuickPickItem { label: string; kind?: number; puzzleId?: string }
 
 function makeMemento() {
     const values = new Map<string, unknown>();
@@ -25,7 +25,7 @@ function makeMemento() {
 
 /** Registers the commands against the fixture pack with a fresh workspace folder and progress. */
 function setUp(options: { workspace?: boolean } = {}) {
-    const workspaceDir = fs.mkdtempSync(path.join(os.tmpdir(), 'hamster-examples-'));
+    const workspaceDir = fs.mkdtempSync(path.join(os.tmpdir(), 'hamster-puzzles-'));
     const memento = makeMemento();
     vscode.workspace.workspaceFolders = options.workspace === false ? undefined : [{ uri: vscode.Uri.file(workspaceDir) }];
     vscode.window.errors.length = 0;
@@ -43,9 +43,9 @@ function setUp(options: { workspace?: boolean } = {}) {
         globalState: memento,
         subscriptions: [] as { dispose(): void }[],
     } as unknown as vscodeTypes.ExtensionContext;
-    registerExampleCommands(context);
+    registerPuzzleCommands(context);
     const command = (id: string) => vscode.commands.registered.get(id)!;
-    return { workspaceDir, memento, openExample: command('hamster.openExample'), command };
+    return { workspaceDir, memento, openPuzzle: command('hamster.openPuzzle'), command };
 }
 
 function pickByLabel(label: string) {
@@ -54,15 +54,15 @@ function pickByLabel(label: string) {
 }
 
 function copiedFile(workspaceDir: string, ...segments: string[]) {
-    return path.join(workspaceDir, 'hamster-examples', ...segments);
+    return path.join(workspaceDir, 'hamster-puzzles', ...segments);
 }
 
-test('the Quick Pick lists the levels as separators with their examples in order', async () => {
-    const { openExample } = setUp();
+test('the Quick Pick lists the levels as separators with their puzzles in order', async () => {
+    const { openPuzzle } = setUp();
     let shown: QuickPickItem[] = [];
     vscode.window.showQuickPick = (async (items: readonly QuickPickItem[]) => { shown = [...items]; }) as typeof vscode.window.showQuickPick;
 
-    await openExample();
+    await openPuzzle();
 
     assert.deepEqual(shown.map(item => [item.label, item.kind === vscode.QuickPickItemKind.Separator]), [
         ['Level 1 · Basics', true],
@@ -73,11 +73,11 @@ test('the Quick Pick lists the levels as separators with their examples in order
     ]);
 });
 
-test('picking an example copies all its files byte for byte into its own folder and opens it', async () => {
-    const { workspaceDir, openExample, memento } = setUp();
+test('picking an puzzle copies all its files byte for byte into its own folder and opens it', async () => {
+    const { workspaceDir, openPuzzle, memento } = setUp();
     pickByLabel('Two collectors');
 
-    await openExample();
+    await openPuzzle();
 
     for (const file of ['TwoCollectors.ham', 'TwoCollectors.ter', 'Collector.ham']) {
         assert.deepEqual(
@@ -87,27 +87,27 @@ test('picking an example copies all its files byte for byte into its own folder 
     }
     assert.deepEqual(vscode.window.shownDocuments.map(uri => uri.fsPath), [copiedFile(workspaceDir, 'two-collectors', 'TwoCollectors.ham')]);
     assert.deepEqual(vscode.commands.executed, ['hamster.openSimulator']);
-    const progress = new ExampleProgress(memento);
-    assert.equal(progress.exampleForUri(vscode.window.shownDocuments[0].toString()), 'two-collectors');
+    const progress = new PuzzleProgress(memento);
+    assert.equal(progress.puzzleForUri(vscode.window.shownDocuments[0].toString()), 'two-collectors');
 });
 
-test('an example without a terrain copies only its program', async () => {
-    const { workspaceDir, openExample } = setUp();
+test('an puzzle without a terrain copies only its program', async () => {
+    const { workspaceDir, openPuzzle } = setUp();
     pickByLabel('Corn row');
 
-    await openExample();
+    await openPuzzle();
 
     assert.deepEqual(fs.readdirSync(copiedFile(workspaceDir, 'corn-row')), ['CornRow.ham']);
 });
 
 test('dismissing the overwrite question writes nothing and opens nothing', async () => {
-    const { workspaceDir, openExample } = setUp();
+    const { workspaceDir, openPuzzle } = setUp();
     const program = copiedFile(workspaceDir, 'corn-row', 'CornRow.ham');
     fs.mkdirSync(path.dirname(program), { recursive: true });
     fs.writeFileSync(program, 'MY EDITS');
     pickByLabel('Corn row');
 
-    await openExample();
+    await openPuzzle();
 
     assert.equal(fs.readFileSync(program, 'utf8'), 'MY EDITS');
     assert.deepEqual(vscode.window.shownDocuments, []);
@@ -115,14 +115,14 @@ test('dismissing the overwrite question writes nothing and opens nothing', async
 });
 
 test('Open existing keeps the learner\'s edits and still writes missing files', async () => {
-    const { workspaceDir, openExample } = setUp();
+    const { workspaceDir, openPuzzle } = setUp();
     const program = copiedFile(workspaceDir, 'move-to-corn', 'MoveToCorn.ham');
     fs.mkdirSync(path.dirname(program), { recursive: true });
     fs.writeFileSync(program, 'MY EDITS');
     vscode.window.showWarningMessage = async (_message: string, ...rest: unknown[]) => rest.find(item => item === 'Open existing');
     pickByLabel('Move to the corn');
 
-    await openExample();
+    await openPuzzle();
 
     assert.equal(fs.readFileSync(program, 'utf8'), 'MY EDITS');
     assert.equal(fs.existsSync(copiedFile(workspaceDir, 'move-to-corn', 'MoveToCorn.ter')), true);
@@ -130,67 +130,67 @@ test('Open existing keeps the learner\'s edits and still writes missing files', 
 });
 
 test('Overwrite replaces the learner\'s copy with the shipped program', async () => {
-    const { workspaceDir, openExample } = setUp();
+    const { workspaceDir, openPuzzle } = setUp();
     const program = copiedFile(workspaceDir, 'corn-row', 'CornRow.ham');
     fs.mkdirSync(path.dirname(program), { recursive: true });
     fs.writeFileSync(program, 'MY EDITS');
     vscode.window.showWarningMessage = async (_message: string, ...rest: unknown[]) => rest.find(item => item === 'Overwrite');
     pickByLabel('Corn row');
 
-    await openExample();
+    await openPuzzle();
 
     assert.equal(fs.readFileSync(program, 'utf8'), fs.readFileSync(path.join(FIXTURE_EXAMPLES, 'corn-row', 'CornRow.ham'), 'utf8'));
 });
 
 test('without an open folder the learner chooses the destination, and cancelling writes nothing', async () => {
-    const { openExample } = setUp({ workspace: false });
-    const chosen = fs.mkdtempSync(path.join(os.tmpdir(), 'hamster-examples-dest-'));
+    const { openPuzzle } = setUp({ workspace: false });
+    const chosen = fs.mkdtempSync(path.join(os.tmpdir(), 'hamster-puzzles-dest-'));
     pickByLabel('Corn row');
 
-    await openExample();
+    await openPuzzle();
     assert.deepEqual(fs.readdirSync(chosen), []);
     assert.deepEqual(vscode.window.shownDocuments, []);
 
     vscode.window.showOpenDialog = async () => [vscode.Uri.file(chosen)];
-    await openExample();
+    await openPuzzle();
     assert.equal(fs.existsSync(copiedFile(chosen, 'corn-row', 'CornRow.ham')), true);
 });
 
 test('a failing copy shows an error and leaves the progress unchanged', async () => {
-    const { workspaceDir, openExample, memento } = setUp();
-    // A file where the example's folder must go makes the copy fail.
-    fs.writeFileSync(path.join(workspaceDir, 'hamster-examples'), 'not a folder');
+    const { workspaceDir, openPuzzle, memento } = setUp();
+    // A file where the puzzle's folder must go makes the copy fail.
+    fs.writeFileSync(path.join(workspaceDir, 'hamster-puzzles'), 'not a folder');
     pickByLabel('Corn row');
 
-    await openExample();
+    await openPuzzle();
 
     assert.equal(vscode.window.errors.length, 1);
-    assert.match(vscode.window.errors[0], /Could not open the example/);
-    assert.equal(memento.get('hamster.examples.progress'), undefined);
+    assert.match(vscode.window.errors[0], /Could not open the puzzle/);
+    assert.equal(memento.get('hamster.puzzles.progress'), undefined);
     assert.deepEqual(vscode.window.shownDocuments, []);
 });
 
-test('an example id argument opens that example without the list', async () => {
-    const { workspaceDir, openExample } = setUp();
+test('an puzzle id argument opens that puzzle without the list', async () => {
+    const { workspaceDir, openPuzzle } = setUp();
     vscode.window.showQuickPick = (async () => { throw new Error('the list must not open'); });
 
-    await openExample('corn-row');
+    await openPuzzle('corn-row');
     assert.equal(fs.existsSync(copiedFile(workspaceDir, 'corn-row', 'CornRow.ham')), true);
 
-    await openExample('no-such-example');
-    assert.match(vscode.window.errors[0], /no-such-example/);
+    await openPuzzle('no-such-puzzle');
+    assert.match(vscode.window.errors[0], /no-such-puzzle/);
 });
 
-/** Opens the example by id and waits for the commands it triggers to settle. */
-async function openById(openExample: (id: string) => unknown, id: string) {
-    await openExample(id);
+/** Opens the puzzle by id and waits for the commands it triggers to settle. */
+async function openById(openPuzzle: (id: string) => unknown, id: string) {
+    await openPuzzle(id);
 }
 
 const statusText = () => vscode.window.statusBarItems.at(-1)?.text;
 
-test('Next Example before any start opens the first example, then follows level by level', async () => {
+test('Next Puzzle before any start opens the first puzzle, then follows level by level', async () => {
     const { workspaceDir, command } = setUp();
-    const next = command('hamster.nextExample');
+    const next = command('hamster.nextPuzzle');
 
     await next();
     assert.equal(fs.existsSync(copiedFile(workspaceDir, 'move-to-corn', 'MoveToCorn.ham')), true);
@@ -201,81 +201,81 @@ test('Next Example before any start opens the first example, then follows level 
     assert.equal(statusText(), '$(mortar-board) Level 2 · 0/1');
 });
 
-test('after the last example Next Example says all are complete and Open list shows the list', async () => {
+test('after the last puzzle Next Puzzle says all are complete and Open list shows the list', async () => {
     const { command } = setUp();
-    await openById(command('hamster.openExample'), 'two-collectors');
+    await openById(command('hamster.openPuzzle'), 'two-collectors');
     vscode.commands.executed.length = 0;
     vscode.window.infoAnswer = 'Open list';
 
-    await command('hamster.nextExample')();
+    await command('hamster.nextPuzzle')();
 
-    assert.deepEqual(vscode.window.infos, ['Hamster: All examples are complete.']);
-    assert.deepEqual(vscode.commands.executed, ['hamster.openExample']);
+    assert.deepEqual(vscode.window.infos, ['Hamster: All puzzles are complete.']);
+    assert.deepEqual(vscode.commands.executed, ['hamster.openPuzzle']);
 });
 
-test('Mark as done counts in the status bar and offers the next example', async () => {
+test('Mark as done counts in the status bar and offers the next puzzle', async () => {
     const { workspaceDir, command } = setUp();
-    await openById(command('hamster.openExample'), 'move-to-corn');
+    await openById(command('hamster.openPuzzle'), 'move-to-corn');
     assert.equal(statusText(), '$(mortar-board) Level 1 · 0/2');
-    assert.equal(vscode.commands.contextKeys['hamster.exampleActive'], true);
-    assert.equal(vscode.commands.contextKeys['hamster.exampleDone'], false);
+    assert.equal(vscode.commands.contextKeys['hamster.puzzleActive'], true);
+    assert.equal(vscode.commands.contextKeys['hamster.puzzleDone'], false);
 
-    vscode.window.infoAnswer = 'Next example';
-    await command('hamster.markExampleDone')();
+    vscode.window.infoAnswer = 'Next puzzle';
+    await command('hamster.markPuzzleDone')();
 
     assert.equal(statusText(), '$(mortar-board) Level 1 · 1/2');
-    assert.equal(vscode.commands.contextKeys['hamster.exampleDone'], true);
-    assert.equal(vscode.commands.executed.at(-1), 'hamster.nextExample');
+    assert.equal(vscode.commands.contextKeys['hamster.puzzleDone'], true);
+    assert.equal(vscode.commands.executed.at(-1), 'hamster.nextPuzzle');
     assert.equal(fs.existsSync(copiedFile(workspaceDir, 'corn-row', 'CornRow.ham')), false, 'the mocked command does not run');
 });
 
 test('marking done twice and Mark as not done toggle without error', async () => {
     const { command } = setUp();
-    await openById(command('hamster.openExample'), 'corn-row');
+    await openById(command('hamster.openPuzzle'), 'corn-row');
 
-    await command('hamster.markExampleDone')();
-    await command('hamster.markExampleDone')();
+    await command('hamster.markPuzzleDone')();
+    await command('hamster.markPuzzleDone')();
     assert.equal(statusText(), '$(mortar-board) Level 1 · 1/2');
 
-    await command('hamster.markExampleNotDone')();
+    await command('hamster.markPuzzleNotDone')();
     assert.equal(statusText(), '$(mortar-board) Level 1 · 0/2');
-    assert.equal(vscode.commands.contextKeys['hamster.exampleDone'], false);
+    assert.equal(vscode.commands.contextKeys['hamster.puzzleDone'], false);
     assert.deepEqual(vscode.window.errors, []);
 });
 
-test('Mark as done on a file that is not a copied example changes nothing', async () => {
+test('Mark as done on a file that is not a copied puzzle changes nothing', async () => {
     const { workspaceDir, command, memento } = setUp();
     vscode.window.activeTextEditor = { document: { uri: vscode.Uri.file(path.join(workspaceDir, 'mine.ham')) } };
 
-    await command('hamster.markExampleDone')();
+    await command('hamster.markPuzzleDone')();
 
-    assert.deepEqual(vscode.window.infos, ['Hamster: No bundled example is active in the editor.']);
-    assert.equal(memento.get('hamster.examples.progress'), undefined);
+    assert.deepEqual(vscode.window.infos, ['Hamster: No bundled puzzle is active in the editor.']);
+    assert.equal(memento.get('hamster.puzzles.progress'), undefined);
     assert.equal(vscode.window.statusBarItems.length, 0);
 });
 
-test('the status bar item stays hidden until an example is opened or marked', async () => {
+test('the status bar item stays hidden until an puzzle is opened or marked', async () => {
     const { command } = setUp();
     assert.equal(vscode.window.statusBarItems.length, 0);
 
-    await openById(command('hamster.openExample'), 'corn-row');
+    await openById(command('hamster.openPuzzle'), 'corn-row');
 
     assert.equal(vscode.window.statusBarItems.length, 1);
     assert.equal(vscode.window.statusBarItems[0].visible, true);
-    assert.equal(vscode.window.statusBarItems[0].command, 'hamster.nextExample');
+    assert.equal(vscode.window.statusBarItems[0].command, 'hamster.nextPuzzle');
 });
 
-test('the list checks finished examples and marks the current one', async () => {
+test('the list checks finished puzzles and marks the current one', async () => {
     const { command } = setUp();
-    await command('hamster.openExample')('move-to-corn');
-    await command('hamster.markExampleDone')();
-    await command('hamster.openExample')('two-collectors');
+    await command('hamster.openPuzzle')('move-to-corn');
+    await command('hamster.markPuzzleDone')();
+    await command('hamster.openPuzzle')('two-collectors');
     let shown: QuickPickItem[] = [];
     vscode.window.showQuickPick = (async (items: readonly QuickPickItem[]) => { shown = [...items]; }) as typeof vscode.window.showQuickPick;
 
-    await command('hamster.openExample')();
+    await command('hamster.openPuzzle')();
 
-    const entries = shown.filter(item => item.exampleId).map(item => [item.label, (item as { description?: string }).description]);
+    const entries = shown.filter(item => item.puzzleId).map(item => [item.label, (item as { description?: string }).description]);
     assert.deepEqual(entries, [
         ['$(check) Move to the corn', ''],
         ['Corn row', 'while and kornDa()'],
@@ -283,35 +283,35 @@ test('the list checks finished examples and marks the current one', async () => 
     ]);
 });
 
-test('opening a later example from the list makes it the position Next Example continues from', async () => {
+test('opening a later puzzle from the list makes it the position Next Puzzle continues from', async () => {
     const { workspaceDir, command } = setUp();
-    await command('hamster.openExample')('corn-row');
+    await command('hamster.openPuzzle')('corn-row');
 
-    await command('hamster.nextExample')();
+    await command('hamster.nextPuzzle')();
 
     assert.equal(fs.existsSync(copiedFile(workspaceDir, 'two-collectors', 'TwoCollectors.ham')), true);
     assert.equal(fs.existsSync(copiedFile(workspaceDir, 'move-to-corn', 'MoveToCorn.ham')), false);
 });
 
-test('Reset Example Progress clears marks only after confirmation', async () => {
+test('Reset Puzzle Progress clears marks only after confirmation', async () => {
     const { command } = setUp();
-    await command('hamster.openExample')('move-to-corn');
-    await command('hamster.markExampleDone')();
+    await command('hamster.openPuzzle')('move-to-corn');
+    await command('hamster.markPuzzleDone')();
     assert.equal(statusText(), '$(mortar-board) Level 1 · 1/2');
 
-    await command('hamster.resetExampleProgress')();
+    await command('hamster.resetPuzzleProgress')();
     assert.equal(statusText(), '$(mortar-board) Level 1 · 1/2', 'dismissing the confirmation changes nothing');
 
     vscode.window.showWarningMessage = async (_message: string, ...rest: unknown[]) => rest.find(item => item === 'Reset');
-    await command('hamster.resetExampleProgress')();
+    await command('hamster.resetPuzzleProgress')();
     assert.equal(statusText(), '$(mortar-board) Level 1 · 0/2');
-    assert.equal(vscode.commands.contextKeys['hamster.exampleDone'], false);
+    assert.equal(vscode.commands.contextKeys['hamster.puzzleDone'], false);
 });
 
 test('progress survives a restart: a new registration over the same store sees the marks', async () => {
     const { command, memento } = setUp();
-    await command('hamster.openExample')('move-to-corn');
-    await command('hamster.markExampleDone')();
+    await command('hamster.openPuzzle')('move-to-corn');
+    await command('hamster.markPuzzleDone')();
     vscode.window.statusBarItems.length = 0;
     const context = {
         extensionUri: vscode.Uri.file(FIXTURE_ROOT),
@@ -319,7 +319,7 @@ test('progress survives a restart: a new registration over the same store sees t
         subscriptions: [] as { dispose(): void }[],
     } as unknown as vscodeTypes.ExtensionContext;
 
-    registerExampleCommands(context);
+    registerPuzzleCommands(context);
     await new Promise(resolve => setImmediate(resolve));
 
     assert.equal(statusText(), '$(mortar-board) Level 1 · 1/2');
