@@ -7,6 +7,7 @@ import { type TerrainFile, listTerrainFiles, readTerrainFile, resolveTerrain } f
 import { resolveHamsterClassSources } from './hamsterClassResolver';
 import { createKeyedDebouncer } from './utils';
 import { registerPuzzleCommands } from './puzzles';
+import type { PuzzleTask } from './webviewProtocol';
 
 /** Edits closer together than this reparse a program and reload it in the simulator once. */
 const DOCUMENT_CHANGE_DELAY_MS = 300;
@@ -14,6 +15,8 @@ const DOCUMENT_CHANGE_DELAY_MS = 300;
 let currentPanel: HamsterPanel | undefined;
 let panelCreationPromise: Promise<HamsterPanel> | undefined;
 let diagnostics: HamsterDiagnostics;
+/** The task of the puzzle in the active program editor; a simulator opened later starts with it. */
+let currentTask: PuzzleTask | undefined;
 
 export function activate(context: vscode.ExtensionContext) {
     diagnostics = new HamsterDiagnostics();
@@ -123,7 +126,10 @@ export function activate(context: vscode.ExtensionContext) {
         }),
     );
 
-    registerPuzzleCommands(context);
+    registerPuzzleCommands(context, task => {
+        currentTask = task;
+        currentPanel?.sendTask(task);
+    });
 
     // Register custom editor for .ter files
     context.subscriptions.push(
@@ -199,7 +205,7 @@ async function pickTerrainFile(): Promise<vscode.Uri | undefined> {
 
 /** Opens the simulator for the active program, with `pinnedTerrain` in place of the program's terrain if given. */
 async function createPanel(context: vscode.ExtensionContext, pinnedTerrain?: TerrainFile): Promise<HamsterPanel> {
-    const options: HamsterPanelOptions = {};
+    const options: HamsterPanelOptions = { initialTask: currentTask };
     const editor = vscode.window.activeTextEditor;
     if (editor && editor.document.languageId === 'hamster') {
         options.initialProgram = editor.document.getText();

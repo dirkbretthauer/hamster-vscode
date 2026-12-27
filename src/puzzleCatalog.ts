@@ -8,11 +8,24 @@ export interface Puzzle {
     id: string;
     /** The original puzzle's name, as the learner sees it. */
     name: string;
-    /** Folder under `puzzles/` that holds the files; may be a path such as `kapitel 7/beispielprogramm 1`. */
+    /** Folder under `puzzles/` that holds the files. */
     folder: string;
-    /** File names inside `folder`; the first one is the `.ham` program. */
-    files: string[];
+    /** The German task text in Markdown; shown in the simulator, never copied. */
+    task: string;
+    /** The empty starter program the learner edits. */
+    start: string;
+    /** The solution program; shown on request, never copied. */
+    solution: string;
+    /** The territory; shares its base name with `start` so the simulator pairs them. */
+    terrain?: string;
+    /** Further class programs the starter uses, copied beside it. */
+    sources: string[];
     description?: string;
+}
+
+/** The files copied into the learner's workspace: the starter, its terrain and its class sources. */
+export function filesToCopy(puzzle: Puzzle): string[] {
+    return [puzzle.start, ...(puzzle.terrain ? [puzzle.terrain] : []), ...puzzle.sources];
 }
 
 export interface Level {
@@ -33,7 +46,8 @@ export interface PlacedPuzzle {
     levelNumber: number;
 }
 
-const MANIFEST_VERSION = 1;
+const MANIFEST_VERSION = 2;
+const TASK_EXTENSION = '.md';
 const ID_PATTERN = /^[a-z0-9]+(-[a-z0-9]+)*$/;
 const PROGRAM_EXTENSION = '.ham';
 const TERRAIN_EXTENSION = '.ter';
@@ -73,23 +87,36 @@ function requireFolderPath(value: unknown, where: string): string {
     return value;
 }
 
+function baseName(file: string): string {
+    return file.slice(0, file.lastIndexOf('.'));
+}
+
+function requireTypedFile(record: Record<string, unknown>, field: string, id: string, extension: string): string {
+    const file = requireFileName(record[field], `puzzle "${id}" ${field}`);
+    if (!file.endsWith(extension)) throw new Error(`Puzzle manifest: the ${field} of puzzle "${id}" must be a ${extension} file`);
+    return file;
+}
+
 function parsePuzzle(raw: unknown, seenIds: Set<string>): Puzzle {
     if (!isRecord(raw)) throw new Error('Puzzle manifest: an puzzle must be an object');
     const id = requireId(raw, 'an puzzle', seenIds);
     const name = requireString(raw, 'name', `puzzle "${id}"`);
     const folder = raw.folder === undefined ? id : requireFolderPath(raw.folder, `puzzle "${id}" folder`);
-    if (!Array.isArray(raw.files) || raw.files.length === 0) {
-        throw new Error(`Puzzle manifest: puzzle "${id}" needs a non-empty "files" list`);
+    const task = requireTypedFile(raw, 'task', id, TASK_EXTENSION);
+    const start = requireTypedFile(raw, 'start', id, PROGRAM_EXTENSION);
+    const solution = requireTypedFile(raw, 'solution', id, PROGRAM_EXTENSION);
+    const terrain = raw.terrain === undefined ? undefined : requireTypedFile(raw, 'terrain', id, TERRAIN_EXTENSION);
+    if (terrain && baseName(terrain) !== baseName(start)) {
+        throw new Error(`Puzzle manifest: the terrain of puzzle "${id}" must have the same base name as its start program`);
     }
-    const files = raw.files.map(file => requireFileName(file, `puzzle "${id}"`));
-    if (!files[0].endsWith(PROGRAM_EXTENSION)) {
-        throw new Error(`Puzzle manifest: the first file of puzzle "${id}" must be a ${PROGRAM_EXTENSION} program`);
-    }
-    if (files.filter(file => file.endsWith(TERRAIN_EXTENSION)).length > 1) {
-        throw new Error(`Puzzle manifest: puzzle "${id}" lists more than one ${TERRAIN_EXTENSION} terrain`);
+    const rawSources = raw.sources === undefined ? [] : raw.sources;
+    if (!Array.isArray(rawSources)) throw new Error(`Puzzle manifest: "sources" of puzzle "${id}" must be a list`);
+    const sources = rawSources.map(file => requireFileName(file, `puzzle "${id}" sources`));
+    if (sources.some(file => !file.endsWith(PROGRAM_EXTENSION))) {
+        throw new Error(`Puzzle manifest: the sources of puzzle "${id}" must be ${PROGRAM_EXTENSION} programs`);
     }
     const description = typeof raw.description === 'string' ? raw.description : undefined;
-    return { id, name, folder, files, description };
+    return { id, name, folder, task, start, solution, terrain, sources, description };
 }
 
 function parseLevel(raw: unknown, seenIds: Set<string>): Level {

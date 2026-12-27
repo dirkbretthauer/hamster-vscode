@@ -1,5 +1,7 @@
 import * as vscode from 'vscode';
-import { type Catalog, type Puzzle, PuzzleProgress, findPuzzle, parseCatalog } from './puzzleCatalog';
+import { type Catalog, type PlacedPuzzle, type Puzzle, PuzzleProgress, filesToCopy, findPuzzle, parseCatalog } from './puzzleCatalog';
+import { firstHeading, parseMarkdown } from './webview/simulator/markdown';
+import type { PuzzleTask } from './webviewProtocol';
 
 const PUZZLES_FOLDER = 'puzzles';
 const MANIFEST_FILE = 'manifest.json';
@@ -24,11 +26,31 @@ export interface PuzzleContext {
     onProgressChanged: () => Promise<void>;
 }
 
-export function registerPuzzleCommands(context: vscode.ExtensionContext) {
+/**
+ * Registers the puzzle commands. `onTaskChanged` is told the task of the puzzle in the active
+ * program editor whenever it changes, and `undefined` when a program that is no puzzle is active.
+ */
+export function registerPuzzleCommands(
+    context: vscode.ExtensionContext,
+    onTaskChanged: (task: PuzzleTask | undefined) => void = () => {},
+) {
     const progress = new PuzzleProgress(context.globalState);
     let catalog: Promise<Catalog> | undefined;
     const loadCatalog = () => catalog ??= readCatalog(context.extensionUri);
     let statusBar: vscode.StatusBarItem | undefined;
+    let shownTaskId: string | undefined;
+
+    /**
+     * Reports the active puzzle's task. Moving focus to a webview or a file that is no program
+     * leaves the task alone, so clicking the simulator does not hide it.
+     */
+    async function refreshTask(active: PlacedPuzzle | undefined) {
+        const editor = vscode.window.activeTextEditor;
+        if (editor?.document.languageId !== 'hamster') return;
+        if (active?.puzzle.id === shownTaskId) return;
+        shownTaskId = active?.puzzle.id;
+        onTaskChanged(active ? await readTask(context.extensionUri, active.puzzle) : undefined);
+    }
 
     /** Sets the editor-title context keys and, when asked, shows and updates the status bar item. */
     async function refreshUi(showStatusBar: boolean) {
@@ -37,6 +59,7 @@ export function registerPuzzleCommands(context: vscode.ExtensionContext) {
         // Learners who never opened an puzzle cost no file read on editor changes.
         const loaded = showStatusBar || activeId !== undefined ? await loadCatalog() : undefined;
         const active = loaded && activeId ? findPuzzle(loaded, activeId) : undefined;
+        await refreshTask(active);
         await vscode.commands.executeCommand('setContext', 'hamster.puzzleActive', active !== undefined);
         await vscode.commands.executeCommand('setContext', 'hamster.puzzleDone', active !== undefined && progress.isDone(active.puzzle.id));
         if (!loaded || !showStatusBar) return;
@@ -121,6 +144,13 @@ async function openNextPuzzle(puzzles: PuzzleContext, catalog: Catalog) {
     if (choice === OPEN_LIST) await vscode.commands.executeCommand('hamster.openPuzzle');
 }
 
+/** The task text of `puzzle`, read from the extension; its title is the first heading, else the puzzle's name. */
+async function readTask(extensionUri: vscode.Uri, puzzle: Puzzle): Promise<PuzzleTask> {
+    const data = await vscode.workspace.fs.readFile(vscode.Uri.joinPath(extensionUri, PUZZLES_FOLDER, puzzle.folder, puzzle.task));
+    const markdown = new TextDecoder('utf-8').decode(data);
+    return { puzzleId: puzzle.id, title: firstHeading(parseMarkdown(markdown)) ?? puzzle.name, markdown };
+}
+
 async function readCatalog(extensionUri: vscode.Uri): Promise<Catalog> {
     const data = await vscode.workspace.fs.readFile(vscode.Uri.joinPath(extensionUri, PUZZLES_FOLDER, MANIFEST_FILE));
     return parseCatalog(JSON.parse(new TextDecoder('utf-8').decode(data)));
@@ -166,11 +196,11 @@ export async function openPuzzle(puzzles: PuzzleContext, puzzle: Puzzle): Promis
     const destination = await pickDestination();
     if (!destination) return;
     const targetFolder = vscode.Uri.joinPath(destination, COPY_ROOT_FOLDER, puzzle.folder);
-    const filesToWrite = await chooseFilesToWrite(targetFolder, puzzle);
+    const filesToWrite = await chooseFilesToWrite(targetFolder, puzzle, filesToCopy(puzzle));
     if (!filesToWrite) return;
     await copyFiles(puzzles.extensionUri, targetFolder, puzzle, filesToWrite);
 
-    const programUri = vscode.Uri.joinPath(targetFolder, puzzle.files[0]);
+    const programUri = vscode.Uri.joinPath(targetFolder, puzzle.start);
     await puzzles.progress.setCurrent(puzzle.id);
     await puzzles.progress.recordCopy(programUri.toString(), puzzle.id);
     await vscode.window.showTextDocument(programUri);
@@ -195,17 +225,17 @@ async function pickDestination(): Promise<vscode.Uri | undefined> {
  * The files to write into `targetFolder`: all of them, or only the missing ones when the learner
  * keeps what is already there. `undefined` means the learner cancelled.
  */
-async function chooseFilesToWrite(targetFolder: vscode.Uri, puzzle: Puzzle): Promise<string[] | undefined> {
-    const existing = await filterExisting(targetFolder, puzzle.files);
-    if (existing.length === 0) return puzzle.files;
+async function chooseFilesToWrite(targetFolder: vscode.Uri, puzzle: Puzzle, files: string[]): Promise<string[] | undefined> {
+    const existing = await filterExisting(targetFolder, files);
+    if (existing.length === 0) return files;
     const choice = await vscode.window.showWarningMessage(
         `"${puzzle.name}" is already in your workspace (${existing.join(', ')}). Overwriting replaces your changes.`,
         { modal: true },
         OPEN_EXISTING,
         OVERWRITE,
     );
-    if (choice === OVERWRITE) return puzzle.files;
-    if (choice === OPEN_EXISTING) return puzzle.files.filter(file => !existing.includes(file));
+    if (choice === OVERWRITE) return files;
+    if (choice === OPEN_EXISTING) return files.filter(file => !existing.includes(file));
     return undefined;
 }
 

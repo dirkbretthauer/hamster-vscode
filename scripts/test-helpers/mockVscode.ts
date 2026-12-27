@@ -103,7 +103,7 @@ const vscode = {
             this.infos.push(message);
             return this.infoAnswer;
         },
-        activeTextEditor: undefined as { document: { uri: vscodeTypes.Uri } } | undefined,
+        activeTextEditor: undefined as { document: { uri: vscodeTypes.Uri; languageId: string } } | undefined,
         onDidChangeActiveTextEditor: new EventEmitter<unknown>().event,
         statusBarItems: [] as StatusBarItemMock[],
         createStatusBarItem(_alignment?: number, _priority?: number) {
@@ -120,7 +120,7 @@ const vscode = {
         shownDocuments: [] as vscodeTypes.Uri[],
         async showTextDocument(uri: vscodeTypes.Uri) {
             this.shownDocuments.push(uri);
-            this.activeTextEditor = { document: { uri } };
+            this.activeTextEditor = { document: { uri, languageId: 'hamster' } };
         },
         /** Replaced by tests that answer questions; the default dismisses them. */
         showWarningMessage: async (_message: string, ..._rest: unknown[]): Promise<string | undefined> => undefined,

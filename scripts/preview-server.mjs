@@ -35,13 +35,22 @@ function readSample(name) {
   return { program: read('.ham'), terrain: read('.ter') };
 }
 
-function renderPage(sampleName) {
+/** A shipped puzzle (`?puzzle=<id>`): its starter, terrain and task, as opening it in the extension shows them. */
+function readPuzzle(id) {
+  const dir = path.join(root, 'puzzles', path.basename(id));
+  const read = file => (fs.existsSync(path.join(dir, file)) ? fs.readFileSync(path.join(dir, file), 'utf8') : '');
+  const markdown = read('task.md');
+  const title = /^# (.+)$/m.exec(markdown)?.[1] ?? id;
+  return { program: read('start.ham'), terrain: read('start.ter'), task: markdown ? { puzzleId: id, title, markdown } : undefined };
+}
+
+function renderPage(sampleName, puzzleId) {
   const nonce = Math.random().toString(36).slice(2);
-  const { program, terrain } = readSample(sampleName);
+  const { program, terrain, task } = puzzleId ? readPuzzle(puzzleId) : readSample(sampleName);
   const html = buildSimulatorHtml({
     cspSource: "'self'", nonce,
     simulatorScriptUri: '/dist/webview/hamster-simulator.js',
-    assetsUri: '/assets', terrain, program, classSources: [],
+    assetsUri: '/assets', terrain, program, classSources: [], task,
     terrainSource: terrain ? { name: path.basename(sampleName) + '.ter', pinned: false } : undefined,
   });
   return html
@@ -53,7 +62,7 @@ http.createServer((req, res) => {
   const url = new URL(req.url, 'http://localhost');
   if (url.pathname === '/') {
     res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' });
-    return res.end(renderPage(url.searchParams.get('sample') || 'collectRow'));
+    return res.end(renderPage(url.searchParams.get('sample') || 'collectRow', url.searchParams.get('puzzle')));
   }
   const file = path.normalize(path.join(root, url.pathname));
   const allowed = ['dist', 'assets'].some(d => file.startsWith(path.join(root, d) + path.sep));
@@ -63,4 +72,4 @@ http.createServer((req, res) => {
   }
   res.writeHead(200, { 'content-type': MIME[path.extname(file)] || 'application/octet-stream' });
   fs.createReadStream(file).pipe(res);
-}).listen(port, () => console.log(`Simulator preview: http://localhost:${port}/?sample=collectRow`));
+}).listen(port, () => console.log(`Simulator preview: http://localhost:${port}/?sample=collectRow (or ?puzzle=<puzzle id>)`));

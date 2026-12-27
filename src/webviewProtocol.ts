@@ -61,6 +61,14 @@ export interface TerrainListItem {
     isNextToProgram: boolean;
 }
 
+/** The task of the puzzle whose program is open: what the simulator shows above the territory. */
+export interface PuzzleTask {
+    puzzleId: string;
+    title: string;
+    /** Markdown, rendered by the webview as inert text. */
+    markdown: string;
+}
+
 export type HostToPanelMessage =
     | { type: 'loadProgram'; source: string; classSources: string[] }
     /**
@@ -75,6 +83,8 @@ export type HostToPanelMessage =
     /** The territory was written to `source`'s file, so it has no unsaved edits. */
     | { type: 'terrainSaved'; source: TerrainSource }
     | { type: 'resetTerrain' }
+    | ({ type: 'showTask' } & PuzzleTask)
+    | { type: 'clearTask' }
     | { type: 'command'; command: SimulatorCommand }
     | DebugHostToPanelMessage;
 
@@ -213,12 +223,18 @@ export const isPanelToHostMessage = createMessageGuard<PanelToHostMessage>({
         isOptional(message.error, isString),
 });
 
+export function isPuzzleTask(value: MessageFields): boolean {
+    return isString(value.puzzleId) && isString(value.title) && isString(value.markdown);
+}
+
 /** Validates a message the extension host posts to the simulator webview. */
 export const isHostToPanelMessage = createMessageGuard<HostToPanelMessage>({
     'loadProgram': message => isString(message.source) && isArrayOf(message.classSources, isString),
     'loadTerrain': message => isString(message.terrain) && isTerrainSource(message.source) &&
         isOptional(message.isFileChange, value => typeof value === 'boolean'),
     'resetTerrain': always,
+    'showTask': message => isPuzzleTask(message),
+    'clearTask': always,
     'terrainList': message => isArrayOf(message.items, isTerrainListItem) &&
         (message.selectedId === null || isString(message.selectedId)),
     'requestTerrainSave': message => typeof message.saveAs === 'boolean',
