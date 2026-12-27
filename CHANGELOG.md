@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.1.0
 
 ### Bundled Puzzles
 
@@ -18,6 +18,11 @@
   empty starter program. **Hamster: Show Solution**, the editor title button or **Lösung ansehen** in the
   panel opens the solution read-only beside your program after a confirmation; it never marks the
   puzzle done and writes no file
+
+### Under the Hood
+
+- The package no longer contains development folders such as `lang/`, `specs/` and `scripts/`; it
+  shrinks from about 520 KB to about 145 KB
 
 ## 1.0.0
 

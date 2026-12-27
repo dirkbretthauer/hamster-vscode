@@ -2,7 +2,7 @@
   "name": "hamstersimulator",
   "displayName": "Hamster Simulator",
   "description": "Run and visualise Hamster programs (.ham) inside VS Code",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "publisher": "DirkBretthauer",
   "license": "MIT",
   "repository": {
@@ -127,29 +127,45 @@
             "id": "hamster.openPuzzle",
             "title": "Open your first puzzle",
             "description": "Copy an puzzle into your workspace and load it into the simulator.\n[Open Puzzle](command:hamster.openPuzzle)",
-            "media": { "markdown": "media/walkthrough/open-puzzle.md" },
-            "completionEvents": ["onCommand:hamster.openPuzzle"]
+            "media": {
+              "markdown": "media/walkthrough/open-puzzle.md"
+            },
+            "completionEvents": [
+              "onCommand:hamster.openPuzzle"
+            ]
           },
           {
             "id": "hamster.run",
             "title": "Run it in the simulator",
             "description": "Watch the hamster execute your program.\n[Run Program](command:hamster.run)",
-            "media": { "markdown": "media/walkthrough/run.md" },
-            "completionEvents": ["onCommand:hamster.run"]
+            "media": {
+              "markdown": "media/walkthrough/run.md"
+            },
+            "completionEvents": [
+              "onCommand:hamster.run"
+            ]
           },
           {
             "id": "hamster.markPuzzleDone",
             "title": "Mark it as done",
             "description": "Record that you finished the puzzle.\n[Mark Puzzle as Done](command:hamster.markPuzzleDone)",
-            "media": { "markdown": "media/walkthrough/mark-done.md" },
-            "completionEvents": ["onCommand:hamster.markPuzzleDone"]
+            "media": {
+              "markdown": "media/walkthrough/mark-done.md"
+            },
+            "completionEvents": [
+              "onCommand:hamster.markPuzzleDone"
+            ]
           },
           {
             "id": "hamster.nextPuzzle",
             "title": "Continue with the next one",
             "description": "Open the next puzzle, and the next level when one is finished.\n[Next Puzzle](command:hamster.nextPuzzle)",
-            "media": { "markdown": "media/walkthrough/next-level.md" },
-            "completionEvents": ["onCommand:hamster.nextPuzzle"]
+            "media": {
+              "markdown": "media/walkthrough/next-level.md"
+            },
+            "completionEvents": [
+              "onCommand:hamster.nextPuzzle"
+            ]
           }
         ]
       }
